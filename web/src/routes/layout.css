@@ -1,9 +1,4 @@
-/* Carbon sits in its own layer after Tailwind's base (preflight) and before its utilities,
- * so Carbon's reset no longer beats utility classes. */
-@layer theme, base, carbon, components, utilities;
 @import 'tailwindcss';
-@import 'carbon-components-svelte/css/all.css' layer(carbon);
-@import '@carbon/charts-svelte/styles.css' layer(carbon);
 @import 'tw-animate-css';
 @import 'shadcn-svelte/tailwind.css';
 @import '@fontsource-variable/ibm-plex-sans';
