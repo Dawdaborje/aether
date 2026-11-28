@@ -8,11 +8,15 @@ export function carbonThemeFor(mode: 'light' | 'dark' | null, prefersDark: boole
 /** Keep `<html theme>` (Carbon's theme switch) in step with the viewer's mode and the OS; returns a cleanup. */
 export function syncCarbonMode(): () => void {
 	const mq = matchMedia('(prefers-color-scheme: dark)');
-	const apply = () =>
-		document.documentElement.setAttribute('theme', carbonThemeFor(themeStore.userMode, mq.matches));
+	const apply = () => {
+		// Same rule as the rest of the app: the viewer's choice, else the theme's forced mode.
+		const { colorMode } = themeStore.theme;
+		const mode = themeStore.userMode ?? (colorMode === 'system' ? null : colorMode);
+		document.documentElement.setAttribute('theme', carbonThemeFor(mode, mq.matches));
+	};
 	apply();
 	mq.addEventListener('change', apply);
-	// Re-applies when the viewer picks light/dark/system (userMode is reactive).
+	// Re-applies when the viewer's mode or the theme changes (both are reactive).
 	const stopEffect = $effect.root(() => {
 		$effect(apply);
 	});
