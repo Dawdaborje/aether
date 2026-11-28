@@ -2,6 +2,7 @@
 	import { DetailSkeleton } from '$lib/components/ui/skeleton';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -37,10 +38,32 @@
 		listHref: string;
 	} = $props();
 
-	let role = $state<OrgRole | null>(null);
-	let members = $state<OrgMember[]>([]);
-	let loading = $state(true);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const rolesQuery = createQuery(() => ({
+		queryKey: ['org', db, 'roles'],
+		queryFn: () => fetchOrganizationRoles(db)
+	}));
+	const membersQuery = createQuery(() => ({
+		queryKey: ['org', db, 'members'],
+		queryFn: () => fetchOrganizationMembers(db)
+	}));
+	const role = $derived<OrgRole | null>(
+		rolesQuery.data?.find((row) => row.name === roleName) ?? null
+	);
+	const members = $derived<OrgMember[]>(membersQuery.data ?? []);
+	const loading = $derived(rolesQuery.isPending || membersQuery.isPending);
+	const failed = $derived(
+		rolesQuery.error || membersQuery.error
+			? loadFailure(rolesQuery.error ?? membersQuery.error, 'Role could not be loaded.')
+			: rolesQuery.data && !role
+				? 'That role was not found in this organization.'
+				: null
+	);
+	/** Every action runs through one mutation; whatever it changed is fetched again. */
+	const act = createMutation(() => ({
+		mutationFn: (action: () => Promise<void>) => action(),
+		onSettled: () => client.invalidateQueries({ queryKey: ['org', db] })
+	}));
 	let working = $state(false);
 	let error = $state<string | null>(null);
 	let notice = $state<string | null>(null);
@@ -75,34 +98,16 @@
 	);
 
 	async function reload() {
-		loading = true;
-		failed = null;
 		error = null;
-		try {
-			const [nextRoles, nextMembers] = await Promise.all([
-				fetchOrganizationRoles(db),
-				fetchOrganizationMembers(db)
-			]);
-			members = nextMembers;
-			role = nextRoles.find((row) => row.name === roleName) ?? null;
-			if (!role) {
-				failed = 'That role was not found in this organization.';
-			} else {
-				editLabel = role.label;
-				editDescription = role.description ?? '';
-			}
-		} catch (err) {
-			failed = loadFailure(err, 'Role could not be loaded.');
-			role = null;
-		} finally {
-			loading = false;
-		}
+		await client.invalidateQueries({ queryKey: ['org', db] });
 	}
 
+	// The edit form starts from the saved role, and again whenever editing is closed.
 	$effect(() => {
-		void db;
-		void roleName;
-		void reload();
+		if (role && !editing) {
+			editLabel = role.label;
+			editDescription = role.description ?? '';
+		}
 	});
 
 	/** An action waiting for the person to confirm it in the dialog. */
@@ -132,7 +137,7 @@
 		error = null;
 		notice = null;
 		try {
-			await action();
+			await act.mutateAsync(action);
 		} catch (err) {
 			error = reportError(err, 'The action failed.');
 		} finally {

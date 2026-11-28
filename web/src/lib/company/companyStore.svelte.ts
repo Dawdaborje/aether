@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 
 export interface CompanyChoice {
 	id: string;
@@ -10,6 +11,11 @@ interface Overview {
 	available: boolean;
 	current: CompanyChoice | null;
 	companies: CompanyChoice[];
+}
+
+async function fetchCompany(): Promise<Overview | null> {
+	const res = await apiFetch('/api/ui/company');
+	return res.ok ? ((await res.json()) as Overview) : null;
 }
 
 class CompanyStore {
@@ -32,13 +38,17 @@ class CompanyStore {
 	async load(): Promise<void> {
 		this.error = null;
 		try {
-			const res = await apiFetch('/api/ui/company');
-			if (!res.ok) {
+			const body = await queryClient.fetchQuery({
+				queryKey: ['company'],
+				queryFn: fetchCompany,
+				staleTime: 0,
+				retry: false
+			});
+			if (!body) {
 				this.reset();
 				this.loaded = true;
 				return;
 			}
-			const body = (await res.json()) as Overview;
 			this.available = Boolean(body.available);
 			this.current = body.current ?? null;
 			this.companies = Array.isArray(body.companies) ? body.companies : [];
@@ -67,9 +77,12 @@ class CompanyStore {
 				);
 			}
 			const body = (await res.json()) as Overview;
+			queryClient.setQueryData(['company'], body);
 			this.available = Boolean(body.available);
 			this.current = body.current ?? null;
 			this.companies = Array.isArray(body.companies) ? body.companies : [];
+			// Records and lists depend on the working company.
+			void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'company' });
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : 'Could not switch company';
 		} finally {

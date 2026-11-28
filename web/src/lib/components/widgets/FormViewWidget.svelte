@@ -3,6 +3,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { browserStorage } from '$lib/browserStorage';
 	import { apiFetch } from '$lib/api/client';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { getModalState } from './modal';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { untrack } from 'svelte';
@@ -27,6 +28,7 @@
 		text
 	} from '$lib/pages/pageContext.svelte';
 
+	const queryClient = useQueryClient();
 	let { node }: { node: PageNode } = $props();
 
 	// Buttons and the state tracker sit in a bar that stays at the top of the sheet, with Save,
@@ -144,6 +146,39 @@
 		!editing && (node.clear === undefined ? !source : node.clear === true)
 	);
 
+	/**
+	 * `default` on a field (an organization's overlay `set_default`, or the page author): filled in
+	 * on a form that creates a record, where the field is still empty.
+	 */
+	const fieldDefaults = $derived.by(() => {
+		const out: Record<string, unknown> = {};
+		const walk = (current: typeof node) => {
+			for (const child of current.children ?? []) {
+				const name = text(child.name);
+				if (child.type === 'field' && name && child.default !== undefined) {
+					// `today` on a date field is the day the form is opened.
+					const isDate = text(child.fieldType) === 'date' || text(child.modelType) === 'date';
+					out[name] =
+						isDate && child.default === 'today'
+							? new Date().toLocaleDateString('sv-SE')
+							: child.default;
+				}
+				walk(child);
+			}
+		};
+		walk(node);
+		return out;
+	});
+
+	function withDefaults(values: Record<string, unknown>): Record<string, unknown> {
+		if (values.id !== undefined && values.id !== null && values.id !== '') return values;
+		const out = { ...values };
+		for (const [name, value] of Object.entries(fieldDefaults)) {
+			if (out[name] === undefined || out[name] === null || out[name] === '') out[name] = value;
+		}
+		return out;
+	}
+
 	/// `chatter="off"` keeps the panel away from a form even when its model has chatter.
 	const chatterOff = $derived(text(node.chatter) === 'off');
 	const chatterModel = $derived(text(node.model) ?? page?.model ?? '');
@@ -172,11 +207,18 @@
 			return;
 		}
 		void page?.tick;
-		void apiFetch(
-			`/api/ui/records/favorites?plugin=${encodeURIComponent(plugin)}&model=${encodeURIComponent(model)}`
-		)
-			.then((res) => (res.ok ? res.json() : { ids: [] }))
-			.then((body: { ids?: string[] }) => {
+		void queryClient
+			.fetchQuery({
+				queryKey: ['records', 'favorites', plugin, model],
+				queryFn: async (): Promise<{ ids?: string[] }> => {
+					const res = await apiFetch(
+						`/api/ui/records/favorites?plugin=${encodeURIComponent(plugin)}&model=${encodeURIComponent(model)}`
+					);
+					return res.ok ? res.json() : { ids: [] };
+				},
+				staleTime: 0
+			})
+			.then((body) => {
 				favorite = (body.ids ?? []).includes(key);
 			})
 			.catch(() => {
@@ -214,6 +256,15 @@
 	let latest = 0;
 	/** Snapshot of last loaded/saved values — live refresh skips when the form is dirty. */
 	let baseline = $state('{}');
+	// A form with no `source` creates: it starts with its fields' defaults.
+	$effect(() => {
+		if (source || Object.keys(fieldDefaults).length === 0) return;
+		untrack(() => {
+			if (Object.keys(form.values).length > 0) return;
+			form.values = withDefaults({});
+			baseline = snapshot();
+		});
+	});
 	/** Last plugin/source/params identity that was loaded (or cleared). */
 	let loadedFor = $state('');
 
@@ -380,6 +431,11 @@
 			if (current !== latest) return;
 			loading = false;
 			noRecord = result.ok && (result.data === null || result.data === undefined);
+			// Nothing to edit: a form that creates, so its defaults apply.
+			if (noRecord && Object.keys(fieldDefaults).length > 0) {
+				form.values = withDefaults({});
+				baseline = snapshot();
+			}
 			// The source may send the person elsewhere instead (a form that is closed): `{ open_page: "/path" }`.
 			const elsewhere = (result.data as { open_page?: unknown } | null | undefined)?.open_page;
 			if (result.ok && typeof elsewhere === 'string' && /^\/(?!\/)/.test(elsewhere)) {
@@ -393,7 +449,7 @@
 				typeof result.data === 'object' &&
 				!Array.isArray(result.data)
 			) {
-				form.values = { ...(result.data as Record<string, unknown>) };
+				form.values = withDefaults({ ...(result.data as Record<string, unknown>) });
 				baseline = snapshot();
 				loadedFor = identity;
 				failure = null;
@@ -428,7 +484,7 @@
 		// A function may say what it did: `{ saved_message: "Moved 3 people" }` replaces the page's `success` text.
 		const said = (result.data as { saved_message?: unknown } | null | undefined)?.saved_message;
 		saved = typeof said === 'string' && said.trim() ? said : successMessage;
-		if (clearAfter) form.values = {};
+		if (clearAfter) form.values = withDefaults({});
 		baseline = snapshot();
 		clearDraft();
 		draftOffer = null;
@@ -579,56 +635,49 @@
 </svelte:element>
 
 <Dialog.Root open={leaving !== null} onOpenChange={(open) => !open && (leaving = null)}>
-	<Dialog.Content>
-		<Dialog.Header class="pt-2">
-			<AppIcon name="warning" class="size-6 text-warning" aria-hidden="true" />
-			<Dialog.Title>Save your changes?</Dialog.Title>
-			<Dialog.Description>
-				You have unsaved changes on this form. Choose what to do with them before you leave.
-			</Dialog.Description>
-		</Dialog.Header>
-		<Dialog.Footer
-			class="mt-2 flex-col-reverse border-t border-border *:data-[slot=button]:relative *:data-[slot=button]:h-auto *:data-[slot=button]:min-h-16 *:data-[slot=button]:flex-none *:data-[slot=button]:justify-between *:data-[slot=button]:py-4 *:data-[slot=button]:pr-4 sm:flex-col-reverse"
+	<Dialog.Content class="sm:max-w-2xl">
+		<div class="flex items-start gap-4">
+			<span
+				class="flex size-10 shrink-0 items-center justify-center rounded-full bg-warning/15 text-warning"
+				aria-hidden="true"
+			>
+				<AppIcon name="warning" class="size-5" />
+			</span>
+			<Dialog.Header class="gap-1.5 text-left">
+				<Dialog.Title>Save your changes?</Dialog.Title>
+				<Dialog.Description>
+					This form has changes that are not saved yet. Save them now, keep them as a draft to
+					finish later, or discard them.
+				</Dialog.Description>
+			</Dialog.Header>
+		</div>
+		<!-- Discard sits apart on the left: it is the one choice that loses work. -->
+		<div
+			class="mt-2 mb-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between"
 		>
 			<Button
 				type="button"
 				variant="ghost"
-				class="border-t border-border"
-				onclick={() => (leaving = null)}
-			>
-				<span class="flex flex-col items-start text-left">
-					Keep editing
-					<span class="text-xs text-muted-foreground">Stay on this page</span>
-				</span>
-				<AppIcon name="pencil" />
-			</Button>
-			<Button
-				type="button"
-				variant="ghost"
-				class="border-t border-border text-destructive hover:bg-destructive hover:text-white"
+				class="text-destructive hover:bg-destructive/10 hover:text-destructive"
 				onclick={discardAndLeave}
 			>
-				<span class="flex flex-col items-start text-left">
-					Discard changes
-					<span class="text-xs opacity-80">Throw them away and leave</span>
-				</span>
 				<AppIcon name="trash" />
+				Discard changes
 			</Button>
-			<Button type="button" variant="secondary" onclick={keepDraftAndLeave}>
-				<span class="flex flex-col items-start text-left">
+			<div class="flex flex-col-reverse gap-2 sm:flex-row">
+				<Button type="button" variant="outline" onclick={() => (leaving = null)}>
+					Keep editing
+				</Button>
+				<Button type="button" variant="outline" onclick={keepDraftAndLeave}>
+					<AppIcon name="file-text" />
 					Keep as draft
-					<span class="text-xs opacity-80">Leave now, finish later</span>
-				</span>
-				<AppIcon name="file-text" />
-			</Button>
-			<Button type="button" disabled={!submitFunction || saving} onclick={saveAndLeave}>
-				<span class="flex flex-col items-start text-left">
-					Save and leave
-					<span class="text-xs opacity-80">Apply your changes first</span>
-				</span>
-				<AppIcon name="save" />
-			</Button>
-		</Dialog.Footer>
+				</Button>
+				<Button type="button" disabled={!submitFunction || saving} onclick={saveAndLeave}>
+					<AppIcon name="save" />
+					{saving ? 'Saving…' : 'Save and leave'}
+				</Button>
+			</div>
+		</div>
 	</Dialog.Content>
 </Dialog.Root>
 

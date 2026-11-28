@@ -29,6 +29,10 @@ async fn state_for(ctx: DbContext) -> Result<AppState, String> {
         ctx.config_path,
     )
     .await
+    .map(|state| {
+        aether_core_api::overlays_api::install(&state);
+        state
+    })
     .map_err(|error| format!("could not start the kernel: {error}"))
 }
 

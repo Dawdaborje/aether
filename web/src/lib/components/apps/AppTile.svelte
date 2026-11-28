@@ -51,9 +51,7 @@
 			? 'flex-row items-center gap-3 p-2 text-left'
 			: variant === 'cards'
 				? 'flex-col items-start border border-border bg-card p-4 text-left'
-				: 'flex-col items-center text-center'} {compact
-			? 'gap-2 p-3'
-			: 'gap-3 p-4'} {interactive
+				: 'flex-col items-center text-center'} {compact ? 'gap-2 p-3' : 'gap-3 p-4'} {interactive
 			? 'group-hover:bg-accent group-focus-visible:ring-2 group-focus-visible:ring-ring'
 			: ''}"
 	>

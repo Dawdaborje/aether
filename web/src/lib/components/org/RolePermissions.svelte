@@ -3,29 +3,22 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { loadFailure } from '$lib/errors/report';
+	import { createQuery } from '@tanstack/svelte-query';
 	import { fetchRolePermissions, type RolePermission } from '$lib/org/api';
 
 	let { db, roleName }: { db: string; roleName: string } = $props();
 
-	let permissions = $state<RolePermission[] | null>(null);
-	let failed = $state<string | null>(null);
-
-	async function load() {
-		permissions = null;
-		failed = null;
-		try {
-			permissions = await fetchRolePermissions(db, roleName);
-		} catch (error) {
-			failed = loadFailure(error, 'Permissions could not be loaded.');
-			permissions = [];
-		}
-	}
-
-	$effect(() => {
-		void db;
-		void roleName;
-		void load();
-	});
+	const query = createQuery(() => ({
+		queryKey: ['org', db, 'roles', roleName, 'permissions'],
+		queryFn: () => fetchRolePermissions(db, roleName)
+	}));
+	const permissions = $derived<RolePermission[] | null>(query.isError ? [] : (query.data ?? null));
+	const failed = $derived(
+		query.error ? loadFailure(query.error, 'Permissions could not be loaded.') : null
+	);
+	const load = async () => {
+		await query.refetch();
+	};
 
 	const opLabel = { read: 'View', create: 'Create', write: 'Edit', delete: 'Delete' } as const;
 	const opOrder = ['read', 'create', 'write', 'delete'] as const;

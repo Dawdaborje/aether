@@ -174,6 +174,9 @@ pub enum CatalogError {
     #[error("the documentation of plugin `{plugin}` ([docs] in plugin.toml) has problems: {problems}")]
     Docs { plugin: String, problems: String },
 
+    #[error("the manuals of plugin `{plugin}` (its manuals/ folder) have problems: {problems}")]
+    Manuals { plugin: String, problems: String },
+
     #[error("manifest {0} does not declare `plugin.wasm_file` or `plugin.script`")]
     MissingWasmFile(PathBuf),
 
@@ -349,6 +352,8 @@ pub struct LoadedPlugin {
     pub written_files: usize,
     /// Files that did not change and were not copied again.
     pub reused_files: usize,
+    /// Things to look at that do not stop the load (manual routes that cannot be checked here).
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]

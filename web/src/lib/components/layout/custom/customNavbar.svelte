@@ -2,6 +2,7 @@
 	import { themeStore } from '$lib/theme';
 	import NavMenu from '../NavMenu.svelte';
 	import UserMenu from '../shell/UserMenu.svelte';
+	import ManualButton from '$lib/manuals/ManualButton.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
 	import { builtInNav, pluginNavItems } from '../nav';
 	import { appsStore } from '$lib/apps/appsStore.svelte';
@@ -25,6 +26,7 @@
 	<h1 class="type-title">{nav.header ?? themeStore.theme.label}</h1>
 	<div class="flex items-center gap-4">
 		<NavMenu items={nav.items} />
+		<ManualButton tone="on-primary" />
 		<UserMenu tone="on-primary" />
 	</div>
 </nav>

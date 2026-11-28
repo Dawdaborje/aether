@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { choiceParam, numberParam, textParam, withParams } from './filterParams';
 
 const q = (s: string) => new URLSearchParams(s);

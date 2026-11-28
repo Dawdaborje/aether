@@ -84,7 +84,7 @@ needs is disabled.
 
 ## In the desk
 
-A developer does all of this from an organization's **Plugins** tab
+A developer does all of this from the desk's **Plugins** page
 (`/desk/organizations/<db>/plugins`): a switch per plugin enables or disables it, each row says
 which installed plugins it needs and which need it, and **Uninstall** / **Uninstall and purge**
 first show what will go (the removal order, and the tables and record counts). A purge asks for

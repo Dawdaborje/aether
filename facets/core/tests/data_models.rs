@@ -30,7 +30,9 @@ const NAMESPACE: &str = "aether_data_models_test";
 static SETUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct World {
-    session: Surreal<Client>,
+    /// One SurrealDB session for the test and the kernel, as in the server (a session cloned just
+    /// before a query can lose that query).
+    session: Arc<Surreal<Client>>,
     org: String,
 }
 
@@ -54,7 +56,7 @@ impl World {
         let org = format!("org_{label}_{suffix}");
         aether_orm::migrate_org(&db, NAMESPACE, &org).await?;
         db.use_ns(NAMESPACE).use_db(&org).await?;
-        Ok(Some(Self { session: db, org }))
+        Ok(Some(Self { session: Arc::new(db), org }))
     }
 
     /// Apply the models (the upgrade step) and say what it did.
@@ -86,7 +88,7 @@ impl World {
                 .into_iter()
                 .collect(),
             grants,
-            Arc::new(self.session.clone()),
+            self.session.clone(),
             DbScope::new(NAMESPACE, &self.org),
             NotificationHub::default(),
             CallInfo::new(
@@ -117,6 +119,7 @@ impl World {
             core: None,
             public_base: String::new(),
             open_session: None,
+            overlays: None,
         });
         ctx
     }
@@ -1344,7 +1347,7 @@ mod rules_enforcement {
                 .into_iter()
                 .collect(),
             grants,
-            Arc::new(world.session.clone()),
+            world.session.clone(),
             DbScope::new(NAMESPACE, &world.org),
             NotificationHub::default(),
             CallInfo::new(
@@ -2152,7 +2155,7 @@ mod workflow_enforcement {
                 .into_iter()
                 .collect(),
             grants,
-            Arc::new(world.session.clone()),
+            world.session.clone(),
             DbScope::new(NAMESPACE, &world.org),
             NotificationHub::default(),
             CallInfo::new(
@@ -2875,7 +2878,7 @@ mod history_reads {
             .into_iter()
             .collect(),
             grants,
-            Arc::new(world.session.clone()),
+            world.session.clone(),
             DbScope::new(NAMESPACE, &world.org),
             NotificationHub::default(),
             CallInfo::new(
@@ -3655,4 +3658,82 @@ mod import_rows {
         let _ = Action::Create;
         Ok(())
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn save_hooks_refuse_fill_in_and_switch_off_when_they_keep_failing() -> TestResult {
+    let Some(world) = World::new("hooks").await? else {
+        return Ok(());
+    };
+    let model = note();
+    world.apply(std::slice::from_ref(&model)).await?;
+    let ctx = world.ctx(std::slice::from_ref(&model));
+    let table = model.model_id.clone().unwrap_or_default();
+    world
+        .session
+        .query(
+            "CREATE hooks SET label = 'Length', model = $table, event = 'before_save', language = 'rhai', \
+                 source = $check, enabled = true, sort = 0, created_by = 'users:admin', updated_by = 'users:admin'; \
+             CREATE hooks SET label = 'Broken', model = $table, event = 'before_save', language = 'lua', \
+                 source = $broken, enabled = true, sort = 1, created_by = 'users:admin', updated_by = 'users:admin';",
+        )
+        .bind(("table", table.clone()))
+        .bind((
+            "check",
+            r#"fn before_save(input) {
+                if input.record.pages > 100 { fail("A note has at most 100 pages"); }
+                if input.is_new && input.actor.id == "users:u1" { #{ body: "written by u1" } }
+            }"#,
+        ))
+        // Fails until the note is titled `ok`: an error, not a refusal.
+        .bind((
+            "broken",
+            "function before_save(input) if input.record.title ~= 'ok' then return 1 + nil end return nil end",
+        ))
+        .await?
+        .check()?;
+
+    // A refusal by `fail` reaches the person and nothing is written.
+    let refused = kernel_command(
+        &ctx,
+        "db::create",
+        json!({ "model": "note", "data": { "title": "ok", "pages": 500 } }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.for_the_person().as_deref(), Some("A note has at most 100 pages"));
+    assert!(world.raw(&table).await?.is_empty());
+
+    // A value the hook returns is saved with the person's own.
+    let created = kernel_command(
+        &ctx,
+        "db::create",
+        json!({ "model": "note", "data": { "title": "ok", "pages": 3 } }),
+    )
+    .await?;
+    assert_eq!(created["data"]["body"], "written by u1");
+
+    // A hook that errors refuses the save it guards, and after five errors in a row it is off.
+    for attempt in 0..5 {
+        let failed = kernel_command(
+            &ctx,
+            "db::create",
+            json!({ "model": "note", "data": { "title": format!("n{attempt}") } }),
+        )
+        .await
+        .unwrap_err();
+        assert!(failed.to_string().contains("Broken"), "{failed}");
+    }
+    let mut response = world
+        .session
+        .query("SELECT VALUE [enabled, disabled_reason] FROM hooks WHERE label = 'Broken'; SELECT outcome FROM hook_runs;")
+        .await?
+        .check()?;
+    let state: Vec<Value> = response.take(0)?;
+    assert_eq!(state[0][0], false, "{state:?}");
+    let runs: Vec<Value> = response.take(1)?;
+    assert!(runs.iter().filter(|run| run["outcome"] == "error").count() >= 5);
+    kernel_command(&ctx, "db::create", json!({ "model": "note", "data": { "title": "after" } })).await?;
+    Ok(())
 }

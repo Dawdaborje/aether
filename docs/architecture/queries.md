@@ -125,9 +125,9 @@ them", an `in` filter) and **Add custom filter…**, a familiar rule builder: ru
 "all" or "any", with nested groups. Each column offers the operators that fit it (text: contains, does not contain,
 starts with, ends with; numbers and dates: greater or less than, between; choices: any of, none of; every column: is
 set, is not set). The result is one `filter` object like the ones above, kept as a single chip, in the page address
-and in saved favorites. Incomplete rules are ignored until they are filled in.
+and in saved views. Incomplete rules are ignored until they are filled in.
 
 List pages build a kernel filter in the browser (chips → filter JSON) and send it to the plugin
 `source` as `filter`, plus optional `q` / `search_fields` / `group_by`. The plugin should AND
-`filter` into its query (or pass it through to `db::search`). Per-user saved searches live in core
-as `search_favorites` (`GET`/`POST` `/api/ui/search/favorites`, `DELETE` `/api/ui/search/favorites/{id}`).
+`filter` into its query (or pass it through to `db::search`). Saved searches are **saved views** (search, order and columns, private or shared), kept per organization in
+`ui_views` behind `/api/ui/views`; see Customization ([customization.md](customization.md#saved-views)).

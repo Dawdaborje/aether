@@ -55,15 +55,35 @@ pub async fn enabled_bridge_keys(db: &Surreal<Client>) -> Result<HashSet<String>
     Ok(response.take::<Vec<String>>(0)?.into_iter().collect())
 }
 
-/// Drop catalog entries for bridges that are not enabled (and empty groups left behind).
+/// Kernel features that do nothing without one of their bridges, by setting-key prefix. Their
+/// settings stay hidden until one of those bridges is enabled. (Inbound mail is not here: its
+/// `generic` webhook needs no bridge.)
+fn feature_bridges(key: &str) -> Option<&'static [&'static str]> {
+    static AI: std::sync::LazyLock<Vec<&'static str>> =
+        std::sync::LazyLock::new(|| aether_ai::PROVIDERS.iter().map(|p| p.key).collect());
+    if key.starts_with("ai.") {
+        Some(AI.as_slice())
+    } else if key.starts_with("ocr.") {
+        Some(aether_kernel::ocr_jobs::ENGINES)
+    } else {
+        None
+    }
+}
+
+/// Whether a setting is shown: a bridge's own setting needs that bridge enabled, a bridge-backed
+/// feature's setting needs any of its bridges enabled, and everything else always shows.
+fn setting_visible(key: &str, enabled: &HashSet<String>) -> bool {
+    if let Some(name) = bridge_name_from_setting_key(key) {
+        return enabled.contains(name);
+    }
+    feature_bridges(key).is_none_or(|bridges| bridges.iter().any(|b| enabled.contains(*b)))
+}
+
+/// Drop catalog entries for bridges that are not enabled, and for features none of whose bridges
+/// is enabled (and empty groups left behind).
 pub fn retain_enabled_bridge_settings(catalog: &mut Vec<CatalogGroup>, enabled: &HashSet<String>) {
     for group in catalog.iter_mut() {
-        group
-            .items
-            .retain(|item| match bridge_name_from_setting_key(&item.key) {
-                Some(name) => enabled.contains(name),
-                None => true,
-            });
+        group.items.retain(|item| setting_visible(&item.key, enabled));
     }
     catalog.retain(|group| !group.items.is_empty());
 }
@@ -208,6 +228,19 @@ mod tests {
         );
         assert_eq!(bridge_name_from_setting_key("bridge."), None);
         assert_eq!(bridge_name_from_setting_key("bridge.only"), None);
+    }
+
+    #[test]
+    fn feature_settings_wait_for_one_of_their_bridges() {
+        let on = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<HashSet<_>>();
+        assert!(!setting_visible("ai.enabled", &on(&[])));
+        assert!(setting_visible("ai.enabled", &on(&["anthropic"])));
+        assert!(!setting_visible("ocr.max_pages", &on(&["ollama"])));
+        assert!(setting_visible("ocr.max_pages", &on(&["liteparse"])));
+        assert!(!setting_visible("bridge.smtp.host", &on(&["liteparse"])));
+        assert!(setting_visible("bridge.smtp.host", &on(&["smtp"])));
+        assert!(setting_visible("mail.keep_days", &on(&[])));
+        assert!(setting_visible("aiden.x", &on(&[])));
     }
 
     #[test]

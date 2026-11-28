@@ -46,6 +46,8 @@ pub(super) struct NewPlugin {
     pub(super) ai_tools: Vec<serde_json::Value>,
     /// The plugin's rendered documentation (`[docs]`), see `plugin_manager::docs`.
     pub(super) docs: Option<serde_json::Value>,
+    /// The plugin's rendered manuals and glossary (`manuals/`), see `plugin_manager::manuals`.
+    pub(super) manuals: Option<serde_json::Value>,
     pub(super) is_builtin: bool,
     pub(super) is_active: bool,
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { actionsFor, ago, iconFor, readListing, type Item } from './files';
 
 const file = (over: Partial<Item> = {}): Item => ({
@@ -59,7 +59,13 @@ describe('files', () => {
 			'versions',
 			'trash'
 		]);
-		expect(ids(file({ level: 'view' }))).toEqual(['open', 'download', 'favourite', 'comments', 'versions']);
+		expect(ids(file({ level: 'view' }))).toEqual([
+			'open',
+			'download',
+			'favourite',
+			'comments',
+			'versions'
+		]);
 		expect(ids({ id: 'd', kind: 'folder', name: 'D', level: 'owner' })).toEqual([
 			'open',
 			'rename',
@@ -72,7 +78,8 @@ describe('files', () => {
 	});
 
 	it('offers the office editor for office files, with a label that says whether they may change it', () => {
-		const edit = (name: string, level = 'owner') => actionsFor(file({ name, level }), 'folder').find((a) => a.id === 'edit_online');
+		const edit = (name: string, level = 'owner') =>
+			actionsFor(file({ name, level }), 'folder').find((a) => a.id === 'edit_online');
 		expect(edit('Plan.DOCX')?.label).toBe('Edit online');
 		expect(edit('sheet.xlsx', 'view')?.label).toBe('Open in editor');
 		expect(edit('slides.odp')).toBeDefined();

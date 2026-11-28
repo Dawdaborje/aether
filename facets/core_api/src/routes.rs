@@ -31,6 +31,9 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(web)
         .merge(crate::theme_api::routes())
+        .merge(crate::theme_customize_api::routes())
+        .merge(crate::overlays_api::routes())
+        .merge(crate::hooks_api::routes())
         .merge(crate::apps_api::routes())
         .merge(crate::bridges_api::routes())
         .merge(crate::catalog_api::routes())
@@ -42,7 +45,8 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::mantle_api::routes())
         .merge(crate::health_api::routes())
         .merge(crate::audit_api::routes())
-        .merge(crate::search_favorites_api::routes())
+        .merge(crate::views_api::routes())
+        .merge(crate::me_prefs_api::routes())
         .merge(crate::record_favorites_api::routes())
         .merge(crate::viewers_api::routes())
         .merge(crate::packs_api::routes())
@@ -67,5 +71,6 @@ pub fn routes() -> Router<AppState> {
             post(aether_core::plugin_manager::api::invoke_plugin),
         )
         .merge(aether_core::pages_api::routes())
+        .merge(aether_core::manuals_api::routes())
         .nest("/api/settings", settings_api::routes())
 }

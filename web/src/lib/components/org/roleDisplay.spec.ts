@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { humanizeRoleName, kindLabel, resolveRoleDisplay, roleKind } from './roleDisplay';
 
 describe('roleDisplay', () => {

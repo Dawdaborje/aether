@@ -1,0 +1,17 @@
+{
+  "code": "hook",
+  "name": "Save hooks",
+  "description": "Read and keep the organization's save hooks: the Rhai or Lua scripts that run when its records are saved.",
+  "capabilities": [
+    {
+      "code": "read",
+      "name": "Read save hooks",
+      "description": "List the organization's save hooks, read one with its versions and runs, and try a script on a record without saving anything. When the call acts for a person, they need the ui.customize and hook.manage permissions. Maps to kernel commands hook::list, hook::get and hook::preview."
+    },
+    {
+      "code": "manage",
+      "name": "Keep save hooks",
+      "description": "Make a save hook, save a new version of one, and switch one on or off. When the call acts for a person, they need the ui.customize and hook.manage permissions. Maps to kernel commands hook::save, hook::enable and hook::disable."
+    }
+  ]
+}

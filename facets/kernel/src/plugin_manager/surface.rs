@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
 
+use aether_docs::manuals::PluginManuals;
+
 use crate::cache::Cache;
 use crate::plugin_manager::components::CatalogComponentRow;
 
@@ -165,6 +167,32 @@ pub async fn i18n_cached(
     let store = i18n.clone().unwrap_or(Value::Null);
     let _ = cache.warm_set_plugin_json(name, version, "i18n", &store);
     Ok(i18n)
+}
+
+/// The manuals and glossary of one catalogued plugin version (`None` when it has none), decoded once per process.
+pub async fn manuals_cached(
+    cache: &Cache,
+    core: &Surreal<Client>,
+    name: &str,
+    version: &str,
+) -> Result<Option<Arc<PluginManuals>>, surrealdb::Error> {
+    if let Some(found) = cache.warm_plugin_decoded::<Option<Arc<PluginManuals>>>(name, version, "manuals") {
+        return Ok((*found).clone());
+    }
+    let mut response = core
+        .query("SELECT VALUE manuals FROM plugins WHERE name = $name AND version = $version AND manuals != NONE LIMIT 1;")
+        .bind(("name", name.to_string()))
+        .bind(("version", version.to_string()))
+        .await?
+        .check()?;
+    let rows: Vec<Value> = response.take(0)?;
+    let manuals = rows
+        .into_iter()
+        .next()
+        .and_then(|json| serde_json::from_value::<PluginManuals>(json).ok())
+        .map(Arc::new);
+    cache.warm_set_plugin_decoded(name, version, "manuals", Arc::new(manuals.clone()));
+    Ok(manuals)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

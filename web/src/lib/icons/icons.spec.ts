@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { defaultTheme } from '$lib/theme/default';
 import { themeStore } from '$lib/theme/themeStore.svelte';
 import { defaultIcon, defaultIcons, iconRef, themeIcon } from './index';

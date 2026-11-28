@@ -1,3 +1,4 @@
+import { queryClient } from '$lib/api/query';
 import { fetchMe, logout, type AuthUser, type MeResponse } from './api';
 
 type Principal =
@@ -84,6 +85,13 @@ class AuthSession {
 		);
 	}
 
+	/** May edit the organization's theme and interface (`ui.customize`, owner, or developer). */
+	get canCustomize(): boolean {
+		if (this.principal.status !== 'user') return false;
+		const me = this.principal.me;
+		return me.user.is_developer || (me.permissions ?? []).includes('ui.customize');
+	}
+
 	/** May open Settings for the current org (owner, org_admin, or developer). */
 	get canManageOrg(): boolean {
 		return this.principal.status === 'user' && this.principal.me.can_manage_org === true;
@@ -116,12 +124,20 @@ class AuthSession {
 	/** End the session on the server and forget it here. */
 	async signOut(): Promise<void> {
 		await logout();
+		// Everything cached belonged to the old session.
+		queryClient.clear();
 		this.principal = { status: 'anonymous' };
 		announceSessionChanged();
 	}
 
 	async load(): Promise<void> {
-		const me = await fetchMe();
+		// Never from cache: a stale `/me` would show the wrong user after another tab signed in.
+		const me = await queryClient.fetchQuery({
+			queryKey: ['auth', 'me'],
+			queryFn: fetchMe,
+			staleTime: 0,
+			retry: false
+		});
 		this.principal = me ? { status: 'user', me } : { status: 'anonymous' };
 	}
 

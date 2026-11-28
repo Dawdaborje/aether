@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { Q_FIELD, makeChip } from './filterCodec';
 import { decodeSearchParams, encodeSearchParams, mergeSearchIntoUrl } from './urlState';
 

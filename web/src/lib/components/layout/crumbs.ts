@@ -23,8 +23,8 @@ function decoded(segment: string): string {
 /**
  * The trail for a page under `/desk/organizations/<db>/…`:
  * Organizations › Acme › Roles › editor. The overview page is the organization itself, so
- * its trail stops at the organization name. A single-organization installation has no
- * "Organizations" list to go back to.
+ * its trail stops at the organization name. A single-organization installation never names
+ * the organization: the trail starts at the section (the overview is "Company").
  */
 export function orgCrumbs(opts: {
 	single: boolean;
@@ -37,12 +37,13 @@ export function orgCrumbs(opts: {
 	const [section, ...rest] = after.split('/').filter(Boolean);
 	const sectionLabel = section && section !== 'overview' ? ORG_SECTIONS[section] : undefined;
 
+	if (opts.single && !sectionLabel) return [{ label: 'Company' }];
 	const trail: Crumb[] = opts.single
 		? []
 		: [{ label: 'Organizations', href: '/desk/organizations' }];
 	if (!sectionLabel) return [...trail, { label: opts.name }];
 
-	trail.push({ label: opts.name, href: `${base}/overview` });
+	if (!opts.single) trail.push({ label: opts.name, href: `${base}/overview` });
 	const detail = section === 'roles' && rest[0] ? decoded(rest[0]) : undefined;
 	if (!detail) return [...trail, { label: sectionLabel }];
 	return [...trail, { label: sectionLabel, href: `${base}/${section}` }, { label: detail }];

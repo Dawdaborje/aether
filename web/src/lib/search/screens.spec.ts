@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import type { AppTileData } from '$lib/components/apps/types';
 import { buildScreenIndex, scoreScreen, searchScreens } from './screens';
 import { recordHits } from './screenSearch.svelte';

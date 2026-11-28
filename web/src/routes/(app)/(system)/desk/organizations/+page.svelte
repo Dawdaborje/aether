@@ -5,14 +5,19 @@
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { errorMessage } from '$lib/errors/report';
 	import { fetchOrganizations } from '$lib/org/api';
+	import { useQueryClient } from '@tanstack/svelte-query';
 
 	// An installation has one organization, so there is no list to show: go to it.
 	let failed = $state<string | null>(null);
+	const client = useQueryClient();
 
 	async function open() {
 		failed = null;
 		try {
-			const [only] = await fetchOrganizations();
+			const [only] = await client.fetchQuery({
+				queryKey: ['organizations'],
+				queryFn: fetchOrganizations
+			});
 			if (only) {
 				await goto(resolve(`/desk/organizations/${only.db_name}/overview`), { replaceState: true });
 			} else {

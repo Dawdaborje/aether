@@ -183,6 +183,35 @@ pub trait BridgeHandle: Send + Sync {
     }
 }
 
+/// Reads and publishes the organization's overlays for `overlay::*`. The kernel's HTTP layer
+/// provides it, so the commands check, version and cache exactly as the editor does.
+#[async_trait::async_trait]
+pub trait OverlayHandle: Send + Sync {
+    /// The published, active overlays of the page declared at `page`.
+    async fn get(&self, org: &str, page: &str) -> Result<serde_json::Value, String>;
+    /// Check `document` (or, when absent, the overlay's draft) and publish it as a new version,
+    /// for `actor` (`users:…` or a system name) in request `request_id`.
+    async fn apply(
+        &self,
+        org: &str,
+        actor: &crate::access::audit::Actor,
+        request_id: &str,
+        overlay: &str,
+        document: Option<serde_json::Value>,
+        reason: Option<String>,
+    ) -> Result<serde_json::Value, String>;
+    /// Publish version `version` of the overlay again (0: no changes).
+    async fn revert(
+        &self,
+        org: &str,
+        actor: &crate::access::audit::Actor,
+        request_id: &str,
+        overlay: &str,
+        version: i64,
+        reason: Option<String>,
+    ) -> Result<serde_json::Value, String>;
+}
+
 /// Kernel services a plugin reaches through host commands. They are handed in already scoped
 /// to the organization of the call, so a command never has to pick the scope itself.
 #[derive(Clone)]
@@ -206,6 +235,8 @@ pub struct HostServices {
     pub open_session: Option<
         std::sync::Arc<dyn Fn() -> Surreal<surrealdb::engine::remote::ws::Client> + Send + Sync>,
     >,
+    /// The organization's overlays, for `overlay::*`; absent where the HTTP layer is not running.
+    pub overlays: Option<std::sync::Arc<dyn OverlayHandle>>,
 }
 
 /// Execution context for one plugin invocation.

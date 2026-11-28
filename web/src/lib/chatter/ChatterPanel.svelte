@@ -2,6 +2,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import UserAvatar from '$lib/components/auth/UserAvatar.svelte';
 	import { untrack } from 'svelte';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { notificationsStore } from '$lib/notifications/notificationsStore.svelte';
@@ -13,7 +14,8 @@
 		linkIdsByTarget,
 		type ChatterMessage,
 		type ChatterThread,
-		type Person
+		type Person,
+		type Answer
 	} from './api';
 
 	let {
@@ -55,10 +57,23 @@
 	let confirmDelete = $state<string | null>(null);
 	let failure = $state<string | null>(null);
 
+	const client = useQueryClient();
+	const threadKey = $derived(['chatter', plugin, model, recordKey]);
+	/** Posting, editing, deleting, restoring and following share one mutation; the thread is read again after it. */
+	const write = createMutation(() => ({
+		mutationFn: (work: () => Promise<Answer<unknown>>) => work(),
+		onSettled: () => client.invalidateQueries({ queryKey: threadKey })
+	}));
+
 	let latest = 0;
 	async function load(): Promise<void> {
 		const current = ++latest;
-		const answer = await chatterApi.thread(plugin, model, recordKey, showTrash);
+		// Always fresh (another person may just have posted); the cache shares one request.
+		const answer = await client.fetchQuery({
+			queryKey: [...threadKey, showTrash],
+			queryFn: () => chatterApi.thread(plugin, model, recordKey, showTrash),
+			staleTime: 0
+		});
 		if (current !== latest) return;
 		if (!answer.ok) {
 			// A private or missing record shows no chatter rather than an error box.
@@ -153,13 +168,16 @@
 		const mentions = Object.entries(picked)
 			.filter(([name]) => draft.includes(`@${name}`))
 			.map(([, actor]) => actor);
-		const answer = await chatterApi.post(plugin, model, recordKey, {
-			kind: mode,
-			body: draft,
-			mentions,
-			link,
-			guest_name: thread.member ? undefined : guestName
-		});
+		const member = thread.member;
+		const answer = await write.mutateAsync(() =>
+			chatterApi.post(plugin, model, recordKey, {
+				kind: mode,
+				body: draft,
+				mentions,
+				link,
+				guest_name: member ? undefined : guestName
+			})
+		);
 		posting = false;
 		if (!answer.ok) {
 			postError = answer.error;
@@ -172,7 +190,9 @@
 	}
 
 	async function saveEdit(message: ChatterMessage): Promise<void> {
-		const answer = await chatterApi.edit(plugin, model, recordKey, message.id, editDraft);
+		const answer = await write.mutateAsync(() =>
+			chatterApi.edit(plugin, model, recordKey, message.id, editDraft)
+		);
 		if (!answer.ok) {
 			failure = answer.error;
 			return;
@@ -183,20 +203,26 @@
 	}
 
 	async function remove(message: ChatterMessage): Promise<void> {
-		const answer = await chatterApi.remove(plugin, model, recordKey, message.id);
+		const answer = await write.mutateAsync(() =>
+			chatterApi.remove(plugin, model, recordKey, message.id)
+		);
 		confirmDelete = null;
 		failure = answer.ok ? null : answer.error;
 		await load();
 	}
 
 	async function restore(message: ChatterMessage): Promise<void> {
-		const answer = await chatterApi.restore(plugin, model, recordKey, message.id);
+		const answer = await write.mutateAsync(() =>
+			chatterApi.restore(plugin, model, recordKey, message.id)
+		);
 		failure = answer.ok ? null : answer.error;
 		await load();
 	}
 
 	async function follow(following: boolean, muted?: boolean): Promise<void> {
-		const answer = await chatterApi.follow(plugin, model, recordKey, following, muted);
+		const answer = await write.mutateAsync(() =>
+			chatterApi.follow(plugin, model, recordKey, following, muted)
+		);
 		failure = answer.ok ? null : answer.error;
 		await load();
 	}

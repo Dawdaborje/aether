@@ -18,6 +18,8 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import DependencyGraph from './DependencyGraph.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
+	import { browser } from '$app/environment';
+	import { createMutation, createQuery } from '@tanstack/svelte-query';
 
 	let {
 		open = $bindable(false),
@@ -57,69 +59,42 @@
 	});
 
 	// The functions the selected version offers, read when the version changes.
-	let functionsInfo = $state<PluginFunctions | null>(null);
-	let functionsError = $state<string | null>(null);
-	let functionsLoading = $state(false);
-	let functionsFor = '';
-
-	$effect(() => {
-		const current = open ? plugin : null;
-		if (!current) {
-			functionsInfo = null;
-			functionsError = null;
-			functionsFor = '';
-			return;
-		}
-		const wanted = `${current.name}@${current.version}`;
-		if (wanted === functionsFor) return;
-		functionsFor = wanted;
-		functionsInfo = null;
-		functionsError = null;
-		functionsLoading = true;
-		fetchPluginFunctions(current.name, current.version)
-			.then((info) => {
-				if (functionsFor === wanted) functionsInfo = info;
-			})
-			.catch((error) => {
-				if (functionsFor === wanted) {
-					functionsError =
-						error instanceof Error ? error.message : 'Could not read the plugin functions';
-				}
-			})
-			.finally(() => {
-				if (functionsFor === wanted) functionsLoading = false;
-			});
-	});
+	const pluginName = $derived(plugin?.name ?? '');
+	const pluginVersion = $derived(plugin?.version ?? '');
+	const shown = $derived(browser && open && !!plugin);
+	const functionsQuery = createQuery(() => ({
+		queryKey: ['catalog', 'functions', pluginName, pluginVersion],
+		queryFn: () => fetchPluginFunctions(pluginName, pluginVersion),
+		enabled: shown
+	}));
+	const functionsInfo = $derived<PluginFunctions | null>(
+		open && plugin ? (functionsQuery.data ?? null) : null
+	);
+	const functionsError = $derived(
+		functionsQuery.error
+			? functionsQuery.error instanceof Error
+				? functionsQuery.error.message
+				: 'Could not read the plugin functions'
+			: null
+	);
+	const functionsLoading = $derived(functionsQuery.isLoading);
 
 	// What the version asks for and offers: capabilities, model access, roles, pages, models.
-	let details = $state<PluginDetails | null>(null);
-	let detailsError = $state<string | null>(null);
-	let detailsFor = '';
-
-	$effect(() => {
-		const current = open ? plugin : null;
-		if (!current) {
-			details = null;
-			detailsError = null;
-			detailsFor = '';
-			return;
-		}
-		const wanted = `${current.name}@${current.version}`;
-		if (wanted === detailsFor) return;
-		detailsFor = wanted;
-		details = null;
-		detailsError = null;
-		fetchPluginDetails(current.name, current.version)
-			.then((info) => {
-				if (detailsFor === wanted) details = info;
-			})
-			.catch((error) => {
-				if (detailsFor === wanted) {
-					detailsError =
-						error instanceof Error ? error.message : 'Could not read the plugin details';
-				}
-			});
-	});
+	const detailsQuery = createQuery(() => ({
+		queryKey: ['catalog', 'details', pluginName, pluginVersion],
+		queryFn: () => fetchPluginDetails(pluginName, pluginVersion),
+		enabled: shown
+	}));
+	const details = $derived<PluginDetails | null>(
+		open && plugin ? (detailsQuery.data ?? null) : null
+	);
+	const detailsError = $derived(
+		detailsQuery.error
+			? detailsQuery.error instanceof Error
+				? detailsQuery.error.message
+				: 'Could not read the plugin details'
+			: null
+	);
 
 	const createdLabel = $derived(plugin ? formatCatalogDate(plugin.date_created) : null);
 	const changeSummary = $derived(plugin ? formatFileChangeSummary(plugin) : null);
@@ -145,6 +120,10 @@
 	);
 
 	let seeding = $state(false);
+	const seed = createMutation(() => ({
+		mutationFn: (input: { plugins: string[]; orgs: string[] }) =>
+			seedApps(input.plugins, input.orgs)
+	}));
 	let seedMessage = $state<string | null>(null);
 	let seedError = $state<string | null>(null);
 
@@ -164,7 +143,7 @@
 				orgStore.current && plugin.installed_in.includes(orgStore.current)
 					? [orgStore.current]
 					: [...plugin.installed_in];
-			const results = await seedApps([plugin.name], orgs);
+			const results = await seed.mutateAsync({ plugins: [plugin.name], orgs });
 			const parts: string[] = [];
 			for (const row of results) {
 				if (row.error) {
@@ -274,7 +253,7 @@
 							<dd>{createdLabel}</dd>
 						{/if}
 						<dt class="text-muted-foreground">Category</dt>
-						<dd>{categoryLabel(plugin.category)}</dd>
+						<dd>{categoryLabel(plugin.category, plugin.category_label)}</dd>
 						{#if plugin.kind}
 							<dt class="text-muted-foreground">Kind</dt>
 							<dd class="capitalize">{plugin.kind}</dd>

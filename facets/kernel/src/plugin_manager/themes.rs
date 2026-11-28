@@ -277,7 +277,7 @@ const UNSAFE_VALUE: &str =
 
 /// Colour tokens: `--name: value` pairs written into the app's stylesheet. Names are
 /// lowercase words joined by `-`; values cannot end the declaration or the rule.
-fn validate_palette(palette: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn validate_palette(palette: &Map<String, Value>) -> Result<(), String> {
     if palette.len() > MAX_TOKENS {
         return Err(format!("more than {MAX_TOKENS} tokens"));
     }
@@ -312,7 +312,7 @@ pub const SHAPE_ROLES: &[&str] = &[
 
 /// `shape` is `{ "scale"?: { <step>: <length> }, "roles"?: { <role>: <corner> } }`, where a
 /// corner value is a step, `none`, `full` or a length, or up to four of them separated by spaces. Lengths are `0` or a number with `px`, `rem`, `em` or `%`.
-fn validate_shape(shape: &Value) -> Result<(), String> {
+pub(crate) fn validate_shape(shape: &Value) -> Result<(), String> {
     let shape = shape.as_object().ok_or("must be an object")?;
     for key in shape.keys() {
         if key != "scale" && key != "roles" {
@@ -397,7 +397,7 @@ pub const TYPE_PROPERTIES: &[&str] = &[
 
 /// `type` is `{ "scale"?: { <step>: <length> }, "roles"?: { <role>: { "size"?, "line_height"?,
 /// "weight"?, "tracking"?, "family"?, "case"? } } }`.
-fn validate_type(type_: &Value) -> Result<(), String> {
+pub(crate) fn validate_type(type_: &Value) -> Result<(), String> {
     let type_ = type_.as_object().ok_or("must be an object")?;
     for key in type_.keys() {
         if key != "scale" && key != "roles" {

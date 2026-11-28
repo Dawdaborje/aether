@@ -2,7 +2,12 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
-	import { onMount } from 'svelte';
+	import {
+		createMutation,
+		createQuery,
+		keepPreviousData,
+		useQueryClient
+	} from '@tanstack/svelte-query';
 	import { page } from '$app/state';
 	import { choiceParam, numberParam, textParam } from '$lib/url/filterParams';
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
@@ -28,8 +33,17 @@
 
 	let { db }: { db: string } = $props();
 
-	let tasks = $state<ScheduleTask[] | null>(null);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const tasksQuery = createQuery(() => ({
+		queryKey: ['org', db, 'schedules', 'tasks'],
+		queryFn: () => fetchScheduleTasks(db)
+	}));
+	const tasks = $derived<ScheduleTask[] | null>(
+		tasksQuery.isError ? [] : (tasksQuery.data ?? null)
+	);
+	const failed = $derived(
+		tasksQuery.error ? loadFailure(tasksQuery.error, 'Schedules could not be loaded.') : null
+	);
 	// The filters live in the address bar (?q=&plugin=&source=&status=&state=&within=&kind=&origin=),
 	// so a refresh or a shared link shows the same view.
 	const urlParams = page.url.searchParams;
@@ -55,11 +69,7 @@
 	let bulkWorking = $state(false);
 
 	const JOBS_PAGE = 25;
-	let jobs = $state<ScheduleJob[]>([]);
-	let jobsTotal = $state(0);
 	let jobsOffset = $state(0);
-	let jobsLoading = $state(false);
-	let jobsFailed = $state<string | null>(null);
 	let jobKind = $state<'all' | 'plugin' | 'communication'>(
 		choiceParam(urlParams, 'kind', ['all', 'plugin', 'communication'], 'all')
 	);
@@ -69,55 +79,30 @@
 	let jobOpen = $state(false);
 	let jobId = $state<string | null>(null);
 
+	/** The job filters as last applied; the text filter waits for a pause in typing. */
+	const currentJobFilters = () => ({
+		// "Never ran" is about schedules; jobs have always run or are queued.
+		state: lastState === 'all' || lastState === 'never' ? undefined : lastState,
+		kind: jobKind === 'all' ? undefined : jobKind,
+		plugin: pluginFilter || undefined,
+		origin: jobOrigin === 'all' ? undefined : jobOrigin,
+		q: query,
+		sinceSecs: ranWithin * 3600
+	});
+	let jobFilters = $state(currentJobFilters());
+
 	async function load() {
-		failed = null;
-		try {
-			tasks = await fetchScheduleTasks(db);
-		} catch (error) {
-			failed = loadFailure(error, 'Schedules could not be loaded.');
-			tasks = [];
-		}
-		await loadJobs();
+		await Promise.all([tasksQuery.refetch(), jobsQuery.refetch()]);
 	}
 
-	let jobsRequest = 0;
-	async function loadJobs() {
-		const request = ++jobsRequest;
-		jobsLoading = true;
-		jobsFailed = null;
-		try {
-			const page = await fetchScheduleJobs(db, {
-				limit: JOBS_PAGE,
-				offset: jobsOffset,
-				// "Never ran" is about schedules; jobs have always run or are queued.
-				state: lastState === 'all' || lastState === 'never' ? undefined : lastState,
-				kind: jobKind === 'all' ? undefined : jobKind,
-				plugin: pluginFilter || undefined,
-				origin: jobOrigin === 'all' ? undefined : jobOrigin,
-				q: query,
-				sinceSecs: ranWithin * 3600
-			});
-			if (request !== jobsRequest) return;
-			jobs = page.jobs;
-			jobsTotal = page.total;
-			// The last page may have emptied after a filter change or a purge.
-			if (page.jobs.length === 0 && jobsOffset > 0) {
-				jobsOffset = Math.max(0, Math.floor((page.total - 1) / JOBS_PAGE) * JOBS_PAGE);
-				if (page.total > 0) void loadJobs();
-			}
-		} catch (error) {
-			if (request !== jobsRequest) return;
-			jobsFailed = loadFailure(error, 'Jobs could not be loaded.');
-			jobs = [];
-			jobsTotal = 0;
-		} finally {
-			if (request === jobsRequest) jobsLoading = false;
-		}
-	}
+	/** Stop, restart and run-now share one mutation; schedules and jobs are fetched again after it. */
+	const act = createMutation(() => ({
+		mutationFn: (action: () => Promise<unknown>) => action(),
+		onSettled: () => client.invalidateQueries({ queryKey: ['org', db, 'schedules'] })
+	}));
 
 	function goToJobsPage(offset: number) {
 		jobsOffset = offset;
-		void loadJobs();
 	}
 
 	// Refetch jobs when a filter changes (the text filter waits for a pause in typing).
@@ -132,7 +117,7 @@
 		clearTimeout(filterTimer);
 		filterTimer = setTimeout(() => {
 			jobsOffset = 0;
-			void loadJobs();
+			jobFilters = currentJobFilters();
 		}, 250);
 		return () => clearTimeout(filterTimer);
 	});
@@ -151,12 +136,34 @@
 		{ source: 'all', status: 'all', state: 'all', within: 0, kind: 'all', origin: 'all' }
 	);
 
+	const jobsQuery = createQuery(() => ({
+		queryKey: ['org', db, 'schedules', 'jobs', jobFilters, jobsOffset],
+		queryFn: () => fetchScheduleJobs(db, { limit: JOBS_PAGE, offset: jobsOffset, ...jobFilters }),
+		// Keep the current page on screen while the next one loads.
+		placeholderData: keepPreviousData
+	}));
+	const jobs = $derived<ScheduleJob[]>(jobsQuery.data?.jobs ?? []);
+	const jobsTotal = $derived(jobsQuery.data?.total ?? 0);
+	const jobsLoading = $derived(jobsQuery.isFetching);
+	const jobsFailed = $derived(
+		jobsQuery.error ? loadFailure(jobsQuery.error, 'Jobs could not be loaded.') : null
+	);
+	const loadJobs = async () => {
+		await jobsQuery.refetch();
+	};
+
+	// A page past the end (rows were removed meanwhile): go to the last page there is.
+	$effect(() => {
+		const page = jobsQuery.data;
+		if (page && !jobsQuery.isPlaceholderData && page.jobs.length === 0 && jobsOffset > 0) {
+			jobsOffset = Math.max(0, Math.floor((page.total - 1) / JOBS_PAGE) * JOBS_PAGE);
+		}
+	});
+
 	function openJob(job: ScheduleJob) {
 		jobId = job.id;
 		jobOpen = true;
 	}
-
-	onMount(load);
 
 	const filtered = $derived.by(() => {
 		const q = query.trim().toLowerCase();
@@ -318,7 +325,7 @@
 			}
 		}
 		if (failures.length) rowError = failures.join('\n');
-		await load();
+		await client.invalidateQueries({ queryKey: ['org', db, 'schedules'] });
 		bulkWorking = false;
 	}
 
@@ -328,9 +335,10 @@
 	}
 
 	function onUpdated(updated: ScheduleTask) {
-		if (!tasks) return;
-		tasks = tasks.map((task) =>
-			task.plugin === updated.plugin && task.name === updated.name ? updated : task
+		client.setQueryData(['org', db, 'schedules', 'tasks'], (old: ScheduleTask[] | undefined) =>
+			old?.map((task) =>
+				task.plugin === updated.plugin && task.name === updated.name ? updated : task
+			)
 		);
 		selected = updated;
 	}
@@ -340,8 +348,7 @@
 		rowWorking = scheduleKey(task);
 		rowError = null;
 		try {
-			await stopSchedule(db, task.plugin, task.name);
-			await load();
+			await act.mutateAsync(() => stopSchedule(db, task.plugin, task.name));
 		} catch (error) {
 			reportError(error, 'Could not stop the schedule.');
 		} finally {
@@ -354,8 +361,7 @@
 		rowWorking = scheduleKey(task);
 		rowError = null;
 		try {
-			await restartSchedule(db, task.plugin, task.name);
-			await load();
+			await act.mutateAsync(() => restartSchedule(db, task.plugin, task.name));
 		} catch (error) {
 			reportError(error, 'Could not restart the schedule.');
 		} finally {
@@ -368,8 +374,7 @@
 		rowWorking = scheduleKey(task);
 		rowError = null;
 		try {
-			await runScheduleNow(db, task.plugin, task.name);
-			await load();
+			await act.mutateAsync(() => runScheduleNow(db, task.plugin, task.name));
 		} catch (error) {
 			reportError(error, 'Could not run the schedule.');
 		} finally {

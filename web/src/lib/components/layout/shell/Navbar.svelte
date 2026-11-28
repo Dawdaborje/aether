@@ -108,7 +108,7 @@
 				{/if}
 			</DropdownMenu.Root>
 		{/if}
-		{#if orgStore.currentName}
+		{#if orgStore.currentName && !orgStore.isSingle}
 			<span
 				aria-label="Organization"
 				class="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-sidebar-foreground/85"

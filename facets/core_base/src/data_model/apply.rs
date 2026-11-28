@@ -575,8 +575,12 @@ pub async fn plan_models(
     plugin: &str,
     models: &[ModelDef],
 ) -> Result<Vec<(Plan, Option<AppliedModel>)>, ApplyError> {
+    // An organization's added fields (`x_…`) are part of its copy of the model: an upgrade keeps
+    // their columns, and a new version cannot hide them.
+    let extensions = super::extension::read_for_plugin(db, plugin).await?;
+    let models = super::extension::extend_all(models, &extensions);
     let mut plans = Vec::with_capacity(models.len());
-    for def in models {
+    for def in &models {
         let table = def.model_id.clone().unwrap_or_default();
         let applied = read_applied(db, &table, &def.name).await?;
         let rows = if applied.is_some() {

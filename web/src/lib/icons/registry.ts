@@ -22,6 +22,7 @@ import BullhornIcon from 'carbon-icons-svelte/lib/Bullhorn.svelte';
 import CalendarIcon from 'carbon-icons-svelte/lib/Calendar.svelte';
 import CalendarHeatMapIcon from 'carbon-icons-svelte/lib/CalendarHeatMap.svelte';
 import CarIcon from 'carbon-icons-svelte/lib/Car.svelte';
+import CarbonIcon from 'carbon-icons-svelte/lib/Carbon.svelte';
 import CatalogIcon from 'carbon-icons-svelte/lib/Catalog.svelte';
 import CharacterWholeNumberIcon from 'carbon-icons-svelte/lib/CharacterWholeNumber.svelte';
 import ChartBarIcon from 'carbon-icons-svelte/lib/ChartBar.svelte';
@@ -255,6 +256,7 @@ export const defaultIcons = {
 	'badge-dollar-sign': CurrencyIcon,
 	'calendar-range': CalendarHeatMapIcon,
 	car: CarIcon,
+	carbon: CarbonIcon,
 	'check-check': CheckmarkOutlineIcon,
 	'clipboard-check': TaskCompleteIcon,
 	'file-check': DocumentTasksIcon,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { COUNTRIES, findCountry, project } from './geo';
 
 describe('countries', () => {

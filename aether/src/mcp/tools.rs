@@ -347,6 +347,12 @@ pub async fn validate_plugin(path: &str) -> Result<String, String> {
             for s in ok.skipped {
                 let _ = writeln!(out, "- {s}");
             }
+            if let Some((manuals, terms)) = ok.manuals {
+                let _ = writeln!(out, "\nManuals: {manuals} manual(s), {terms} glossary term(s).");
+            }
+            for w in &ok.warnings {
+                let _ = writeln!(out, "WARNING: {w}");
+            }
             Ok(out)
         }
         Err(e) => Err(format!(
@@ -547,6 +553,8 @@ mod tests {
         for lang in ["rhai", "lua"] {
             let out = scaffold_plugin("demo_tool", lang, Some("Demo tool"), Some("A demo.")).await.unwrap();
             assert!(out.contains("=== FILE: plugin.toml ==="), "{out}");
+            // A first end-user manual to edit (see docs/plugin/manuals.md).
+            assert!(out.contains("=== FILE: manuals/getting_started.md ==="), "{out}");
 
             // The returned files, written out, must be a valid plugin.
             let dir = tempfile::tempdir().unwrap();
@@ -579,6 +587,33 @@ mod tests {
         }
         let verdict = validate_plugin(root.to_str().unwrap()).await.unwrap();
         assert!(verdict.starts_with("VALID") && verdict.contains("not built yet"), "{verdict}");
+    }
+
+    #[tokio::test]
+    async fn manuals_are_checked_with_errors_and_warnings() {
+        let out = scaffold_plugin("demo_tool", "rhai", None, None).await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("demo_tool");
+        let write = |path: &str, text: &str| {
+            let target = root.join(path);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(target, text).unwrap();
+        };
+        for part in out.split("\n=== FILE: ").skip(1) {
+            let (path, rest) = part.split_once(" ===\n").unwrap();
+            write(path, rest.split("\n=== END FILE ===").next().unwrap());
+        }
+        write("pages/demo_list.xml", r#"<page route="/demo/list" title="List"><text>Hi</text></page>"#);
+        write("manuals/list.md", "---\npages: /demo/list, /users\n---\n# The list\n");
+        write("manuals/glossary.toml", "[[term]]\nid = \"item\"\nterm = \"Item\"\ndefinition = \"One row.\"\n");
+        let verdict = validate_plugin(root.to_str().unwrap()).await.unwrap();
+        assert!(verdict.contains("Manuals: 2 manual(s), 1 glossary term(s)."), "{verdict}");
+        assert!(verdict.contains("WARNING: manual `list`: page `/users` is not a page of this plugin"), "{verdict}");
+
+        // A route shaped like this plugin's own that no page declares stops the load.
+        write("manuals/list.md", "---\npages: /demo/ghost\n---\n# The list\n");
+        let e = validate_plugin(root.to_str().unwrap()).await.unwrap_err();
+        assert!(e.starts_with("INVALID") && e.contains("page `/demo/ghost` looks like a route of this plugin"), "{e}");
     }
 
     #[tokio::test]

@@ -18,6 +18,7 @@ pub mod apply;
 pub mod compute;
 pub mod decimal;
 pub mod definition;
+pub mod extension;
 pub mod history;
 pub mod media;
 pub mod query;

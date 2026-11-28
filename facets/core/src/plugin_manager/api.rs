@@ -555,6 +555,7 @@ pub async fn prepare_call(
                 core,
                 public_base: crate::member_mail::public_base_for(&state, &identity.org_db).await,
                 open_session: Some(std::sync::Arc::new(move || sessions.fresh_session())),
+                overlays: state.overlays.get().cloned(),
             })
         }
         Err(error) => {

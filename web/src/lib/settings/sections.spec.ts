@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import type { CatalogItem } from './api';
 import { settingsSections } from './sections';
 
@@ -15,9 +15,7 @@ function item(key: string, label = key): CatalogItem {
 describe('settingsSections', () => {
 	it('keeps a flat group as one untitled section', () => {
 		const items = [item('app_name', 'Application Name')];
-		expect(settingsSections('general', items)).toEqual([
-			{ id: 'all', title: '', items }
-		]);
+		expect(settingsSections('general', items)).toEqual([{ id: 'all', title: '', items }]);
 	});
 
 	it('splits Communication into email, providers, then SMS', () => {

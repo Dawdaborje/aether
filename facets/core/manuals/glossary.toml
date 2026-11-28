@@ -1,0 +1,15 @@
+[[term]]
+id = "member"
+term = "Member"
+aliases = ["User"]
+definition = "A person who belongs to your organization and may sign in to it."
+pages = ["/users"]
+manual = "users"
+
+[[term]]
+id = "role"
+term = "Role"
+definition = "A set of permissions given to [members](#member). It decides which apps and pages a member may open."
+pages = ["/roles"]
+see = ["member"]
+manual = "roles"

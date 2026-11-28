@@ -1,8 +1,9 @@
 ## Project Configuration
 
 - **Language**: TypeScript
-- **Package Manager**: deno
-- **Add-ons**: prettier, eslint, vitest, tailwindcss, playwright, sveltekit-adapter, mdsvex, paraglide, mcp
+- **Package Manager**: pnpm
+- **Toolchain**: Vite+ (`vp`): `vp dev`, `vp build`, `vp test` (Vitest, imports from `vite-plus/test`), `vp lint` (Oxlint), `vp fmt` (Oxfmt). Lint, format and test settings live in `vite.config.ts`.
+- **Add-ons**: tailwindcss, playwright, sveltekit-adapter, mdsvex, paraglide, mcp
 
 ---
 

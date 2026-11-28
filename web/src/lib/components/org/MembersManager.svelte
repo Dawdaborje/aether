@@ -3,7 +3,9 @@
 	import { page } from '$app/state';
 	import { textParam } from '$lib/url/filterParams';
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
-	import { reportError } from '$lib/errors/report';
+	import { errorMessage, reportError } from '$lib/errors/report';
+	import { browser } from '$app/environment';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ColumnDef, RowSelectionState } from '@tanstack/table-core';
@@ -52,8 +54,38 @@
 		ownership?: boolean;
 	} = $props();
 
-	let members = $state<OrgMember[] | null>(null);
-	let roleCatalog = $state<OrgRole[]>([]);
+	const client = useQueryClient();
+	const membersQuery = createQuery(() => ({
+		queryKey: ['org', db, 'members'],
+		queryFn: () => fetchOrganizationMembers(db)
+	}));
+	const rolesQuery = createQuery(() => ({
+		queryKey: ['org', db, 'roles'],
+		queryFn: () => fetchOrganizationRoles(db)
+	}));
+	const transfersQuery = createQuery(() => ({
+		queryKey: ['org', db, 'transfers'],
+		queryFn: () => fetchOwnershipTransfers(db),
+		enabled: browser && ownership
+	}));
+	const members = $derived<OrgMember[] | null>(
+		membersQuery.isError ? [] : (membersQuery.data ?? null)
+	);
+	const roleCatalog = $derived<OrgRole[]>(rolesQuery.data ?? []);
+	const transfers = $derived<OwnershipTransfer[]>(transfersQuery.data ?? []);
+	const loadFailed = $derived(
+		membersQuery.error
+			? errorMessage(membersQuery.error, 'Members could not be loaded.')
+			: transfersQuery.error
+				? errorMessage(transfersQuery.error, 'Ownership history could not be loaded.')
+				: null
+	);
+	$effect(() => {
+		if (membersQuery.error) reportError(membersQuery.error, 'Members could not be loaded.');
+		else if (transfersQuery.error)
+			reportError(transfersQuery.error, 'Ownership history could not be loaded.');
+	});
+	/** A change that failed; loading problems come from the queries. */
 	let failed = $state<string | null>(null);
 	let working = $state(false);
 	let mode = $state<'invite' | 'existing'>('invite');
@@ -69,24 +101,24 @@
 		email_error?: string | null;
 	} | null>(null);
 
-	let transfers = $state<OwnershipTransfer[]>([]);
 	let transferring = $state(false);
 	let ownerNotice = $state<string | null>(null);
 	const owner = $derived((members ?? []).find((member) => member.is_owner));
 
-	async function loadTransfers() {
-		if (!ownership) return;
-		try {
-			transfers = await fetchOwnershipTransfers(db);
-		} catch (error) {
-			failed = reportError(error, 'Ownership history could not be loaded.');
-		}
-	}
-
 	async function transferred() {
 		ownerNotice = 'Ownership transferred.';
-		await Promise.all([reload(), loadTransfers()]);
+		await client.invalidateQueries({ queryKey: ['org', db] });
 	}
+
+	const invite = createMutation(() => ({
+		mutationFn: (input: { email: string; username?: string }) =>
+			inviteOrganizationMember(db, input),
+		onSuccess: (result) => client.setQueryData(['org', db, 'members'], result.members)
+	}));
+	const addExisting = createMutation(() => ({
+		mutationFn: (login: string) => addOrganizationMember(db, { mode: 'existing', login }),
+		onSuccess: (next) => client.setQueryData(['org', db, 'members'], next as OrgMember[])
+	}));
 
 	let rowSelection = $state<RowSelectionState>({});
 
@@ -187,38 +219,16 @@
 		Object.keys(rowSelection).filter((key) => rowSelection[key]).length
 	);
 
-	async function reload() {
-		failed = null;
-		try {
-			const [nextMembers, nextRoles] = await Promise.all([
-				fetchOrganizationMembers(db),
-				fetchOrganizationRoles(db).catch(() => [] as OrgRole[])
-			]);
-			members = nextMembers;
-			roleCatalog = nextRoles;
-		} catch (error) {
-			failed = reportError(error, 'Members could not be loaded.');
-			members = members ?? [];
-		}
-	}
-
-	$effect(() => {
-		void db;
-		void reload();
-		void loadTransfers();
-	});
-
 	async function addMember() {
 		working = true;
 		failed = null;
 		inviteNotice = null;
 		try {
 			if (mode === 'invite') {
-				const result = await inviteOrganizationMember(db, {
+				const result = await invite.mutateAsync({
 					email: email.trim(),
 					username: username.trim() || undefined
 				});
-				members = result.members;
 				if (result.temporary_password) {
 					inviteNotice = {
 						password: result.temporary_password,
@@ -230,10 +240,7 @@
 				username = '';
 				email = '';
 			} else {
-				members = (await addOrganizationMember(db, {
-					mode: 'existing',
-					login: login.trim()
-				})) as OrgMember[];
+				await addExisting.mutateAsync(login.trim());
 				login = '';
 			}
 		} catch (error) {
@@ -263,8 +270,8 @@
 		</div>
 	</div>
 
-	{#if failed}
-		<p class="text-sm text-destructive" role="alert">{failed}</p>
+	{#if failed || loadFailed}
+		<p class="text-sm text-destructive" role="alert">{failed ?? loadFailed}</p>
 	{/if}
 
 	{#if ownership}

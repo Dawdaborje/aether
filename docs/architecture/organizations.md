@@ -28,8 +28,9 @@ is ready to use. Then:
   `--create-user` are added to it automatically.
 - There is no way to create, disable, delete, switch or leave organizations. Handing the
   organization to another member (ownership transfer) works.
-- The desk's **Organization** entry opens the one organization (members, roles, schedules,
-  plugins).
+- The web never shows the organization itself: no organization list, switcher or name in the
+  top bar. Its pages are links in the desk sidebar: **Company** (name, logo, description),
+  **Users**, **Roles**, **Plugins**, **Audit log** and **Plugin activity**.
 - The server refuses to start if the organization does not exist, and says to run
   `aether --init`. `mode = "multi"` is rejected with a message saying it is an Enterprise feature.
 - `GET /api/auth/orgs` answers `mode: "single"`, the one organization as `current`, and
@@ -196,7 +197,7 @@ Who may list and manage members of an organization:
 | Grant/revoke `org_admin` | Owner, developer, or `org_admin` |
 
 Org managers use `/users` and `/roles` (current organization). Developers use
-Desk → Users and Desk → Organizations → Members / Roles. Opening a member shows
+Desk → Users and Desk → Roles. Opening a member shows
 Overview, Roles, and Password. Opening a role shows holders and grant/revoke.
 
 ### Roles catalog

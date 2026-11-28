@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import type { AppTileData } from '$lib/components/apps/types';
 import {
 	activeInstalledApp,
@@ -237,12 +237,23 @@ describe('isMenuCurrent', () => {
 });
 
 describe('singleOrgNav', () => {
-	it('adds Roles beside Users for a developer and points Organization at the one org', () => {
+	it('adds Roles beside Users and links the org pages directly instead of an Organization entry', () => {
 		const items = singleOrgNav(builtInNav(true).items, 'main');
 		const hrefs = items.map((item) => item.href);
-		expect(hrefs).toContain('/desk/organizations/main');
 		expect(hrefs).not.toContain('/desk/organizations');
+		expect(items.some((item) => /organization/i.test(item.label))).toBe(false);
+		expect(hrefs.slice(0, 4)).toEqual([
+			'/desk/organizations/main/overview',
+			'/desk/organizations/main/plugins',
+			'/desk/organizations/main/audit',
+			'/desk/organizations/main/plugin-activity'
+		]);
 		expect(hrefs[hrefs.indexOf('/desk/users') + 1]).toBe('/desk/organizations/main/roles');
+	});
+
+	it('drops the organization entry when the org is not known yet', () => {
+		const hrefs = singleOrgNav(builtInNav(true).items, null).map((item) => item.href);
+		expect(hrefs.some((href) => href?.startsWith('/desk/organizations'))).toBe(false);
 	});
 
 	it('does not repeat Roles when the nav already has it', () => {

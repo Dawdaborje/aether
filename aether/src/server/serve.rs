@@ -89,6 +89,8 @@ pub async fn run_server(
         }
     };
 
+    aether_core_api::overlays_api::install(&state);
+
     let core = match state.core().await {
         Ok(core) => core,
         Err(err) => {

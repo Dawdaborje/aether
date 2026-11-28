@@ -1,14 +1,16 @@
 <script lang="ts">
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { page } from '$app/state';
-	import { textParam } from '$lib/url/filterParams';
+	import { choiceParam, textParam } from '$lib/url/filterParams';
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
 	import { onMount } from 'svelte';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure } from '$lib/errors/report';
 	import { Empty } from '$lib/components/ui/empty';
-	import AppTile from '$lib/components/apps/AppTile.svelte';
+	import { Badge } from '$lib/components/ui/badge';
+	import { iconRef } from '$lib/icons';
 	import InstallAppsModal from '$lib/components/apps/InstallAppsModal.svelte';
 	import UpgradeAppsModal from '$lib/components/apps/UpgradeAppsModal.svelte';
 	import PluginDetailModal from '$lib/components/apps/PluginDetailModal.svelte';
@@ -32,20 +34,40 @@
 	import { pageError } from '$lib/pages/pageContext.svelte';
 	import { currentSystemNavParent } from '$lib/systemStore';
 	import { resolve } from '$app/paths';
-	import type { AppTileData } from '$lib/components/apps/types';
 
 	let installing = $state(false);
 	let installSeed = $state<string[]>([]);
 	let installWorkspaces = $state<string[]>([]);
-	let catalog = $state<CatalogPlugin[] | null>(null);
+	const client = useQueryClient();
+	const catalogQuery = createQuery(() => ({ queryKey: ['catalog'], queryFn: fetchCatalog }));
+	const catalog = $derived<CatalogPlugin[] | null>(
+		catalogQuery.isError ? [] : (catalogQuery.data ?? null)
+	);
+	const loadError = $derived(
+		catalogQuery.error ? loadFailure(catalogQuery.error, 'The catalog could not be loaded.') : null
+	);
+	const reloadMutation = createMutation(() => ({
+		mutationFn: (apply: boolean) => reloadCatalog(undefined, { apply }),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['catalog'] })
+	}));
+	const uploadMutation = createMutation(() => ({
+		mutationFn: (file: File) => uploadCatalogZip(file),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['catalog'] })
+	}));
 	/** Why the catalog could not be loaded; null when it did. */
-	let loadError = $state<string | null>(null);
 	/** Category keys currently checked. Empty = show every plugin (the default). */
 	let selectedCategories = $state<string[]>(
 		(page.url.searchParams.get('category') ?? '').split(',').filter(Boolean)
 	);
 	let query = $state(textParam(page.url.searchParams, 'q'));
-	syncFilters(() => ({ q: query, category: selectedCategories.join(',') }));
+	const STATUSES = ['all', 'installed', 'available'] as const;
+	type Status = (typeof STATUSES)[number];
+	let status = $state<Status>(choiceParam(page.url.searchParams, 'status', STATUSES, 'all'));
+	syncFilters(() => ({
+		q: query,
+		category: selectedCategories.join(','),
+		status: status === 'all' ? '' : status
+	}));
 	let detailVersions = $state<CatalogPlugin[]>([]);
 	let detailOpen = $state(false);
 	let reloading = $state(false);
@@ -57,18 +79,10 @@
 
 	onMount(() => {
 		currentSystemNavParent.set('apps');
-		void load();
 	});
 
 	async function load() {
-		catalog = null;
-		loadError = null;
-		try {
-			catalog = await fetchCatalog();
-		} catch (error) {
-			loadError = loadFailure(error, 'The catalog could not be loaded.');
-			catalog = [];
-		}
+		await catalogQuery.refetch();
 	}
 
 	function summarizeLoad(
@@ -113,10 +127,9 @@
 		reloading = true;
 		actionMessage = null;
 		try {
-			const result = await reloadCatalog(undefined, { apply });
+			const result = await reloadMutation.mutateAsync(apply);
 			actionMessage = summarizeLoad(result.loaded, result.applied, apply);
 			messageOpen = true;
-			await load();
 		} catch (error) {
 			showError(error, 'Could not reload the catalog', 'reload');
 		} finally {
@@ -132,10 +145,9 @@
 		uploading = true;
 		actionMessage = null;
 		try {
-			const result = await uploadCatalogZip(file);
+			const result = await uploadMutation.mutateAsync(file);
 			actionMessage = summarizeLoad(result.loaded, result.applied, false);
 			messageOpen = true;
-			await load();
 		} catch (error) {
 			showError(error, 'Could not upload the zip', 'upload');
 		} finally {
@@ -149,7 +161,7 @@
 	const categories = $derived.by(() => {
 		const counts = new Map<string, number>();
 		for (const group of groups) {
-			const key = categoryLabel(group.latest.category);
+			const key = categoryLabel(group.latest.category, group.latest.category_label);
 			counts.set(key, (counts.get(key) ?? 0) + 1);
 		}
 		return [...counts.entries()]
@@ -161,34 +173,45 @@
 			.map(([label, count]) => ({ label, count }));
 	});
 
+	/** Installed (any version) in an organization. */
+	const isInstalled = (group: CatalogPluginGroup) =>
+		group.versions.some((plugin) => plugin.installed_in.length > 0);
+
+	const installedCount = $derived(groups.filter(isInstalled).length);
+
 	const visible = $derived.by(() => {
 		const chosen = selectedCategories.length === 0 ? null : new Set(selectedCategories);
 		return groups.filter((group) => {
-			if (chosen && !chosen.has(categoryLabel(group.latest.category))) return false;
+			if (chosen && !chosen.has(categoryLabel(group.latest.category, group.latest.category_label)))
+				return false;
+			if (status !== 'all' && isInstalled(group) !== (status === 'installed')) return false;
 			return group.versions.some((plugin) => matchPlugin(plugin, query));
 		});
 	});
+
+	/** The visible plugins under their category, in rail order. */
+	const sections = $derived.by(() => {
+		const order = new Map(categories.map((c, i) => [c.label, i]));
+		const map = new Map<string, CatalogPluginGroup[]>();
+		for (const group of visible) {
+			const label = categoryLabel(group.latest.category, group.latest.category_label);
+			map.set(label, [...(map.get(label) ?? []), group]);
+		}
+		return [...map.entries()]
+			.sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
+			.map(([label, list]) => ({ label, list }));
+	});
+
+	/** The installed version, else the newest. */
+	const shownVersion = (group: CatalogPluginGroup) =>
+		(group.versions.find((plugin) => plugin.installed_in.length > 0) ?? group.latest).version.split(
+			'+'
+		)[0];
 
 	function toggleCategory(label: string) {
 		selectedCategories = selectedCategories.includes(label)
 			? selectedCategories.filter((item) => item !== label)
 			: [...selectedCategories, label];
-	}
-
-	function tile(group: CatalogPluginGroup): AppTileData {
-		const plugin = group.latest;
-		const desc = plugin.description?.trim() ?? '';
-		const versionNote = group.versions.length > 1 ? `${group.versions.length} versions` : '';
-		return {
-			plugin: plugin.name,
-			category: plugin.category,
-			label: plugin.label,
-			icon: plugin.icon,
-			logo_url: plugin.logo_url,
-			route: '',
-			problem: groupLoadProblem(group),
-			description: desc ? (versionNote ? `${desc} · ${versionNote}` : desc) : versionNote || null
-		};
 	}
 
 	function openDetail(group: CatalogPluginGroup) {
@@ -288,7 +311,7 @@
 
 	<div class="flex min-h-0 flex-1">
 		<aside
-			class="hidden w-56 shrink-0 flex-col border-r border-border bg-muted/20 md:flex"
+			class="hidden w-64 shrink-0 flex-col border-r border-border bg-muted/20 md:flex"
 			aria-label="Categories"
 		>
 			<div class="flex items-center justify-between gap-2 px-4 py-3">
@@ -317,7 +340,9 @@
 								checked={selectedCategories.includes(category.label)}
 								onchange={() => toggleCategory(category.label)}
 							/>
-							<span class="min-w-0 flex-1 truncate">{category.label}</span>
+							<span class="min-w-0 flex-1 leading-snug break-words" title={category.label}
+								>{category.label}</span
+							>
 							<span class="text-xs text-muted-foreground tabular-nums">{category.count}</span>
 						</label>
 						<button
@@ -373,6 +398,25 @@
 						class="pl-9"
 					/>
 				</div>
+				<div
+					class="inline-flex rounded-md border border-border p-0.5 text-xs"
+					role="group"
+					aria-label="Show"
+				>
+					{#each [['all', 'All', groups.length], ['installed', 'Installed', installedCount], ['available', 'Not installed', groups.length - installedCount]] as const as [value, label, count] (value)}
+						<button
+							type="button"
+							class="rounded-[5px] px-2.5 py-1 transition-colors {status === value
+								? 'bg-primary text-primary-foreground'
+								: 'text-muted-foreground hover:text-foreground'}"
+							aria-pressed={status === value}
+							onclick={() => (status = value)}
+						>
+							{label}
+							<span class="ml-0.5 tabular-nums opacity-75">{catalog === null ? '' : count}</span>
+						</button>
+					{/each}
+				</div>
 				{#each selectedCategories as label (label)}
 					<button
 						type="button"
@@ -401,9 +445,9 @@
 			</div>
 
 			{#if catalog === null}
-				<div class="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
+				<div class="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-3">
 					{#each Array(12) as _, i (i)}
-						<Skeleton class="h-44 w-full" />
+						<Skeleton class="h-32 w-full" />
 					{/each}
 				</div>
 			{:else if loadError}
@@ -420,7 +464,7 @@
 					{#if query.trim()}
 						“{query.trim()}”
 					{:else}
-						the selected categories
+						these filters
 					{/if}.
 					<button
 						type="button"
@@ -428,19 +472,102 @@
 						onclick={() => {
 							selectedCategories = [];
 							query = '';
+							status = 'all';
 						}}
 					>
 						Clear filters
 					</button>
 				</p>
 			{:else}
-				<ul class="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-4">
-					{#each visible as group (group.name)}
-						<li>
-							<AppTile app={tile(group)} href={null} onclick={() => openDetail(group)} />
-						</li>
+				<div class="space-y-8">
+					{#each sections as section (section.label)}
+						<section aria-label={section.label}>
+							<header class="mb-3 flex items-baseline gap-3">
+								<h2 class="text-sm font-semibold">{section.label}</h2>
+								<span class="text-xs text-muted-foreground tabular-nums">
+									{section.list.length} plugin{section.list.length === 1 ? '' : 's'}
+								</span>
+								<span class="flex-1"></span>
+								{#if section.list.some((group) => !isInstalled(group))}
+									<Button
+										variant="ghost"
+										size="sm"
+										class="h-7 text-xs"
+										onclick={() => startInstallWorkspaces([section.label])}
+									>
+										Install all
+									</Button>
+								{/if}
+							</header>
+							<ul class="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-3">
+								{#each section.list as group (group.name)}
+									{@const plugin = group.latest}
+									{@const Icon = iconRef(plugin.icon)}
+									{@const installed = isInstalled(group)}
+									{@const problem = groupLoadProblem(group)}
+									<li
+										class="flex flex-col rounded-lg border border-border bg-card transition-colors hover:border-foreground/25"
+									>
+										<button
+											type="button"
+											class="flex flex-1 items-start gap-3 rounded-t-lg p-3 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+											aria-label={`Details of ${plugin.label}`}
+											onclick={() => openDetail(group)}
+										>
+											<span
+												class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-primary/10 text-primary"
+												aria-hidden="true"
+											>
+												{#if plugin.logo_url}
+													<img src={plugin.logo_url} alt="" class="size-10 object-contain" />
+												{:else if Icon}
+													<AppIcon name={Icon} class="size-5" />
+												{:else}
+													<span class="text-sm font-semibold"
+														>{plugin.label.charAt(0).toUpperCase()}</span
+													>
+												{/if}
+											</span>
+											<span class="min-w-0 flex-1">
+												<span class="block truncate text-sm font-medium">{plugin.label}</span>
+												<span class="line-clamp-2 text-xs text-muted-foreground">
+													{plugin.description ?? plugin.app_description ?? plugin.name}
+												</span>
+											</span>
+										</button>
+										<div
+											class="flex items-center gap-2 border-t border-border/60 px-3 py-2 text-xs"
+										>
+											<span class="font-mono text-muted-foreground" title={plugin.version}
+												>v{shownVersion(group)}</span
+											>
+											{#if group.versions.length > 1}
+												<span class="text-muted-foreground">· {group.versions.length} versions</span
+												>
+											{/if}
+											<span class="flex-1"></span>
+											{#if problem}
+												<Badge variant="destructive" title={problem}>Load failed</Badge>
+											{/if}
+											{#if installed}
+												<Badge variant="secondary">Installed</Badge>
+											{:else}
+												<Button
+													size="sm"
+													variant="outline"
+													class="h-6 px-2 text-xs"
+													onclick={() => startInstall(plugin)}
+												>
+													Install
+												</Button>
+											{/if}
+										</div>
+									</li>
+								{/each}
+							</ul>
+						</section>
 					{/each}
-				</ul>
+				</div>
 			{/if}
 		</div>
 	</div>

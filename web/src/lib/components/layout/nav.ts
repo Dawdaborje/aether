@@ -214,31 +214,25 @@ export function collapseDeskLinks(items: NavItem[]): NavItem[] {
 }
 
 /**
- * On a single-organization installation the Organizations list is pointless: its entry becomes
- * "Organization" and opens the one organization (its members, roles, plugins, …) directly. The
+ * On a single-organization installation the organization itself is never shown: the Organizations
+ * entry becomes direct links to its pages (Company, Plugins, Audit log, Plugin activity). The
  * developer's Users entry gets a Roles entry beside it, since the roles are the one organization's.
  */
 export function singleOrgNav(items: NavItem[], orgDb: string | null): NavItem[] {
 	const hasRoles = items.some((item) => item.href === '/roles');
+	const org = orgDb ? `/desk/organizations/${encodeURIComponent(orgDb)}` : null;
 	return items.flatMap((item) => {
 		if (item.href === '/desk/organizations') {
+			if (!org) return [];
 			return [
-				{
-					...item,
-					label: 'Organization',
-					href: orgDb ? `/desk/organizations/${orgDb}` : '/desk/settings'
-				}
+				{ label: 'Company', href: `${org}/overview`, icon: 'building-2' },
+				{ label: 'Plugins', href: `${org}/plugins`, icon: 'puzzle' },
+				{ label: 'Audit log', href: `${org}/audit`, icon: 'clipboard-list' },
+				{ label: 'Plugin activity', href: `${org}/plugin-activity`, icon: 'history' }
 			];
 		}
-		if (item.href === '/desk/users' && orgDb && !hasRoles) {
-			return [
-				item,
-				{
-					label: 'Roles',
-					href: `/desk/organizations/${encodeURIComponent(orgDb)}/roles`,
-					icon: 'shield'
-				}
-			];
+		if (item.href === '/desk/users' && org && !hasRoles) {
+			return [item, { label: 'Roles', href: `${org}/roles`, icon: 'shield' }];
 		}
 		return [item];
 	});

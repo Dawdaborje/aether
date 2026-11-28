@@ -40,6 +40,7 @@ pub const BLOCK_TYPES: &[&str] = &[
     "divider",
     "home-menu",
     "link",
+    "manual",
     "nav",
     "notifications",
     "org-switcher",
@@ -174,6 +175,14 @@ fn validate_block(block: &Value) -> Result<(), String> {
         let items = items.as_array().ok_or("`items` must be an array")?;
         let mut count = 0;
         super::themes::validate_items(items, 1, &mut count).map_err(|reason| format!("`items`: {reason}"))?;
+    }
+    if kind == "manual" {
+        // The page manual is always there: a theme cannot make it conditional.
+        for key in ["when", "roles", "hide_below"] {
+            if block.contains_key(key) {
+                return Err(format!("`manual` blocks may not have `{key}`: the page manual is shown to everyone"));
+            }
+        }
     }
     one_of(block, "when", WHEN)?;
     one_of(block, "hide_below", BREAKPOINTS)?;
@@ -447,6 +456,18 @@ mod tests {
         ];
         for regions in bad {
             assert!(validate_regions(&regions).is_err(), "{regions}");
+        }
+    }
+
+    #[test]
+    fn the_manual_block_cannot_be_made_conditional() {
+        let ok = json!({ "topbar": { "blocks": [ { "type": "manual" }, { "type": "manual", "id": "help" } ] } });
+        assert_eq!(validate_regions(&ok), Ok(()));
+        for (key, value) in [("when", json!("admin")), ("roles", json!(["sales"])), ("hide_below", json!("md"))] {
+            let mut block = json!({ "type": "manual" });
+            block[key] = value;
+            let err = validate_regions(&json!({ "topbar": { "blocks": [block] } })).unwrap_err();
+            assert!(err.contains(&format!("`manual` blocks may not have `{key}`")), "{err}");
         }
     }
 

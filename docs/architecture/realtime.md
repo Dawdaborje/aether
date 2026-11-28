@@ -54,9 +54,8 @@ A published message gets the next **sequence number of its topic**; the kernel k
 
 `GET /api/ui/realtime`, upgraded to a WebSocket. It authenticates like the event stream (the session cookie, then
 the organization), and in addition checks the `Origin` header against the site's own origin and the configured
-trusted origins, because a cookie is sent on a cross-site upgrade. A browser WebSocket cannot set the organization
-header the web app uses, so the organization comes from the path or subdomain, or from `?org=` when the site is
-configured for header tenancy.
+trusted origins, because a cookie is sent on a cross-site upgrade. An installation has one organization, so the
+upgrade does not need to name it.
 
 Frames are JSON text.
 
@@ -116,5 +115,5 @@ exposes `subscribeTopic(topic, handler)`, `sendEvent(topic, kind, payload)` and 
 | 2 | Authorize by a plugin function or by a model rule? | **A plugin function**, called as the person; a rule on a model cannot express "is a member of channel 7". |
 | 3 | WebSocket or keep extending server-sent events? | **WebSocket**, since typing and presence need the browser to talk back. The event stream stays for notifications. |
 | 4 | Where do per-channel unread counts live? | **In the plugin** (a read cursor per person and channel); the kernel only signals. |
-| 5 | How is the organization found on the upgrade? | Path or subdomain as today; **`?org=`** for header tenancy. |
+| 5 | How is the organization found on the upgrade? | It is the installation's one organization. (Aether Enterprise, with several organizations, finds it from the path, subdomain or `?org=`.) |
 | 6 | Does the first version need a pub/sub backend? | **No**; one server, with the seam in place. |

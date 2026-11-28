@@ -11,6 +11,7 @@
 	import { groupCatalogByName } from '$lib/apps/catalogGroup';
 	import OrgPicker from '$lib/components/apps/OrgPicker.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -21,6 +22,12 @@
 		to: string;
 	}
 
+	const client = useQueryClient();
+	const install = createMutation(() => ({
+		mutationFn: (input: { picks: string[]; orgs: string[] }) =>
+			installApps(input.picks, input.orgs),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['catalog'] })
+	}));
 	let catalog = $state<CatalogPlugin[] | null>(null);
 	let loadError = $state<string | null>(null);
 	/** Chosen `org|name@version` keys. */
@@ -76,7 +83,11 @@
 		catalog = null;
 		loadError = null;
 		try {
-			catalog = await fetchCatalog();
+			catalog = await client.fetchQuery({
+				queryKey: ['catalog'],
+				queryFn: fetchCatalog,
+				staleTime: 0
+			});
 		} catch (error) {
 			loadError = error instanceof Error ? error.message : 'Could not load the catalog';
 			catalog = [];
@@ -113,7 +124,7 @@
 					.map((plugin) => `${plugin.name}@${plugin.to}`);
 				if (picks.length === 0) continue;
 				// Installing a plugin an organization already has moves it to that version.
-				outcomes.push(...(await installApps(picks, [org])));
+				outcomes.push(...(await install.mutateAsync({ picks, orgs: [org] })));
 			}
 			results = outcomes;
 			if (orgStore.current) await appsStore.load();
@@ -166,13 +177,19 @@
 				<Button onclick={() => (open = false)}>Close</Button>
 			</Dialog.Footer>
 		{:else}
-			<div class="grid min-h-0 flex-1 gap-6 md:grid-cols-[16rem_minmax(0,1fr)]">
-				<OrgPicker
-					orgs={upgradeOrgs}
-					bind:selected={scope}
-					heading="Organizations to upgrade"
-					emptyText="No organization has upgrades."
-				/>
+			<div
+				class="grid min-h-0 flex-1 gap-6 {orgStore.isSingle
+					? ''
+					: 'md:grid-cols-[16rem_minmax(0,1fr)]'}"
+			>
+				{#if !orgStore.isSingle}
+					<OrgPicker
+						orgs={upgradeOrgs}
+						bind:selected={scope}
+						heading="Organizations to upgrade"
+						emptyText="No organization has upgrades."
+					/>
+				{/if}
 				<div class="min-h-0 space-y-4 overflow-auto">
 					{#if scoped.length === 0}
 						<p class="text-sm text-muted-foreground">Select at least one organization.</p>

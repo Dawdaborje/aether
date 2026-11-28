@@ -1,6 +1,14 @@
 <script lang="ts">
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
+	import { browser } from '$app/environment';
+	import { untrack } from 'svelte';
+	import {
+		createInfiniteQuery,
+		createMutation,
+		createQuery,
+		useQueryClient
+	} from '@tanstack/svelte-query';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -31,73 +39,77 @@
 		onUpdated?: (task: ScheduleTask) => void;
 	} = $props();
 
-	let detail = $state<ScheduleTask | null>(null);
 	const PAGE_SIZE = 20;
-	let runs = $state<ScheduleRun[] | null>(null);
-	let hasMore = $state(false);
-	let loadingMore = $state(false);
-	let failed = $state<string | null>(null);
-	let loading = $state(false);
+	const client = useQueryClient();
+	const plugin = $derived(task?.plugin ?? '');
+	const name = $derived(task?.name ?? '');
+	const active = $derived(browser && open && !!task);
+	const detailQuery = createQuery(() => ({
+		queryKey: ['org', db, 'schedules', 'task', plugin, name],
+		queryFn: async () => (await fetchScheduleTask(db, plugin, name)).task,
+		enabled: active
+	}));
+	const runsQuery = createInfiniteQuery(() => ({
+		queryKey: ['org', db, 'schedules', 'runs', plugin, name],
+		queryFn: ({ pageParam }) => fetchScheduleRuns(db, plugin, name, PAGE_SIZE, pageParam),
+		initialPageParam: 0,
+		getNextPageParam: (last: ScheduleRun[], pages: ScheduleRun[][]) =>
+			last.length === PAGE_SIZE ? pages.length * PAGE_SIZE : undefined,
+		enabled: active
+	}));
+	const detail = $derived<ScheduleTask | null>(open && task ? (detailQuery.data ?? null) : null);
+	const runs = $derived.by((): ScheduleRun[] | null => {
+		if (!open || !task) return null;
+		if (runsQuery.isError) return [];
+		const pages = runsQuery.data?.pages;
+		if (!pages) return null;
+		// A run that started between pages can appear twice.
+		return pages
+			.flat()
+			.filter((run, i, all) => all.findIndex((other) => other.id === run.id) === i);
+	});
+	const hasMore = $derived(runsQuery.hasNextPage);
+	const loadingMore = $derived(runsQuery.isFetchingNextPage);
+	const loading = $derived(detailQuery.isFetching || runsQuery.isFetching);
+	const failed = $derived(
+		detailQuery.error || runsQuery.error
+			? loadFailure(detailQuery.error ?? runsQuery.error, 'The schedule could not be loaded.')
+			: null
+	);
 	let working = $state(false);
 	let actionError = $state<string | null>(null);
 	let runOpen = $state(false);
 	let selectedRunId = $state<string | null>(null);
 
-	async function reload() {
-		if (!task) return;
-		loading = true;
-		failed = null;
-		try {
-			const want = Math.max(PAGE_SIZE, runs?.length ?? 0);
-			const [{ task: next }, nextRuns] = await Promise.all([
-				fetchScheduleTask(db, task.plugin, task.name),
-				fetchScheduleRuns(db, task.plugin, task.name, want, 0)
-			]);
-			detail = next;
+	// Fresh details go back to the list the dialog was opened from.
+	$effect(() => {
+		const next = detailQuery.data;
+		if (!next || !open) return;
+		untrack(() => {
 			task = next;
-			runs = nextRuns;
-			hasMore = nextRuns.length === want;
 			onUpdated?.(next);
-		} catch (error) {
-			failed = loadFailure(error, 'The schedule could not be loaded.');
-			runs = runs ?? [];
-		} finally {
-			loading = false;
-		}
+		});
+	});
+
+	async function reload() {
+		await client.invalidateQueries({ queryKey: ['org', db, 'schedules'] });
 	}
 
 	async function loadMore() {
-		if (!task || !runs || loadingMore) return;
-		loadingMore = true;
+		if (!hasMore || loadingMore) return;
 		actionError = null;
 		try {
-			const next = await fetchScheduleRuns(db, task.plugin, task.name, PAGE_SIZE, runs.length);
-			const seen = new Set(runs.map((r) => r.id));
-			runs = [...runs, ...next.filter((r) => !seen.has(r.id))];
-			hasMore = next.length === PAGE_SIZE;
+			await runsQuery.fetchNextPage({ throwOnError: true });
 		} catch (error) {
 			reportError(error, 'Could not load more runs.');
-		} finally {
-			loadingMore = false;
 		}
 	}
 
-	let loadKey = $state<string | null>(null);
-	$effect(() => {
-		if (!open || !task) {
-			detail = null;
-			runs = null;
-			hasMore = false;
-			failed = null;
-			actionError = null;
-			loadKey = null;
-			return;
-		}
-		const key = `${db}:${task.plugin}:${task.name}`;
-		if (loadKey === key) return;
-		loadKey = key;
-		void reload();
-	});
+	/** Stop, restart and run-now share one mutation; the schedule is fetched again after it. */
+	const act = createMutation(() => ({
+		mutationFn: (action: () => Promise<unknown>) => action(),
+		onSettled: reload
+	}));
 
 	function formatWhen(iso: string | null | undefined): string {
 		if (!iso) return '—';
@@ -117,8 +129,8 @@
 		working = true;
 		actionError = null;
 		try {
-			await stopSchedule(db, task.plugin, task.name);
-			await reload();
+			const { plugin, name } = task;
+			await act.mutateAsync(() => stopSchedule(db, plugin, name));
 		} catch (error) {
 			reportError(error, 'Could not stop the schedule.');
 		} finally {
@@ -131,8 +143,8 @@
 		working = true;
 		actionError = null;
 		try {
-			await restartSchedule(db, task.plugin, task.name);
-			await reload();
+			const { plugin, name } = task;
+			await act.mutateAsync(() => restartSchedule(db, plugin, name));
 		} catch (error) {
 			reportError(error, 'Could not restart the schedule.');
 		} finally {
@@ -145,8 +157,8 @@
 		working = true;
 		actionError = null;
 		try {
-			await runScheduleNow(db, task.plugin, task.name);
-			await reload();
+			const { plugin, name } = task;
+			await act.mutateAsync(() => runScheduleNow(db, plugin, name));
 		} catch (error) {
 			reportError(error, 'Could not run the schedule.');
 		} finally {

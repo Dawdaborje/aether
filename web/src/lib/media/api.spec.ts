@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { filesOf, formatSize, isMediaFile, legacyImageSrc } from './api';
 
 const file = { key: 'media/2026/10/ab.png', name: 'a.png', mime: 'image/png', size: 10 };

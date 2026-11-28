@@ -97,6 +97,12 @@ struct CatalogRow {
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
+struct WorkspaceLabelRow {
+    name: String,
+    label: Option<String>,
+}
+
+#[derive(Debug, Deserialize, SurrealValue)]
 struct OrgRow {
     name: String,
     db_name: String,
@@ -110,6 +116,8 @@ struct CatalogEntry {
     description: Option<String>,
     long_description: Option<String>,
     category: Option<String>,
+    /// The workspace's own `label`, shown in place of the `category` id.
+    category_label: Option<String>,
     kind: Option<String>,
     is_app: bool,
     is_builtin: bool,
@@ -187,10 +195,16 @@ async fn build_catalog(state: &AppState) -> Result<Vec<CatalogEntry>, surrealdb:
              FROM plugins WHERE is_active = true ORDER BY label, name, date_created DESC;",
         )
         .query("SELECT name, db_name FROM organizations;")
+        .query("SELECT name, label FROM plugin_workspaces;")
         .await?
         .check()?;
     let rows: Vec<CatalogRow> = response.take(0)?;
     let organizations: Vec<OrgRow> = response.take(1)?;
+    let workspace_labels: std::collections::HashMap<String, String> = response
+        .take::<Vec<WorkspaceLabelRow>>(2)?
+        .into_iter()
+        .filter_map(|row| Some((row.name, row.label.filter(|l| !l.trim().is_empty())?)))
+        .collect();
 
     let layout = AppDir::new(&state.config.app_dir);
     let past_failures = crate::plugin_activity::unresolved_failures(&core).await;
@@ -208,6 +222,10 @@ async fn build_catalog(state: &AppState) -> Result<Vec<CatalogEntry>, surrealdb:
             label: row.label,
             description: row.description,
             long_description: row.long_description,
+            category_label: row
+                .workspace
+                .as_ref()
+                .and_then(|w| workspace_labels.get(w).cloned()),
             category: row.workspace,
             kind: row.kind,
             is_app: row.is_app,

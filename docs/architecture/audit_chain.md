@@ -90,7 +90,7 @@ every chain of every organization once a day (the first time ten minutes after s
 
 ## In the desk
 
-An organization's **Audit log** tab (`/desk/organizations/<db>/audit`) shows the three audit tables and the chain's
+The desk's **Audit log** page (`/desk/organizations/<db>/audit`) shows the three audit tables and the chain's
 state. The banner says whether the last check found the chain intact, and **Check now** runs the same verification as
 the daily one. The tables can be filtered by text, actor, plugin, operation (data access), refused or failed requests
 (calls and visits) and time range; a row opens to show its record ids, statement, address and chain number, and
@@ -144,7 +144,7 @@ audit trail is chained; the history of data is in [History](history.md)), a noti
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | One chain per organization or one global? | **Per organization and per table**: isolation matches the tenant model, and one organization's verify never reads another's rows. |
+| 1 | One chain per organization or one global? | **Per organization and per table**: the chain lives with the organization's data, so it stays correct in Aether Enterprise, where one organization's verify never reads another's rows. |
 | 2 | Hash algorithm and signature | **SHA-256** and **Ed25519**. |
 | 3 | Chain on by default? | **Yes.** The throughput concern that made this conditional went away when sealing moved off the request path. |
 | 4 | Where does the signing key live? | **A local file first**; a KMS bridge when [field encryption](field_encryption.md) brings one. |

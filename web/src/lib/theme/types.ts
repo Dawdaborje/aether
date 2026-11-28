@@ -213,7 +213,7 @@ export interface LayoutDef {
 }
 
 /** Theme settings beyond colours. */
-/** One block of a sign-in screen (`screens/<name>.xml`). */
+/** One block of a sign-in screen (`screens/<name>.xml`); `row`, `column`, `card` and `section` hold others. */
 export interface ScreenBlock {
 	type:
 		| 'brand'
@@ -223,19 +223,40 @@ export interface ScreenBlock {
 		| 'link'
 		| 'divider'
 		| 'spacer'
+		| 'row'
+		| 'column'
+		| 'card'
+		| 'section'
 		| 'login-form'
 		| 'oauth-buttons'
 		| 'registration-notice'
 		| 'forgot-password-notice'
 		| 'reset-password-form';
+	/** The theme's own name for this block, for its stylesheet (`[data-id="…"]`). */
+	id?: string;
 	props?: Record<string, string | number | boolean>;
+	blocks?: ScreenBlock[];
 }
-/** A sign-in screen a theme ships: an optional side panel and the main column. */
+
+export type ScreenTone = 'default' | 'muted' | 'primary';
+export type ScreenAlign = 'start' | 'center' | 'end';
+
+export interface ScreenPanel {
+	id?: string;
+	tone?: ScreenTone;
+	align?: ScreenAlign;
+	/** A URL, already resolved by the server. */
+	background?: string;
+	blocks: ScreenBlock[];
+}
+
 export interface ScreenDef {
 	name: 'login' | 'register' | 'forgot-password' | 'reset-password';
-	layout: 'split' | 'center' | 'stack';
-	aside?: { tone?: 'default' | 'muted' | 'primary'; side?: 'left' | 'right'; blocks: ScreenBlock[] };
-	main: { blocks: ScreenBlock[] };
+	/** `overlay`: the main panel floats over the screen's `background`, full bleed. */
+	layout: 'split' | 'center' | 'stack' | 'overlay';
+	background?: string;
+	aside?: ScreenPanel & { side?: 'left' | 'right' };
+	main: ScreenPanel & { width?: 'sm' | 'md' | 'lg' };
 }
 
 export interface ThemeShell {

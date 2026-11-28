@@ -6,7 +6,8 @@
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import SettingsNav from '$lib/components/settings/SettingsNav.svelte';
 	import { fetchSettingsCatalog, type CatalogGroup } from '$lib/settings/api';
-	import { onMount, setContext } from 'svelte';
+	import { setContext } from 'svelte';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 
 	let { children } = $props();
 
@@ -16,26 +17,26 @@
 	const generalFirst = (list: CatalogGroup[]) =>
 		[...list].sort((a, b) => Number(isGeneral(b)) - Number(isGeneral(a)));
 
-	let groups = $state<CatalogGroup[]>([]);
-	let loading = $state(true);
+	const client = useQueryClient();
+	const catalogQuery = createQuery(() => ({
+		queryKey: ['settings', 'catalog'],
+		queryFn: fetchSettingsCatalog
+	}));
+	const groups = $derived<CatalogGroup[]>(generalFirst(catalogQuery.data?.groups ?? []));
+	const loading = $derived(catalogQuery.isPending && !catalogQuery.isError);
 	let error = $state('');
+	$effect(() => {
+		if (catalogQuery.error) error = reportError(catalogQuery.error, 'Failed to load settings');
+	});
 
 	setContext('settings-groups', {
 		get groups() {
 			return groups;
 		},
 		setGroups(next: CatalogGroup[]) {
-			groups = generalFirst(next);
-		}
-	});
-
-	onMount(async () => {
-		try {
-			groups = generalFirst((await fetchSettingsCatalog()).groups);
-		} catch (err) {
-			error = reportError(err, 'Failed to load settings');
-		} finally {
-			loading = false;
+			client.setQueryData(['settings', 'catalog'], (old: typeof catalogQuery.data) =>
+				old ? { ...old, groups: next } : old
+			);
 		}
 	});
 </script>

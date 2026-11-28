@@ -158,7 +158,7 @@ Server paging / search call shape (merged with route params):
 
 Prefer `filter` (kernel filter JSON) and `db::search` / `db::find` + `db::count`. Treat `q` as
 free-text (alias `text` is fine). Flat keys from equality chips remain for backward compatibility.
-When `model` is set, users can save the current chips as favorites via `/api/ui/search/favorites`.
+When `model` is set, the **Views** menu saves the current search, order and columns as a saved view (`/api/ui/views`), private or shared, and a list with `<columns>` has a **Columns** menu to show, hide and reorder them.
 
 Preferred answer when paging:
 

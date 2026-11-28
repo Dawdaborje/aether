@@ -4,7 +4,9 @@
 	import { Loading } from '$lib/components/ui/loading';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure } from '$lib/errors/report';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
+	import { browser } from '$app/environment';
+	import { createQuery, keepPreviousData, useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
@@ -22,64 +24,61 @@
 
 	const PAGE = 25;
 
-	let stats = $state<MantleStatsResponse | null>(null);
-	let failed = $state<string | null>(null);
-	let loading = $state(false);
-
-	let page = $state<MantleOrgPage | null>(null);
-	let pageError = $state<string | null>(null);
 	let query = $state('');
 	let sort = $state<MantleOrgSort>('bytes');
 	let offset = $state(0);
 
 	let expanded = $state<string | null>(null);
-	let detail = $state<OrgMantleStats | null>(null);
-	let detailError = $state<string | null>(null);
 
-	let timer: ReturnType<typeof setInterval> | null = null;
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The search as last applied: typing waits for a pause, since each search is a request. */
+	let searched = $state('');
+	const REFRESH_MS = 10_000;
 
-	async function loadStats() {
-		try {
-			stats = await fetchMantleStats();
-			failed = null;
-		} catch (error) {
-			failed = loadFailure(error, 'Mantle stats could not be loaded.');
-		}
+	const client = useQueryClient();
+	const statsQuery = createQuery(() => ({
+		queryKey: ['mantle', 'stats'],
+		queryFn: fetchMantleStats,
+		refetchInterval: REFRESH_MS
+	}));
+	const orgsQuery = createQuery(() => ({
+		queryKey: ['mantle', 'orgs', searched, sort, offset],
+		queryFn: () => fetchMantleOrgs({ q: searched, sort, offset, limit: PAGE }),
+		refetchInterval: REFRESH_MS,
+		placeholderData: keepPreviousData
+	}));
+	const detailQuery = createQuery(() => ({
+		queryKey: ['mantle', 'org', expanded],
+		queryFn: () => fetchMantleOrg(expanded!),
+		enabled: browser && !!expanded,
+		refetchInterval: REFRESH_MS
+	}));
+
+	const stats = $derived<MantleStatsResponse | null>(statsQuery.data ?? null);
+	const failed = $derived(
+		statsQuery.error ? loadFailure(statsQuery.error, 'Mantle stats could not be loaded.') : null
+	);
+	const page = $derived<MantleOrgPage | null>(orgsQuery.data ?? null);
+	const pageError = $derived(
+		orgsQuery.error ? loadFailure(orgsQuery.error, 'The organizations could not be loaded.') : null
+	);
+	const detail = $derived<OrgMantleStats | null>(expanded ? (detailQuery.data ?? null) : null);
+	const detailError = $derived(
+		detailQuery.error
+			? loadFailure(detailQuery.error, 'The organization could not be loaded.')
+			: null
+	);
+	const loading = $derived(statsQuery.isFetching || orgsQuery.isFetching);
+
+	async function refresh() {
+		await client.invalidateQueries({ queryKey: ['mantle'] });
 	}
 
 	async function loadOrgs() {
-		try {
-			page = await fetchMantleOrgs({ q: query, sort, offset, limit: PAGE });
-			pageError = null;
-		} catch (error) {
-			pageError = loadFailure(error, 'The organizations could not be loaded.');
-		}
+		await orgsQuery.refetch();
 	}
-
-	async function loadDetail(org: string) {
-		try {
-			const next = await fetchMantleOrg(org);
-			if (expanded === org) detail = next;
-			detailError = null;
-		} catch (error) {
-			detailError = loadFailure(error, 'The organization could not be loaded.');
-		}
-	}
-
-	async function refresh() {
-		loading = true;
-		await Promise.all([loadStats(), loadOrgs(), expanded ? loadDetail(expanded) : undefined]);
-		loading = false;
-	}
-
-	onMount(() => {
-		void refresh();
-		timer = setInterval(() => void refresh(), 10000);
-	});
 
 	onDestroy(() => {
-		if (timer) clearInterval(timer);
 		if (searchTimer) clearTimeout(searchTimer);
 	});
 
@@ -88,31 +87,21 @@
 		if (searchTimer) clearTimeout(searchTimer);
 		searchTimer = setTimeout(() => {
 			offset = 0;
-			void loadOrgs();
+			searched = query;
 		}, 250);
 	}
 
 	function onSort(value: MantleOrgSort) {
 		sort = value;
 		offset = 0;
-		void loadOrgs();
 	}
 
 	function go(next: number) {
 		offset = Math.max(0, next);
-		void loadOrgs();
 	}
 
 	function toggle(org: string) {
-		if (expanded === org) {
-			expanded = null;
-			detail = null;
-			return;
-		}
-		expanded = org;
-		detail = null;
-		detailError = null;
-		void loadDetail(org);
+		expanded = expanded === org ? null : org;
 	}
 
 	function percent(used: number, max: number): number {

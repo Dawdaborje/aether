@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { CallClient, signalingUrl, type PeerLike, type SocketLike } from './client';
 
 class FakeSocket implements SocketLike {
@@ -33,7 +33,10 @@ class FakePeer implements PeerLike {
 		this.addTrack(track);
 		return {} as RTCRtpTransceiver;
 	}
-	senders: { track: MediaStreamTrack | null; replaceTrack(t: MediaStreamTrack | null): Promise<void> }[] = [];
+	senders: {
+		track: MediaStreamTrack | null;
+		replaceTrack(t: MediaStreamTrack | null): Promise<void>;
+	}[] = [];
 	addTrack(track: MediaStreamTrack) {
 		this.added.push(track);
 		const sender = {
@@ -69,7 +72,8 @@ class FakePeer implements PeerLike {
 	}
 }
 
-const track = (kind: string): MediaStreamTrack => ({ kind, enabled: true, stop() {} }) as unknown as MediaStreamTrack;
+const track = (kind: string): MediaStreamTrack =>
+	({ kind, enabled: true, stop() {} }) as unknown as MediaStreamTrack;
 const media = (...tracks: MediaStreamTrack[]): MediaStream =>
 	({
 		id: 'local',
@@ -80,10 +84,31 @@ const media = (...tracks: MediaStreamTrack[]): MediaStream =>
 		removeTrack: (t: MediaStreamTrack) => void tracks.splice(tracks.indexOf(t), 1)
 	}) as unknown as MediaStream;
 
-const ann = { sid: 's1', user: 'users:ann', name: 'Ann', role: 'host', audio: true, video: true, screen: false, since: 1 };
-const bob = { sid: 's2', user: 'users:bob', name: 'Bob', role: 'member', audio: true, video: true, screen: false, since: 2 };
+const ann = {
+	sid: 's1',
+	user: 'users:ann',
+	name: 'Ann',
+	role: 'host',
+	audio: true,
+	video: true,
+	screen: false,
+	since: 1
+};
+const bob = {
+	sid: 's2',
+	user: 'users:bob',
+	name: 'Bob',
+	role: 'member',
+	audio: true,
+	video: true,
+	screen: false,
+	since: 2
+};
 
-function setup(stream: MediaStream | null = media(track('audio'), track('video')), display?: () => Promise<MediaStream>) {
+function setup(
+	stream: MediaStream | null = media(track('audio'), track('video')),
+	display?: () => Promise<MediaStream>
+) {
 	const socket = new FakeSocket();
 	const peers: FakePeer[] = [];
 	let changes = 0;
@@ -108,7 +133,13 @@ describe('joining', () => {
 		const { socket, peers, client, flush } = setup();
 		client.start();
 		expect(client.state).toBe('joining');
-		socket.receive({ t: 'joined', you: 'users:ann', role: 'host', ice: [{ urls: ['turn:t'] }], participants: [ann] });
+		socket.receive({
+			t: 'joined',
+			you: 'users:ann',
+			role: 'host',
+			ice: [{ urls: ['turn:t'] }],
+			participants: [ann]
+		});
 		await flush();
 		expect(client.state).toBe('live');
 		expect(client.role).toBe('host');
@@ -220,7 +251,10 @@ describe('in a meeting', () => {
 		client.want('users:bob', 'low');
 		client.want('users:bob', 'low');
 		client.want('users:bob', 'high');
-		expect(socket.sent.filter((f) => f.op === 'want').map((f) => f.quality)).toEqual(['low', 'high']);
+		expect(socket.sent.filter((f) => f.op === 'want').map((f) => f.quality)).toEqual([
+			'low',
+			'high'
+		]);
 	});
 
 	it('mutes its own tracks and tells the others', async () => {
@@ -244,7 +278,13 @@ describe('in a meeting', () => {
 	});
 
 	it('shares a screen: tells the server first, then offers the new video line; stopping tells it again', async () => {
-		const screenTrack = { ...track('video'), stopped: false, stop() { this.stopped = true; } };
+		const screenTrack = {
+			...track('video'),
+			stopped: false,
+			stop() {
+				this.stopped = true;
+			}
+		};
 		const screen = media(screenTrack as unknown as MediaStreamTrack);
 		const s = setup(undefined, async () => screen);
 		s.client.start();
@@ -264,7 +304,9 @@ describe('in a meeting', () => {
 	});
 
 	it('does not share when the person closes the picker', async () => {
-		const s = setup(undefined, async () => { throw new Error('closed'); });
+		const s = setup(undefined, async () => {
+			throw new Error('closed');
+		});
 		s.client.start();
 		s.socket.receive({ t: 'joined', you: 'users:ann', role: 'host', ice: [], participants: [ann] });
 		await s.flush();
@@ -289,7 +331,13 @@ describe('in a meeting', () => {
 	});
 
 	it('swaps a microphone or camera without a new offer, keeping the muted state, and lets the old one go', async () => {
-		const oldCamera = { ...track('video'), stopped: false, stop() { this.stopped = true; } };
+		const oldCamera = {
+			...track('video'),
+			stopped: false,
+			stop() {
+				this.stopped = true;
+			}
+		};
 		const mic = track('audio');
 		const s = setup(media(mic, oldCamera as unknown as MediaStreamTrack));
 		s.client.start();
@@ -344,7 +392,11 @@ describe('in a meeting', () => {
 
 describe('signalingUrl', () => {
 	it('builds a ws address for the room', () => {
-		expect(signalingUrl('meet:m.1', { protocol: 'http:', host: 'a.test' })).toBe('ws://a.test/api/ui/sfu/meet%3Am.1');
-		expect(signalingUrl('meet:m.1', { protocol: 'https:', host: 'a.test' })).toBe('wss://a.test/api/ui/sfu/meet%3Am.1');
+		expect(signalingUrl('meet:m.1', { protocol: 'http:', host: 'a.test' })).toBe(
+			'ws://a.test/api/ui/sfu/meet%3Am.1'
+		);
+		expect(signalingUrl('meet:m.1', { protocol: 'https:', host: 'a.test' })).toBe(
+			'wss://a.test/api/ui/sfu/meet%3Am.1'
+		);
 	});
 });

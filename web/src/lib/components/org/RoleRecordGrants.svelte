@@ -3,6 +3,7 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { loadFailure, reportError } from '$lib/errors/report';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import {
 		fetchRecordGrants,
 		setRecordGrants,
@@ -21,31 +22,31 @@
 		editable: boolean;
 	} = $props();
 
-	let models = $state<RecordGrantModel[] | null>(null);
-	let grants = $state<RecordGrant[]>([]);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const key = $derived(['org', db, 'roles', roleName, 'grants']);
+	const query = createQuery(() => ({
+		queryKey: key,
+		queryFn: () => fetchRecordGrants(db, roleName)
+	}));
+	const models = $derived<RecordGrantModel[] | null>(
+		query.isError ? [] : (query.data?.models ?? null)
+	);
+	const grants = $derived<RecordGrant[]>(query.data?.grants ?? []);
+	const failed = $derived(
+		query.error ? loadFailure(query.error, 'Record access could not be loaded.') : null
+	);
+	const load = async () => {
+		await query.refetch();
+	};
+	const save = createMutation(() => ({
+		mutationFn: (next: RecordGrant[]) => setRecordGrants(db, roleName, next),
+		onSuccess: (_result, next) =>
+			client.setQueryData(key, (old: typeof query.data) => old && { ...old, grants: next }),
+		onError: () => client.invalidateQueries({ queryKey: key })
+	}));
 	let saving = $state(false);
 
 	const opLabel = { read: 'View', create: 'Create', write: 'Edit', delete: 'Delete' } as const;
-
-	async function load() {
-		models = null;
-		failed = null;
-		try {
-			const result = await fetchRecordGrants(db, roleName);
-			grants = result.grants;
-			models = result.models;
-		} catch (error) {
-			failed = loadFailure(error, 'Record access could not be loaded.');
-			models = [];
-		}
-	}
-
-	$effect(() => {
-		void db;
-		void roleName;
-		void load();
-	});
 
 	function has(model: string, op: string): boolean {
 		return grants.find((g) => g.model === model)?.operations.includes(op) ?? false;
@@ -59,11 +60,9 @@
 		const next = operations.length ? [...others, { model, operations }] : others;
 		saving = true;
 		try {
-			await setRecordGrants(db, roleName, next);
-			grants = next;
+			await save.mutateAsync(next);
 		} catch (error) {
 			reportError(error, 'Record access could not be saved.');
-			await load();
 		} finally {
 			saving = false;
 		}

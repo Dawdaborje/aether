@@ -2,10 +2,10 @@
 title: "Theme breaking points"
 description: "Where the theme engine stops: what a theme plugin cannot express today when it tries to reproduce a full design system, and the kernel and web changes that would close each gap."
 section: architecture
-status: proposal
+status: stable
 order: 421
 ---
-# Theme breaking points (proposal)
+# Theme breaking points
 
 **Status: built.** G1 to G22 are all built; "Themes" ([themes.md](themes.md)) describes each. The per-person choices (folded sidebar, pinned pages, open tabs, pane width) are kept in the browser under the person's id, so they follow the person on one device, not to another. The sections below keep the original reasoning for each gap.
 
@@ -49,7 +49,7 @@ row styling are already possible and are not listed.
 | G12 | Workspace tabs (**built**) | state | 1 |
 | G13 | Back button and live tiles (**built**) | block | 1 |
 | G19 | List-detail panes (**built**) | region | 1 |
-| G20 | Focus style and skip link | token | 1 |
+| G20 | Focus style and skip link (**built**) | token | 1 |
 | G21 | Seed palette tooling (**built**) | tooling | 1 |
 
 Kinds: **token** is a new key in the theme file; **region** and **block** extend composed layouts
@@ -87,12 +87,12 @@ the themeable page surfaces use the role utilities. A role takes one value for e
 or up to four (top-left, top-right, bottom-right, bottom-left), so Material's filled field is
 `"field": "xs xs none none"`.
 
-### G3 Elevation and motion tokens
+### G3 Elevation and motion tokens (built)
 
 `--shadow-*` is set in `routes/layout.css` and happens to be overridable as a colour token, but
 this is undocumented, and the token check is meant for colours. There are no motion tokens.
 
-*Proposal:* document `shadow-xs` … `shadow-xl` as a group of the theme file (`"elevation": {}`),
+*Original proposal:* document `shadow-xs` … `shadow-xl` as a group of the theme file (`"elevation": {}`),
 with values checked as shadow lists. Add `"motion": { "duration-short", "duration-medium",
 "easing-standard", "easing-emphasized" }`. Components read them, and
 `prefers-reduced-motion` zeroes the durations.
@@ -110,40 +110,40 @@ server checks it (`validate_type`), the web app writes `--type-<role>-*` variabl
 labels, descriptions, stat values, button labels, table column headers and the body text use
 the roles.
 
-### G16 Per-app accent
+### G16 Per-app accent (built)
 
 Some shells colour the header for each app (Clarity, Lightning console). A theme cannot know
 which app is open.
 
-*Proposal:* `"apps": { "<app route or plugin>": { "primary": "…", "header": "…" } }` overrides
+*Original proposal:* `"apps": { "<app route or plugin>": { "primary": "…", "header": "…" } }` overrides
 a few tokens while that app is current. The shell sets `data-app="<name>"` on the root, so a
 stylesheet can also target it.
 
-### G20 Focus style and skip link
+### G20 Focus style and skip link (built)
 
 `ring` sets the focus colour only. GOV.UK's focus is a yellow fill with a thick black underline.
 
-*Proposal:* `"focus": { "width", "offset", "style": "ring" | "fill" }`, and a `skip-link` block
+*Original proposal:* `"focus": { "width", "offset", "style": "ring" | "fill" }`, and a `skip-link` block
 that every built-in layout places first.
 
 ## Regions
 
-### G5 Bottom bar region
+### G5 Bottom bar region (built)
 
 Phones need bottom navigation (Material) or a tab bar (Apple). The only regions are `banner`,
 `topbar`, `sidebar`, `aside` and `footer`, and the footer scrolls with content.
 
-*Proposal:* a `bottombar` region, fixed, padded by the safe-area inset, with `show_below`
+*Original proposal:* a `bottombar` region, fixed, padded by the safe-area inset, with `show_below`
 (`sm`, `md`). A `nav` block inside it draws icon-over-label items. The usual pattern is a
 sidebar with `hide_below: "md"` and a bottombar with `show_below: "md"`, so `show_below` also
 becomes a general block and region option.
 
-### G6 Rail and collapsible sidebar
+### G6 Rail and collapsible sidebar (built)
 
 The sidebar is drawn or not. Material's rail, Fluent's collapsing pane, EUI's dock and undock,
 and Clarity's and Pajamas' collapse button all need states.
 
-*Proposal:* sidebar options
+*Original proposal:* sidebar options
 `"mode": "full" | "rail" | "collapsible"`, `"collapsed_width"`, `"overlay": true` (floats over
 content instead of pushing it) and a `sidebar-toggle` block. The collapsed state is
 remembered for each person (see G18 for where that state lives). In `rail` mode, `nav` and
@@ -158,11 +158,11 @@ all need more than one bar.
 It is not sticky. Primer, Clarity, Lightning put their tabs in it, and Ant and GOV.UK their
 breadcrumbs. More rows can come later if a theme needs them.
 
-### G19 List-detail panes
+### G19 List-detail panes (built)
 
 Apple's sidebar, list and detail layout cannot be done with regions, because the list belongs to the page.
 
-*Proposal:* this is a page feature, not a shell one. A list view gains `open="pane"`, which
+*Original proposal:* this is a page feature, not a shell one. A list view gains `open="pane"`, which
 opens the record form beside the list instead of on a new route, with a draggable divider.
 Theme CSS styles it through new parts `list.pane` and `form.pane`.
 
@@ -223,11 +223,11 @@ numbers.
 the same refresh as nav badges: on appearing, every minute, on focus, and when a plugin event
 or notification arrives.
 
-### G14 Global create action
+### G14 Global create action (built)
 
 Material's FAB and Atlassian's Create button open "new record" from anywhere.
 
-*Proposal:* a `create` block (`style`: `button`, `fab`) listing the create actions of installed
+*Original proposal:* a `create` block (`style`: `button`, `fab`) listing the create actions of installed
 apps that the person may use. Apps declare them as `[[app.create]] label, href`.
 
 ### G15 Scope switcher (built)
@@ -264,37 +264,37 @@ navigation. Counts are polled, not pushed; live counts would need a push channel
 
 ## Shell state
 
-### G12 Workspace tabs
+### G12 Workspace tabs (built)
 
 Lightning's console keeps opened records as tabs.
 
-*Proposal:* a `workspace-tabs` block. The shell keeps an ordered list of opened routes for each
+*Original proposal:* a `workspace-tabs` block. The shell keeps an ordered list of opened routes for each
 person and tab (not synced across devices at first), with close, pin and a limit.
 
-### G17 Page-state shell surfaces
+### G17 Page-state shell surfaces (built)
 
 Polaris replaces the top bar with a save bar while a form has edits. Spectrum shows a floating
 action bar when list rows are selected.
 
-*Proposal:* the shell exposes page state (`form.dirty`, `list.selection`) through
+*Original proposal:* the shell exposes page state (`form.dirty`, `list.selection`) through
 `shellContext`. Two blocks react to it: `save-bar` (drawn in place of its region's other blocks
 while a form is dirty) and `action-bar` (floats over content with the list's bulk actions).
 
-### G18 Pinned nav items
+### G18 Pinned nav items (built)
 
 EUI and Pajamas let a person pin destinations.
 
-*Proposal:* a per-person UI preference store (also used for G6's collapsed state). A `pinned`
+*Original proposal:* a per-person UI preference store (also used for G6's collapsed state). A `pinned`
 block lists pins, and `nav` variants show a pin button on hover when the block exists.
 
 ## Tooling
 
-### G21 Seed palette tooling
+### G21 Seed palette tooling (built)
 
 Material derives every colour role from one seed colour. That is an authoring step, not a runtime
 one.
 
-*Proposal:* `aether theme palette --seed "#6750a4" --scheme tonal` prints `light` and `dark`
+*Original proposal:* `aether theme palette --seed "#6750a4" --scheme tonal` prints `light` and `dark`
 token maps into a theme file. Nothing changes at runtime.
 
 ## Build order

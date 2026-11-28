@@ -6,6 +6,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import Switch from '$lib/components/settings/Switch.svelte';
 	import { updateSetting, type CatalogItem } from '$lib/settings/api';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 
 	let {
 		item,
@@ -77,11 +78,17 @@
 			: []
 	);
 
+	const client = useQueryClient();
+	const update = createMutation(() => ({
+		mutationFn: (value: unknown) => updateSetting(item.key, value),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['settings'] })
+	}));
+
 	async function save(next: string | boolean = draft) {
 		error = '';
 		saving = true;
 		try {
-			const updated = await updateSetting(item.key, parse(next));
+			const updated = await update.mutateAsync(parse(next));
 			onsaved?.({ ...item, ...updated, label: item.label, value_type: item.value_type });
 			justSaved = true;
 			setTimeout(() => (justSaved = false), 2000);

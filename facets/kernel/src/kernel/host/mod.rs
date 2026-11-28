@@ -25,6 +25,10 @@ pub mod media_guard;
 pub mod ai;
 pub mod ocr;
 mod settings_cmd;
+mod overlay_cmd;
+pub mod hooks;
+pub mod hook_store;
+mod hook_cmd;
 pub mod settings_read;
 pub mod nested;
 pub mod org;
@@ -38,7 +42,7 @@ pub mod transitions;
 
 pub use context::{
     BridgeHandle, CallInfo, DbScope, HostServices, JobDefaults, ModelGrant, PluginCaller,
-    PluginHostContext, SchedulerHandle,
+    OverlayHandle, PluginHostContext, SchedulerHandle,
 };
 pub use dispatch::kernel_command;
 pub use error::HostError;

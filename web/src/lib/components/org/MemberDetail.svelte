@@ -1,7 +1,10 @@
 <script lang="ts">
+	import { orgStore } from '$lib/org/orgStore.svelte';
 	import { DetailSkeleton } from '$lib/components/ui/skeleton';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
+	import { browser } from '$app/environment';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Badge } from '$lib/components/ui/badge';
@@ -42,13 +45,47 @@
 		listHref: string;
 	} = $props();
 
-	let member = $state<OrgMember | null>(null);
-	let platform = $state<PlatformUser | null>(null);
-	let organization = $state<OrganizationProfile | null>(null);
-	let loading = $state(true);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const membersQuery = createQuery(() => ({
+		queryKey: ['org', db, 'members'],
+		queryFn: () => fetchOrganizationMembers(db)
+	}));
+	const rolesQuery = createQuery(() => ({
+		queryKey: ['org', db, 'roles'],
+		queryFn: () => fetchOrganizationRoles(db)
+	}));
+	const organizationQuery = createQuery(() => ({
+		queryKey: ['org', db, 'profile'],
+		queryFn: () => fetchOrganization(db).catch(() => null)
+	}));
+	const platformQuery = createQuery(() => ({
+		queryKey: ['platform', 'users'],
+		queryFn: () => fetchPlatformUsers().catch(() => [] as PlatformUser[]),
+		enabled: browser && authSession.isDeveloper
+	}));
+	/** Writable: an action shows its result at once; the refetch that follows replaces it. */
+	let member = $derived<OrgMember | null>(
+		membersQuery.data?.find((row) => row.user_id === userId) ?? null
+	);
+	const platform = $derived<PlatformUser | null>(
+		platformQuery.data?.find((row) => row.user_id === userId) ?? null
+	);
+	const organization = $derived<OrganizationProfile | null>(organizationQuery.data ?? null);
+	const roles = $derived<OrgRole[]>(rolesQuery.data ?? []);
+	const loading = $derived(membersQuery.isPending || rolesQuery.isPending);
+	const failed = $derived(
+		membersQuery.error || rolesQuery.error
+			? loadFailure(membersQuery.error ?? rolesQuery.error, 'User could not be loaded.')
+			: membersQuery.data && !member
+				? 'That person is not a member of this organization.'
+				: null
+	);
+	/** Every action runs through one mutation; whatever it changed is fetched again. */
+	const act = createMutation(() => ({
+		mutationFn: (action: () => Promise<void>) => action(),
+		onSettled: () => client.invalidateQueries({ queryKey: ['org', db] })
+	}));
 	let tab = $state('overview');
-	let roles = $state<OrgRole[]>([]);
 	let newPassword = $state('');
 	let working = $state(false);
 	let error = $state<string | null>(null);
@@ -74,38 +111,9 @@
 	);
 
 	async function reload() {
-		loading = true;
-		failed = null;
 		error = null;
-		try {
-			const [nextMembers, nextRoles, org, platformUsers] = await Promise.all([
-				fetchOrganizationMembers(db),
-				fetchOrganizationRoles(db),
-				fetchOrganization(db).catch(() => null),
-				authSession.isDeveloper
-					? fetchPlatformUsers().catch(() => [] as PlatformUser[])
-					: Promise.resolve([] as PlatformUser[])
-			]);
-			roles = nextRoles;
-			organization = org;
-			member = nextMembers.find((row) => row.user_id === userId) ?? null;
-			platform = platformUsers.find((row) => row.user_id === userId) ?? null;
-			if (!member) {
-				failed = 'That person is not a member of this organization.';
-			}
-		} catch (err) {
-			failed = loadFailure(err, 'User could not be loaded.');
-			member = null;
-		} finally {
-			loading = false;
-		}
+		await client.invalidateQueries({ queryKey: ['org', db] });
 	}
-
-	$effect(() => {
-		void db;
-		void userId;
-		void reload();
-	});
 
 	/** An action waiting for the person to confirm it in the dialog. */
 	type Pending = {
@@ -135,7 +143,7 @@
 		error = null;
 		notice = null;
 		try {
-			await action();
+			await act.mutateAsync(action);
 		} catch (err) {
 			error = reportError(err, 'The action failed.');
 		} finally {
@@ -153,7 +161,6 @@
 				...member!,
 				roles: [...new Set([...(member!.roles ?? []), ...names])].sort()
 			};
-			roles = await fetchOrganizationRoles(db);
 			notice =
 				names.length === 1
 					? `Granted ${roles.find((r) => r.name === names[0])?.label ?? names[0]}.`
@@ -260,16 +267,20 @@
 						</section>
 
 						<section class="space-y-3">
-							<h2 class="text-sm font-medium tracking-tight">Organization</h2>
+							<h2 class="text-sm font-medium tracking-tight">
+								{orgStore.isSingle ? 'Membership' : 'Organization'}
+							</h2>
 							<dl class="grid gap-4 rounded-lg border border-border p-4 text-sm sm:grid-cols-2">
-								<div>
-									<dt class="text-muted-foreground">Organization</dt>
-									<dd class="mt-0.5 font-medium">{organization?.name || db}</dd>
-								</div>
-								<div>
-									<dt class="text-muted-foreground">Database</dt>
-									<dd class="mt-0.5 font-mono text-xs">{db}</dd>
-								</div>
+								{#if !orgStore.isSingle}
+									<div>
+										<dt class="text-muted-foreground">Organization</dt>
+										<dd class="mt-0.5 font-medium">{organization?.name || db}</dd>
+									</div>
+									<div>
+										<dt class="text-muted-foreground">Database</dt>
+										<dd class="mt-0.5 font-mono text-xs">{db}</dd>
+									</div>
+								{/if}
 								<div>
 									<dt class="text-muted-foreground">Joined</dt>
 									<dd class="mt-0.5">{member.date_joined || '—'}</dd>
@@ -309,20 +320,22 @@
 										<dt class="text-muted-foreground">Developer</dt>
 										<dd class="mt-0.5">{platform.is_developer ? 'Yes' : 'No'}</dd>
 									</div>
-									<div class="sm:col-span-2 lg:col-span-2">
-										<dt class="text-muted-foreground">Organizations</dt>
-										<dd class="mt-1.5 flex flex-wrap gap-1.5">
-											{#if platform.organizations.length === 0}
-												<span class="text-muted-foreground">None</span>
-											{:else}
-												{#each platform.organizations as org (org)}
-													<span class="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs"
-														>{org}</span
-													>
-												{/each}
-											{/if}
-										</dd>
-									</div>
+									{#if !orgStore.isSingle}
+										<div class="sm:col-span-2 lg:col-span-2">
+											<dt class="text-muted-foreground">Organizations</dt>
+											<dd class="mt-1.5 flex flex-wrap gap-1.5">
+												{#if platform.organizations.length === 0}
+													<span class="text-muted-foreground">None</span>
+												{:else}
+													{#each platform.organizations as org (org)}
+														<span class="rounded-sm bg-muted px-1.5 py-0.5 font-mono text-xs"
+															>{org}</span
+														>
+													{/each}
+												{/if}
+											</dd>
+										</div>
+									{/if}
 								</dl>
 							</section>
 						{/if}
@@ -455,7 +468,6 @@
 								if (!target) return;
 								await revokeMemberRole(db, target.user_id, name);
 								member = { ...target, roles: (target.roles ?? []).filter((r) => r !== name) };
-								roles = await fetchOrganizationRoles(db);
 							})}
 					/>
 				</Tabs.Content>

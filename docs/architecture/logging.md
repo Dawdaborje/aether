@@ -61,8 +61,7 @@ The handlers log their decisions with the same id, so a `404` or `401` explains
 itself:
 
 - **Identity:** whether there was a session, which organization was resolved,
-  and, when none could be, why (tenancy mode, candidates tried, whether the
-  caller was logged in) and how to fix it. `identify finished in Nms` shows the
+  and, when none could be, why (whether the caller was logged in) and how to fix it. `identify finished in Nms` shows the
   time spent resolving the caller.
 - **Pages:** which plugin and route matched (public or private, with URL
   parameters), or that no installed plugin serves the page, with the plugins

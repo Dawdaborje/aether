@@ -15,6 +15,8 @@ export interface CatalogPlugin {
 	description: string | null;
 	long_description: string | null;
 	category: string | null;
+	/** The workspace's own `label`; show this, not the `category` id. */
+	category_label: string | null;
 	kind: string | null;
 	is_app: boolean;
 	is_builtin: boolean;
@@ -69,6 +71,7 @@ export async function fetchCatalog(): Promise<CatalogPlugin[]> {
 	return plugins.map((plugin) => ({
 		...plugin,
 		long_description: plugin.long_description ?? null,
+		category_label: plugin.category_label ?? null,
 		is_builtin: plugin.is_builtin ?? false,
 		date_created: plugin.date_created ?? null,
 		files_added: plugin.files_added ?? [],

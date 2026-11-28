@@ -4,6 +4,7 @@
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -33,6 +34,29 @@
 		category: string | null;
 	};
 
+	const client = useQueryClient();
+	/** After enable, uninstall or purge, what they touched is fetched again. */
+	const refetchTouched = () =>
+		Promise.all([
+			client.invalidateQueries({ queryKey: ['org', params.db] }),
+			client.invalidateQueries({ queryKey: ['catalog'] }),
+			client.invalidateQueries({ queryKey: ['apps'] })
+		]);
+	const enable = createMutation(() => ({
+		mutationFn: (input: { name: string; enabled: boolean }) =>
+			setPluginEnabled(input.name, params.db, input.enabled),
+		onSettled: refetchTouched
+	}));
+	const uninstall = createMutation(() => ({
+		mutationFn: (input: { names: string[]; purge: boolean }) =>
+			uninstallApps(input.names, params.db, input.purge),
+		onSettled: refetchTouched
+	}));
+	const purge = createMutation(() => ({
+		mutationFn: (plugin: string) => purgeOrphans(plugin, params.db),
+		onSettled: refetchTouched
+	}));
+	// Rows are kept as local state: a switch flips its row in place while the server answers.
 	let plugins = $state<Row[] | null>(null);
 	let orphans = $state<PluginData[]>([]);
 	let failed = $state<string | null>(null);
@@ -48,8 +72,12 @@
 		selected = [];
 		try {
 			const [catalog, organization] = await Promise.all([
-				fetchCatalog(),
-				fetchOrganizationPlugins(db)
+				client.fetchQuery({ queryKey: ['catalog'], queryFn: fetchCatalog, staleTime: 0 }),
+				client.fetchQuery({
+					queryKey: ['org', db, 'plugins'],
+					queryFn: () => fetchOrganizationPlugins(db),
+					staleTime: 0
+				})
 			]);
 			const described = (name: string, version: string): CatalogPlugin | undefined =>
 				catalog.find((plugin) => plugin.name === name && plugin.version === version) ??
@@ -122,7 +150,7 @@
 		notice = null;
 		failed = null;
 		try {
-			await setPluginEnabled(plugin.name, params.db, enabled);
+			await enable.mutateAsync({ name: plugin.name, enabled });
 			plugin.is_enabled = enabled;
 			notice = `${plugin.label} ${enabled ? 'enabled' : 'disabled'}.`;
 		} catch (error) {
@@ -150,7 +178,11 @@
 		removeError = null;
 		removeOpen = true;
 		try {
-			preview = await previewUninstall(names, params.db);
+			preview = await client.fetchQuery({
+				queryKey: ['org', params.db, 'uninstall-preview', names],
+				queryFn: () => previewUninstall(names, params.db),
+				staleTime: 0
+			});
 		} catch (error) {
 			previewError = reportError(error, 'The uninstall could not be checked.');
 		}
@@ -164,7 +196,7 @@
 		failed = null;
 		const { names, purge } = removing;
 		try {
-			const result = await uninstallApps(names, params.db, purge);
+			const result = await uninstall.mutateAsync({ names, purge });
 			const rows = (purge ? result.purged_data : result.kept_data).reduce(
 				(sum, row) => sum + row.records,
 				0
@@ -206,7 +238,7 @@
 		purgeError = null;
 		notice = null;
 		try {
-			const dropped = await purgeOrphans(purging.plugin, params.db);
+			const dropped = await purge.mutateAsync(purging.plugin);
 			notice = `Dropped ${dropped.tables.length} table(s) and ${dropped.records} record(s) of ${dropped.plugin}.`;
 			purgeOpen = false;
 			await load(params.db);

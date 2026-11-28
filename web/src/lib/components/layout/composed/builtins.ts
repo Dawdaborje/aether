@@ -17,6 +17,7 @@ const topbarBlocks: NonNullable<LayoutDef['regions']>['topbar'] = {
 		{ type: 'notifications', when: 'user' },
 		{ type: 'company-switcher', hide_below: 'md' },
 		{ type: 'org-switcher', hide_below: 'md' },
+		{ type: 'manual' },
 		{ type: 'user-menu' }
 	]
 };
@@ -65,6 +66,7 @@ export const navbarLayout: LayoutDef = {
 				{ type: 'notifications', when: 'user' },
 				{ type: 'company-switcher', hide_below: 'md' },
 				{ type: 'org-switcher', hide_below: 'md' },
+				{ type: 'manual' },
 				{ type: 'user-menu' }
 			]
 		}

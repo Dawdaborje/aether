@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { decodeWords, parseEmail } from './eml';
 
 const plain = `From: A <a@x.test>\r\nTo: b@x.test\r\nSubject: =?utf-8?B?SGVsbG8gd29ybGQ=?=\r\nDate: Mon, 1 Jan 2026 10:00:00 +0000\r\n\r\nHi there\r\n`;

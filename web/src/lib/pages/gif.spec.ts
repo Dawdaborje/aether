@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { gifUrl, isGifPack, mergeGifs, searchGifs, type Gif } from './gif';
 
 const gifs: Gif[] = [
@@ -15,8 +15,12 @@ describe('gif', () => {
 	});
 
 	it('builds the address of an asset, and refuses a path that leaves assets/', () => {
-		expect(gifUrl('atrium_chat', 'gif/1f600.gif')).toBe('/api/ui/plugins/atrium_chat/assets/gif/1f600.gif');
-		expect(gifUrl('atrium_chat', 'gif/a b.gif')).toBe('/api/ui/plugins/atrium_chat/assets/gif/a%20b.gif');
+		expect(gifUrl('atrium_chat', 'gif/1f600.gif')).toBe(
+			'/api/ui/plugins/atrium_chat/assets/gif/1f600.gif'
+		);
+		expect(gifUrl('atrium_chat', 'gif/a b.gif')).toBe(
+			'/api/ui/plugins/atrium_chat/assets/gif/a%20b.gif'
+		);
 		for (const bad of ['../x.gif', '/x.gif', 'gif//x.gif', 'a\\b.gif', 'https://x/y.gif', '']) {
 			expect(gifUrl('atrium_chat', bad), bad).toBeNull();
 		}
@@ -25,8 +29,24 @@ describe('gif', () => {
 
 	it('merges packs, leaving out unsafe and repeated GIFs', () => {
 		const merged = mergeGifs([
-			{ plugin: 'p', pack: { gifs: [{ n: 'one', f: 'g/1.gif', t: ['x'] }, { n: 'bad', f: '../2.gif' }] } },
-			{ plugin: 'p', pack: { gifs: [{ n: 'again', f: 'g/1.gif' }, { n: 'two', f: 'g/2.gif', s: ['two'] }] } }
+			{
+				plugin: 'p',
+				pack: {
+					gifs: [
+						{ n: 'one', f: 'g/1.gif', t: ['x'] },
+						{ n: 'bad', f: '../2.gif' }
+					]
+				}
+			},
+			{
+				plugin: 'p',
+				pack: {
+					gifs: [
+						{ n: 'again', f: 'g/1.gif' },
+						{ n: 'two', f: 'g/2.gif', s: ['two'] }
+					]
+				}
+			}
 		]);
 		expect(merged.map((g) => g.name)).toEqual(['one', 'two']);
 		expect(merged[0].words).toEqual(['x']);

@@ -84,7 +84,7 @@ instead (development only).
 ## The developer account
 
 The account `--init` creates is the **developer**: it bypasses permission
-checks, lands on the desk (the Organizations page) after login, and is the only
+checks, lands on the desk after login, and is the only
 account that sees the desk and the developer tools (`/desk/studio`, more to come); see
 [organizations.md](organizations.md). It is stored as a superuser
 (`is_super_user`); the API reports it as `is_developer` too.

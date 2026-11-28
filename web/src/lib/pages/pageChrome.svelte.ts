@@ -3,6 +3,18 @@ import type { FieldDef, FilterPreset, GroupByOption, SearchChip } from '$lib/sea
 
 const CHROME = Symbol('aether.pageChrome');
 
+/** One list column in a saved view or a person's column choice, in the order shown. */
+export interface ColumnChoice {
+	field: string;
+	visible: boolean;
+}
+
+/** A column the primary list declares, offered in the Columns menu. */
+export interface ColumnOption {
+	field: string;
+	label: string;
+}
+
 /**
  * Control panel chrome for a plugin page: New under the breadcrumbs,
  * faceted search on the right. The primary list registers into this; PageShell
@@ -26,7 +38,7 @@ export class PageChrome {
 	searchable = $state(false);
 	/** Free-text draft in the search bar (before Enter commits a `_q` chip). */
 	query = $state('');
-	/** Model name for favorites scoping. */
+	/** Model name for saved views and column choices. */
 	model = $state<string | null>(null);
 	/**
 	 * Models this page's views care about for live `data.changed` refresh.
@@ -48,8 +60,19 @@ export class PageChrome {
 	chips = $state<SearchChip[]>([]);
 	/** Active group-by field names. */
 	groupBy = $state<string[]>([]);
+	/** The list's `default_group_by`: the grouping it opens with when nothing else chose one. */
+	defaultGroupBy = $state<string[]>([]);
 	/** Bumps when search state changes so the list reloads. */
 	searchTick = $state(0);
+	/**
+	 * The list's order (`field`, or `-field` descending) when a person or a view chose one;
+	 * null keeps the list's own `default_order`.
+	 */
+	order = $state<string | null>(null);
+	/** Columns the primary list declares (empty: the list has no column choice). */
+	columnOptions = $state<ColumnOption[]>([]);
+	/** The person's column choice for the primary list; null shows the declared columns. */
+	columns = $state<ColumnChoice[] | null>(null);
 
 	/**
 	 * Register a model for SSE-driven page refresh; returns an unregister.
@@ -83,6 +106,14 @@ export class PageChrome {
 		this.searchTick += 1;
 	}
 
+	setOrder(next: string | null) {
+		this.order = next;
+	}
+
+	setColumns(next: ColumnChoice[] | null) {
+		this.columns = next;
+	}
+
 	addChip(chip: SearchChip) {
 		this.chips = [...this.chips, chip];
 		this.searchTick += 1;
@@ -107,7 +138,11 @@ export class PageChrome {
 		this.groupByOptions = [];
 		this.chips = [];
 		this.groupBy = [];
+		this.defaultGroupBy = [];
 		this.searchTick = 0;
+		this.order = null;
+		this.columnOptions = [];
+		this.columns = null;
 	}
 }
 

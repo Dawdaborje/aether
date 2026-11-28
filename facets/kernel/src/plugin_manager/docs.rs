@@ -29,7 +29,7 @@ pub fn read(package_dir: &Path, manifest: &PluginManifest) -> Result<Option<Plug
 
     let mut paths = Vec::new();
     let mut problems = Vec::new();
-    collect(&root, &root, &mut paths, &mut problems);
+    collect(&root, &root, "docs", &|p| p.extension().is_some_and(|e| e == "md"), &mut paths, &mut problems);
     if !problems.is_empty() {
         return Err(problems);
     }
@@ -56,9 +56,10 @@ pub fn read(package_dir: &Path, manifest: &PluginManifest) -> Result<Option<Plug
     build(&manifest.plugin.name, &manifest.plugin.version, &label, def.visibility, &files).map(Some)
 }
 
-/// Every `.md` file under `dir`, without reading any. Hidden entries are skipped; a link that leads outside
-/// `root` is a problem; reading stops being sensible past the limits, so the walk gives up there.
-fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, problems: &mut Vec<String>) {
+/// Every file under `dir` that `keep` accepts, without reading any. Hidden entries are skipped; a link that leads
+/// outside `root` (the `folder` folder) is a problem; reading stops being sensible past the limits, so the walk
+/// gives up there.
+pub(super) fn collect(root: &Path, dir: &Path, folder: &str, keep: &dyn Fn(&Path) -> bool, out: &mut Vec<PathBuf>, problems: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         problems.push(format!("cannot read the folder `{}`", dir.display()));
         return;
@@ -73,12 +74,12 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, problems: &mut Vec<S
         }
         let Ok(real) = fs::canonicalize(entry.path()) else { continue };
         if !real.starts_with(root) {
-            problems.push(format!("`{name}` leads outside the docs folder; the docs may only use files inside it"));
+            problems.push(format!("`{name}` leads outside the {folder} folder; the {folder} may only use files inside it"));
             continue;
         }
         if real.is_dir() {
-            collect(root, &real, out, problems);
-        } else if real.extension().is_some_and(|e| e == "md") {
+            collect(root, &real, folder, keep, out, problems);
+        } else if keep(&real) {
             match fs::metadata(&real) {
                 Ok(m) if m.len() as usize > MAX_FILE_BYTES => problems.push(format!(
                     "{}: {} KB; a file may be at most {} KB",

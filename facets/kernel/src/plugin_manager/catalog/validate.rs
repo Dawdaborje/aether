@@ -72,6 +72,10 @@ pub struct OfflineCheck {
     pub components: usize,
     /// The number of documentation pages, when the manifest has a `[docs]` table.
     pub doc_pages: Option<usize>,
+    /// The number of manuals and glossary terms, when the plugin has a `manuals/` folder.
+    pub manuals: Option<(usize, usize)>,
+    /// Manual routes that cannot be checked without the catalog (other plugins' pages, kernel screens).
+    pub warnings: Vec<String>,
     /// Checks that were not made, and why (most need the catalog, which is a database).
     pub skipped: Vec<&'static str>,
 }
@@ -112,7 +116,7 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
     let pages = discover_pages(&package_dir).await?;
     let layouts = discover_layouts(&package_dir).await?;
     let error_sets = discover_error_sets(&package_dir).await?;
-    let screens = super::super::screens::discover_screens(&package_dir).await?;
+    let screens = super::super::screens::discover_screens(&package_dir, &manifest.plugin.name, &components).await?;
     let model_files = read_models(&package_dir)?;
     let models: Vec<ModelDef> = model_files.iter().map(|(_, model)| model.clone()).collect();
     validate_page_models(&manifest, &models, &pages)?;
@@ -158,6 +162,7 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
         plugin: manifest.plugin.name.clone(),
         problems: problems.join("; "),
     })?;
+    let (manuals, warnings) = super::stage::read_manuals(&package_dir, &manifest, &pages)?;
     let mut skipped = vec![
         "links from this plugin's models to models of other plugins (need the catalog)",
         "components used from other plugins (need the catalog)",
@@ -184,6 +189,8 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
         pages: pages.len(),
         components: components.len(),
         doc_pages: docs.map(|docs| docs.pages.len()),
+        manuals: manuals.map(|found| (found.manuals.manuals.len(), found.manuals.glossary.len())),
+        warnings,
         skipped,
     })
 }

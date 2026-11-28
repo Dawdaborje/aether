@@ -3,9 +3,12 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import type { PageChrome } from '$lib/pages/pageChrome.svelte';
-	import FavoritesMenu from './FavoritesMenu.svelte';
 	import FilterMenu from './FilterMenu.svelte';
 	import GroupByMenu from './GroupByMenu.svelte';
+	import ViewsMenu from './ViewsMenu.svelte';
+	import { applyView } from './applyView';
+	import { fetchViews } from './viewsApi';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Q_FIELD, makeChip } from './filterCodec';
 	import { decodeSearchParams, mergeSearchIntoUrl } from './urlState';
 
@@ -26,6 +29,7 @@
 		chrome.query = '';
 		chrome.chips = [];
 		chrome.groupBy = [];
+		chrome.order = null;
 		chrome.searchTick += 1;
 		hydrated = false;
 	});
@@ -39,11 +43,34 @@
 			chrome.groupBy = state.groupBy;
 			chrome.searchTick += 1;
 		} else {
+			// The list's own grouping, unless the person's default view says otherwise.
 			chrome.chips = [];
-			chrome.groupBy = [];
+			chrome.groupBy = [...chrome.defaultGroupBy];
+			if (chrome.defaultGroupBy.length > 0) chrome.searchTick += 1;
+			void applyDefaultView(chrome.model, chrome.searchTick);
 		}
 		hydrated = true;
 	});
+
+	/**
+	 * With nothing in the address, the person's default view (their own, else one shared with
+	 * their role or everyone) is applied, unless they changed the search meanwhile.
+	 */
+	const client = useQueryClient();
+
+	async function applyDefaultView(model: string | null, tick: number) {
+		if (!model) return;
+		try {
+			const { views, defaultId } = await client.fetchQuery({
+				queryKey: ['views', model],
+				queryFn: () => fetchViews(model)
+			});
+			const view = views.find((candidate) => candidate.id === defaultId);
+			if (view && chrome.model === model && chrome.searchTick === tick) applyView(chrome, view);
+		} catch {
+			// No default then: the page's own search applies.
+		}
+	}
 
 	// Keep the URL in sync with chips / group_by.
 	$effect(() => {
@@ -145,5 +172,5 @@
 	</div>
 	<FilterMenu {chrome} />
 	<GroupByMenu {chrome} />
-	<FavoritesMenu {chrome} />
+	<ViewsMenu {chrome} />
 </div>

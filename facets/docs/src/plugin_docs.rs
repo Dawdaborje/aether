@@ -162,7 +162,7 @@ pub fn build(plugin: &str, version: &str, label: &str, visibility: Visibility, f
     Ok(PluginDocs { plugin: plugin.to_string(), version: version.to_string(), label: label.to_string(), visibility, pages })
 }
 
-fn path_problem(path: &str) -> Option<&'static str> {
+pub(crate) fn path_problem(path: &str) -> Option<&'static str> {
     if !path.ends_with(".md") {
         return Some("is not a .md file");
     }
@@ -185,7 +185,7 @@ pub fn slug_of(path: &str) -> String {
     }
 }
 
-fn humanize(stem: &str) -> String {
+pub(crate) fn humanize(stem: &str) -> String {
     let words: Vec<String> = stem.split(['_', '-']).filter(|w| !w.is_empty()).map(str::to_string).collect();
     let mut s = words.join(" ");
     if let Some(first) = s.get_mut(0..1) {
@@ -195,14 +195,18 @@ fn humanize(stem: &str) -> String {
 }
 
 #[derive(Default)]
-struct Meta {
-    title: Option<String>,
-    description: Option<String>,
-    order: Option<u32>,
+pub(crate) struct Meta {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub order: Option<u32>,
+    /// Read for manuals only; docs ignore these two.
+    pub summary: Option<String>,
+    pub pages: Option<String>,
 }
 
-/// Optional `---` block of `key: value` lines. Only `title`, `description` and `order` are read; others are ignored.
-fn frontmatter(text: &str) -> Result<(Meta, &str), String> {
+/// Optional `---` block of `key: value` lines. Only `title`, `description`, `order`, `summary` and `pages` are
+/// read; others are ignored.
+pub(crate) fn frontmatter(text: &str) -> Result<(Meta, &str), String> {
     let Some(rest) = text.strip_prefix("---\n") else {
         return Ok((Meta::default(), text));
     };
@@ -218,6 +222,8 @@ fn frontmatter(text: &str) -> Result<(Meta, &str), String> {
         match k.trim() {
             "title" => meta.title = Some(v),
             "description" => meta.description = Some(v),
+            "summary" => meta.summary = Some(v),
+            "pages" => meta.pages = Some(v),
             "order" => meta.order = Some(v.parse().map_err(|_| "frontmatter `order` is not a whole number".to_string())?),
             _ => {}
         }

@@ -9,9 +9,12 @@
 	import { appsStore } from '$lib/apps/appsStore.svelte';
 	import { companyStore } from '$lib/company/companyStore.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
+	import { queryClient } from '$lib/api/query';
 	import { themeStore } from '$lib/theme';
 	import { onDestroy, onMount } from 'svelte';
 	import NotificationToasts from '$lib/notifications/NotificationToasts.svelte';
+	import ManualFab from '$lib/manuals/ManualFab.svelte';
+	import ManualPanel from '$lib/manuals/ManualPanel.svelte';
 	import { notificationsStore } from '$lib/notifications/notificationsStore.svelte';
 	import { startSessionPresence, stopSessionPresence } from '$lib/realtime/session';
 
@@ -73,6 +76,8 @@
 			notificationsStore.restart();
 			// Presence belongs to an organization too; the first organization chosen at start-up is not a switch.
 			if (!first) {
+				// What is cached belongs to the organization that was left.
+				queryClient.clear();
 				stopSessionPresence();
 				startSessionPresence();
 			}
@@ -132,11 +137,7 @@
 		{/if}
 	{:else}
 		{#if showOutageBanner}
-			<ServerUnavailable
-				variant="banner"
-				retrying
-				onRetry={() => notificationsStore.restart()}
-			/>
+			<ServerUnavailable variant="banner" retrying onRetry={() => notificationsStore.restart()} />
 		{/if}
 		{#if showNavBanner}
 			<div
@@ -154,6 +155,9 @@
 			{@render children()}
 		</AppShell>
 		{#if authSession.isUser}
+			<!-- Outside every layout: shows when no layout's manual button can be seen. -->
+			<ManualFab />
+			<ManualPanel />
 		{/if}
 	{/if}
 </div>

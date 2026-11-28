@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { formatUptime, hitRatio, statusSummary } from './api';
 
 describe('formatUptime', () => {

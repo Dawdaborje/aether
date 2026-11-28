@@ -1,10 +1,12 @@
 import { browserStorage } from '$lib/browserStorage';
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 import { applyColorMode, applyTheme, resolveColorMode } from './applyTheme';
 import { defaultTheme } from './default';
 import type { ThemeApiResponse, ThemeConfig, ThemeColorMode } from './types';
 
-function fromApi(payload: ThemeApiResponse): ThemeConfig {
+/** The theme the app draws from an `/api/ui/theme` answer (also a theme-edit preview). */
+export function fromApi(payload: ThemeApiResponse): ThemeConfig {
 	// The server says "fallback" when the organization has no theme: the built-in
 	// default theme (baked into the app) is used, whatever tokens came with it.
 	if (payload.source !== 'organization') return defaultTheme;
@@ -48,6 +50,8 @@ function fromApi(payload: ThemeApiResponse): ThemeConfig {
 }
 
 const MODE_KEY = 'aether-color-mode';
+/** The current theme's mode, kept so `app.html` can colour the page before the app has loaded. */
+const THEME_MODE_KEY = 'aether-theme-color-mode';
 
 function readStoredMode(): 'light' | 'dark' | null {
 	try {
@@ -85,6 +89,11 @@ class ThemeStore {
 	private syncMode() {
 		applyColorMode(this.userMode ?? this.theme.colorMode);
 		this.isDark = resolveColorMode(this.userMode ?? this.theme.colorMode) === 'dark';
+		try {
+			browserStorage()?.setItem(THEME_MODE_KEY, this.theme.colorMode);
+		} catch {
+			/* storage unavailable: the first paint follows the system instead */
+		}
 	}
 
 	/** Set the viewer's preference; null goes back to the system setting. */
@@ -106,6 +115,14 @@ class ThemeStore {
 		this.syncMode();
 	}
 
+	/** A theme handed in by the theme editor (a preview frame); loads from the server keep it. */
+	private pinned: ThemeConfig | null = null;
+
+	pinPreview(theme: ThemeConfig) {
+		this.pinned = theme;
+		this.setTheme(theme);
+	}
+
 	private inflight: Promise<void> | null = null;
 
 	/** Load the theme; callers that ask while a load is running share it. */
@@ -117,13 +134,25 @@ class ThemeStore {
 	}
 
 	private async fetchTheme(baseUrl: string) {
+		if (this.pinned) {
+			this.setTheme(this.pinned);
+			return;
+		}
 		this.loading = true;
 		this.error = null;
 		try {
-			const res = await apiFetch(`${baseUrl}/api/ui/theme`);
-			if (!res.ok) throw new Error(`theme API ${res.status}`);
-			const data = (await res.json()) as ThemeApiResponse;
-			this.setTheme(fromApi(data));
+			const data = await queryClient.fetchQuery({
+				queryKey: ['theme', baseUrl],
+				queryFn: async () => {
+					const res = await apiFetch(`${baseUrl}/api/ui/theme`);
+					if (!res.ok) throw new Error(`theme API ${res.status}`);
+					return (await res.json()) as ThemeApiResponse;
+				},
+				staleTime: 0,
+				retry: false
+			});
+			// A preview theme that arrived while this load was running wins.
+			this.setTheme(this.pinned ?? fromApi(data));
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : 'Failed to load theme';
 			this.setTheme(defaultTheme);

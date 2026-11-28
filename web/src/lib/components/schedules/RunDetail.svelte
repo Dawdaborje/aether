@@ -1,6 +1,8 @@
 <script lang="ts">
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure } from '$lib/errors/report';
+	import { browser } from '$app/environment';
+	import { createQuery } from '@tanstack/svelte-query';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -16,38 +18,16 @@
 		jobId?: string | null;
 	} = $props();
 
-	let detail = $state<JobDetail | null>(null);
-	let failed = $state<string | null>(null);
-	let loading = $state(false);
-
-	$effect(() => {
-		if (!open || !jobId) {
-			detail = null;
-			failed = null;
-			loading = false;
-			return;
-		}
-		const id = jobId;
-		let cancelled = false;
-		loading = true;
-		failed = null;
-		detail = null;
-		void fetchScheduleJob(db, id)
-			.then((result) => {
-				if (cancelled) return;
-				detail = result;
-			})
-			.catch((error) => {
-				if (cancelled) return;
-				failed = loadFailure(error, 'The run could not be loaded.');
-			})
-			.finally(() => {
-				if (!cancelled) loading = false;
-			});
-		return () => {
-			cancelled = true;
-		};
-	});
+	const query = createQuery(() => ({
+		queryKey: ['org', db, 'schedules', 'job', jobId],
+		queryFn: () => fetchScheduleJob(db, jobId!),
+		enabled: browser && open && !!jobId
+	}));
+	const detail = $derived<JobDetail | null>(open && jobId ? (query.data ?? null) : null);
+	const loading = $derived(query.isLoading);
+	const failed = $derived(
+		query.error ? loadFailure(query.error, 'The run could not be loaded.') : null
+	);
 
 	function formatWhen(iso: string | null | undefined): string {
 		if (!iso) return '—';

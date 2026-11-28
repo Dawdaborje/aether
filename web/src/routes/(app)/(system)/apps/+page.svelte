@@ -47,7 +47,10 @@
 
 	const searchHits = $derived(
 		apps.filter((app) => {
-			const group = categoryLabel(app.category);
+			const group = categoryLabel(
+				app.category,
+				appsStore.categories?.find((c) => c.id === app.category)?.label
+			);
 			const folder = app.folder?.trim() ?? '';
 			return `${app.label} ${app.description ?? ''} ${group} ${folder}`
 				.toLowerCase()

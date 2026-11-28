@@ -1,12 +1,37 @@
-import { describe, expect, it } from 'vitest';
-import { clock, firstMissing, isAnswered, payload, readQuestionnaire, toggle, type Question } from './questionnaire';
+import { describe, expect, it } from 'vite-plus/test';
+import {
+	clock,
+	firstMissing,
+	isAnswered,
+	payload,
+	readQuestionnaire,
+	toggle,
+	type Question
+} from './questionnaire';
 
-const q = (id: string, kind = 'text', required = false): Question => ({ id, label: id, kind, required, help: '', options: [], points: null });
+const q = (id: string, kind = 'text', required = false): Question => ({
+	id,
+	label: id,
+	kind,
+	required,
+	help: '',
+	options: [],
+	points: null
+});
 
 describe('questionnaire', () => {
 	it('reads the questions, the lock and the thanks', () => {
-		const r = readQuestionnaire({ questions: [{ id: 'a', label: 'A', kind: 'choice', options: ['x', 'y'], required: true }], locked: 'Closed.', thanks: '' });
-		expect(r.questions[0]).toMatchObject({ id: 'a', kind: 'choice', options: ['x', 'y'], required: true });
+		const r = readQuestionnaire({
+			questions: [{ id: 'a', label: 'A', kind: 'choice', options: ['x', 'y'], required: true }],
+			locked: 'Closed.',
+			thanks: ''
+		});
+		expect(r.questions[0]).toMatchObject({
+			id: 'a',
+			kind: 'choice',
+			options: ['x', 'y'],
+			required: true
+		});
 		expect(r.locked).toBe('Closed.');
 		expect(r.thanks).toBe('Thank you.');
 	});
@@ -31,7 +56,10 @@ describe('questionnaire', () => {
 	});
 
 	it('sends only what was answered, trimmed', () => {
-		expect(payload([q('a'), q('b'), q('c')], { a: ' hi ', b: '', c: 3 })).toEqual({ a: 'hi', c: 3 });
+		expect(payload([q('a'), q('b'), q('c')], { a: ' hi ', b: '', c: 3 })).toEqual({
+			a: 'hi',
+			c: 3
+		});
 	});
 
 	it('toggles one choice at a time', () => {
@@ -42,7 +70,11 @@ describe('questionnaire', () => {
 	});
 
 	it('reads a timed attempt: the clock, the marks and the answers already saved', () => {
-		const r = readQuestionnaire({ questions: [{ id: 'a', points: 2 }], seconds_left: 125.9, saved: { a: 'x', b: ['y'], c: { no: 1 } } });
+		const r = readQuestionnaire({
+			questions: [{ id: 'a', points: 2 }],
+			seconds_left: 125.9,
+			saved: { a: 'x', b: ['y'], c: { no: 1 } }
+		});
 		expect(r.secondsLeft).toBe(125);
 		expect(r.questions[0].points).toBe(2);
 		expect(r.saved).toEqual({ a: 'x', b: ['y'] });

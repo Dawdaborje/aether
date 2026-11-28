@@ -6,6 +6,7 @@
 
 mod export;
 mod model;
+pub mod manuals;
 pub mod plugin_docs;
 mod provider;
 mod render;

@@ -7,6 +7,16 @@
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 
 		<meta name="text-scale" content="scale" />
+		<!-- Light or dark before the first paint, so the page shown while the app loads is not the wrong
+		     colour. Mirrors themeStore: the viewer's choice, else the last theme's mode, else the system. -->
+		<script>
+			try {
+				var m = localStorage.getItem('aether-color-mode') || localStorage.getItem('aether-theme-color-mode');
+				var dark = m === 'dark' || (m !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+				document.documentElement.classList.toggle('dark', dark);
+				document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+			} catch (e) {}
+		</script>
 		%sveltekit.head%
 	</head>
 

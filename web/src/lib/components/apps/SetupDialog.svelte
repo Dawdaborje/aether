@@ -3,6 +3,8 @@
 	import PageRenderer from '$lib/components/widgets/PageRenderer.svelte';
 	import SpinnerWidget from '$lib/components/widgets/SpinnerWidget.svelte';
 	import { apiFetch } from '$lib/api/client';
+	import { browser } from '$app/environment';
+	import { createQuery } from '@tanstack/svelte-query';
 	import { buildPage } from '$lib/dsl';
 	import type { PageNode } from '$lib/dsl/types';
 	import { PageState, setPageState } from '$lib/pages/pageContext.svelte';
@@ -36,29 +38,34 @@
 		editing: null
 	});
 
-	let node = $state<PageNode | null>(null);
-	let failed = $state(false);
+	interface PageBody {
+		plugin?: string;
+		params?: Record<string, string>;
+		page: unknown;
+	}
 
-	$effect(() => {
-		if (!open || node) return;
-		failed = false;
-		void (async () => {
+	const pageQuery = createQuery(() => ({
+		queryKey: ['pages', route],
+		queryFn: async () => {
 			const res = await apiFetch(`/api/ui/pages/${route.replace(/^\/+/, '')}`);
-			if (!res.ok) {
-				failed = true;
-				return;
-			}
-			const body = (await res.json()) as {
-				plugin?: string;
-				params?: Record<string, string>;
-				page: unknown;
-			};
-			pageState.plugin = body.plugin ?? '';
-			const model = (body.page as { model?: unknown } | undefined)?.model;
-			pageState.model = typeof model === 'string' ? model : '';
-			pageState.params = body.params ?? {};
-			node = buildPage(body.page).page;
-		})();
+			if (!res.ok) throw new Error(`page ${res.status}`);
+			return (await res.json()) as PageBody;
+		},
+		enabled: browser && open
+	}));
+
+	let node = $state<PageNode | null>(null);
+	const failed = $derived(pageQuery.isError);
+
+	// Build the page once, from the first answer; edits made in it stay while the dialog lives.
+	$effect(() => {
+		const body = pageQuery.data;
+		if (!open || node || !body) return;
+		pageState.plugin = body.plugin ?? '';
+		const model = (body.page as { model?: unknown } | undefined)?.model;
+		pageState.model = typeof model === 'string' ? model : '';
+		pageState.params = body.params ?? {};
+		node = buildPage(body.page).page;
 	});
 </script>
 

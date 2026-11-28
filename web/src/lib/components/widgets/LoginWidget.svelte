@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { apiFetch } from '$lib/api/client';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import type { PageNode } from '$lib/dsl/types';
@@ -15,60 +15,76 @@
 	let { node }: { node: PageNode } = $props();
 
 	const bridge = $derived(text(node.bridge) ?? '');
-	let connected = $state(false);
-	let name = $state('');
 	let username = $state('');
 	let secret = $state('');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let done = $state<string | null>(null);
 
-	async function load() {
-		const r = await apiFetch(`/api/ui/bridge-credentials/${encodeURIComponent(bridge)}`);
-		if (!r.ok) {
-			error =
-				((await r.json().catch(() => ({}))) as { error?: string }).error ??
-				'That could not be read.';
-			return;
+	const url = $derived(`/api/ui/bridge-credentials/${encodeURIComponent(bridge)}`);
+	const client = useQueryClient();
+	const credentials = createQuery(() => ({
+		queryKey: ['bridge-credentials', bridge],
+		queryFn: async () => {
+			const r = await apiFetch(url);
+			if (!r.ok) {
+				throw new Error(
+					((await r.json().catch(() => ({}))) as { error?: string }).error ??
+						'That could not be read.'
+				);
+			}
+			return (await r.json()) as { connected: boolean; username: string | null };
 		}
-		const body = (await r.json()) as { connected: boolean; username: string | null };
-		connected = body.connected;
-		name = body.username ?? '';
-	}
+	}));
+	const connected = $derived(credentials.data?.connected ?? false);
+	const name = $derived(credentials.data?.username ?? '');
+	$effect(() => {
+		if (credentials.error) error = credentials.error.message;
+	});
+
+	const change = createMutation(() => ({
+		mutationFn: async (init: RequestInit) => {
+			const r = await apiFetch(url, init);
+			if (!r.ok) {
+				throw new Error(
+					((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'That did not work.'
+				);
+			}
+		},
+		onSettled: () => client.invalidateQueries({ queryKey: ['bridge-credentials', bridge] })
+	}));
 
 	async function save(event: Event) {
 		event.preventDefault();
 		busy = true;
 		error = null;
 		done = null;
-		const r = await apiFetch(`/api/ui/bridge-credentials/${encodeURIComponent(bridge)}`, {
-			method: 'PUT',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ username, secret })
-		});
-		busy = false;
-		secret = '';
-		if (!r.ok) {
-			error =
-				((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'That did not work.';
-			return;
+		try {
+			await change.mutateAsync({
+				method: 'PUT',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ username, secret })
+			});
+			done = 'Connected.';
+		} catch (err) {
+			error = err instanceof Error ? err.message : 'That did not work.';
+		} finally {
+			busy = false;
+			secret = '';
 		}
-		done = 'Connected.';
-		await load();
 	}
 
 	async function disconnect() {
 		busy = true;
 		error = null;
-		await apiFetch(`/api/ui/bridge-credentials/${encodeURIComponent(bridge)}`, {
-			method: 'DELETE'
-		});
+		try {
+			await change.mutateAsync({ method: 'DELETE' });
+		} catch {
+			// As before: a failed disconnect still reads the state again.
+		}
 		busy = false;
 		done = 'Disconnected.';
-		await load();
 	}
-
-	onMount(() => void load());
 </script>
 
 <section class="flex max-w-md flex-col gap-3" data-part="page.login">

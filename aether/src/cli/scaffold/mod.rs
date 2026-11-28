@@ -200,6 +200,10 @@ pub async fn create_plugin_with(
         path: "README.md",
         content: language.readme(&name, &label),
     });
+    files.push(language::TemplateFile {
+        path: "manuals/getting_started.md",
+        content: MANUAL_STUB.replace("__LABEL__", &label),
+    });
 
     for file in files {
         let target = directory.join(file.path);
@@ -226,6 +230,21 @@ pub async fn create_plugin_with(
         workspace: workspace.map(|workspace| workspace.name().to_string()),
     })
 }
+
+/// The plugin's first end-user manual, shown in the app's `/manuals` library. A `pages:` line in the
+/// front matter ties a manual to pages, so it opens from their manual button.
+const MANUAL_STUB: &str = "---
+title: Getting started with __LABEL__
+summary: What __LABEL__ is for and how to begin.
+---
+
+# Getting started with __LABEL__
+
+Write here, for the people who use __LABEL__, what it is for and the first things to do.
+
+To show a manual from a page's manual button, add `pages: /your/page` to the lines at the top.
+See \"Manuals and glossary\" in the plugin guide.
+";
 
 #[derive(Debug)]
 pub struct CreatedWorkspace {

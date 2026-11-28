@@ -4,10 +4,14 @@
 	import { authSession } from '$lib/auth/session.svelte';
 	import ScreenSearchPalette from '$lib/search/ScreenSearchPalette.svelte';
 	import type { LayoutDef } from '$lib/theme/types';
+	import { ensureManual } from '$lib/manuals/ensureManual';
 	import Region from './Region.svelte';
 	import { ShellState, setShellState, type NavSource } from './shellContext.svelte';
 
-	let { def, children }: { def: LayoutDef; children: Snippet } = $props();
+	let { def: given, children }: { def: LayoutDef; children: Snippet } = $props();
+
+	// Every layout shows the page manual, even one stored before the `manual` block existed.
+	const def = $derived(ensureManual(given));
 
 	const shell = setShellState(new ShellState());
 

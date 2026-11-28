@@ -16,6 +16,11 @@
 	// Everything else under `/desk` is for developers only.
 	// Legacy desk URLs (`/organizations`, …) stay reachable so they can 308 to `/desk/…`.
 	const onApps = $derived(routeId.startsWith('/(app)/(system)/apps'));
+	// `/manuals` is the end-user help, for every signed-in member; the server decides what each one sees.
+	// Keep in step with `SCREENS` in facets/core/src/system_screens.rs.
+	const onManuals = $derived(
+		routeId === '/(app)/(system)/manuals' || routeId.startsWith('/(app)/(system)/manuals/')
+	);
 	// `/assistant` is the AI chat, for every signed-in member (the server decides whether AI is on).
 	const onAssistant = $derived(routeId === '/(app)/(system)/assistant');
 	const onProfile = $derived(
@@ -46,6 +51,7 @@
 	const allowed = $derived(
 		onApps ||
 			onAssistant ||
+			onManuals ||
 			onProfile ||
 			(onUsers && (authSession.canManageUsers || authSession.isDeveloper)) ||
 			(onRoles && (authSession.canManageRoles || authSession.isDeveloper)) ||

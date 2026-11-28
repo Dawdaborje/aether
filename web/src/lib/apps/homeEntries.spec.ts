@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { buildHomeEntries } from './homeEntries';
 import type { AppCategory, AppTileData } from '$lib/components/apps/types';
 

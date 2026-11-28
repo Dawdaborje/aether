@@ -267,7 +267,7 @@ The names of the default set (`web/src/lib/icons/registry.ts`; a test keeps this
 `alarm-clock` `app-window` `archive` `arrow-down` `arrow-left` `arrow-right` `arrow-up-right`
 `at-sign` `attachment` `badge-dollar-sign` `ban` `banknote` `bell` `book` `book-open` `boxes`
 `briefcase` `building` `building-2` `calendar` `calendar-check` `calendar-days`
-`calendar-range` `car` `chart-bar` `chart-column` `check` `check-check` `check-circle-filled`
+`calendar-range` `car` `carbon` `chart-bar` `chart-column` `check` `check-check` `check-circle-filled`
 `check-square` `chevron-down` `chevron-left` `chevron-right` `chevron-up` `chevrons-up-down`
 `circle-x` `clipboard-check` `clipboard-list` `clock` `close` `cloud-off` `cog` `coins`
 `contact` `credit-card` `database` `door-open` `download` `error-filled` `expand-screen`
@@ -582,6 +582,50 @@ opens). Their own blocks: `login-form` and `oauth-buttons` on `login`; `registra
 `reset-password`. Password reset is by an administrator sending a link; the app has no mail
 sender of its own, so there is no "email me a link" form.
 
+#### Layout pieces, components, styling hooks and translated text
+
+```xml
+<screen name="login" layout="overlay" background="assets/beach.jpg">
+  <aside tone="primary" align="center" id="promo">
+    <use component="welcome" title="%welcome_back%"/>
+  </aside>
+  <main align="end" width="md">
+    <card id="login-card">
+      <row align="between"><brand/><link href="/register" label="%sign_up%"/></row>
+      <login-form/>
+      <section tone="muted"><text muted="true">%help_text%</text></section>
+    </card>
+  </main>
+</screen>
+```
+
+- **Layouts**: besides `split`, `center` and `stack`, `overlay` draws the panels over the
+  screen's `background`, full bleed.
+- **Backgrounds**: `background` (a file under `assets/` or an https URL) on `<screen>`,
+  `<aside>`, `<main>` and `<section>`.
+- **Panels** take `tone`, `align` (`start`, `center`, `end`), `background` and `id`; `<aside>`
+  also takes `side`, and `<main>` takes `width` (`sm`, `md`, `lg`: how wide its column is).
+- **Containers** hold other blocks: `row` (`gap` `sm`/`md`/`lg`, `align` `start`/`center`/`end`/
+  `between`, `wrap`), `column` (`gap`, `align`), `card` (`tone`) and `section` (`tone`,
+  `background`, `align`). They nest at most 4 deep, and a panel holds at most 40 blocks in all.
+  `heading` and `text` also take `align`.
+- **Components**: `<use component="name" …/>` draws one of the theme plugin's own components
+  (`components/<name>.xml`), with props (`{{title}}`) and slots, as on pages. It is expanded
+  when the plugin loads and the result is checked like a screen written out by hand, so a
+  component can only add what a screen may hold: no views or other data-reading elements, and no
+  other plugin's components (none are installed for someone not signed in yet).
+- **Styling hooks**: every piece carries `data-part="auth.<element>"` (`auth.screen`,
+  `auth.aside`, `auth.main`, `auth.content`, `auth.card`, `auth.row`, `auth.heading`,
+  `auth.login-form`, …), and `data-id` when the block has an `id` (lowercase letters, digits,
+  `-` and `_`). The root also has `data-screen` and `data-layout`. A theme's stylesheet
+  (`css`) targets these, for example `[data-part="auth.card"][data-id="login-card"] { … }`.
+  The built-in login screen has the same `auth.screen`, `auth.aside`, `auth.main`,
+  `auth.heading`, `auth.login-form` and `auth.oauth-buttons` hooks (with
+  `data-layout="builtin"`), so a stylesheet alone can restyle it.
+- **Translated text**: text and attributes written as `%key%` are looked up in the theme
+  plugin's `i18n/` catalog when the theme is served, in the visitor's language (their browser's
+  for someone not signed in, then the server's).
+
 The screen follows the theme the server picks for the visitor: the organization the address
 names, or the signed-in person's. When neither is known and the instance has exactly one
 organization, that organization's theme applies. With several organizations and none named, the
@@ -769,4 +813,4 @@ own colours. "Use this" calls `POST /api/ui/themes/active` with `{ "name": "ocea
 
 ## Limits
 
-What a theme cannot express yet, and the plan to close each gap, is in [Theme breaking points](theme_gaps.md).
+The gaps theme plugins used to hit, and how each was closed, are in [Theme breaking points](theme_gaps.md).

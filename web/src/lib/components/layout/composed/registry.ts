@@ -30,6 +30,7 @@ import ScopeSwitcherBlock from './blocks/ScopeSwitcherBlock.svelte';
 import SearchBlock from './blocks/SearchBlock.svelte';
 import SpacerBlock from './blocks/SpacerBlock.svelte';
 import TextBlock from './blocks/TextBlock.svelte';
+import ManualButton from '$lib/manuals/ManualButton.svelte';
 import { navHref } from '../nav';
 import type { ShellState } from './shellContext.svelte';
 
@@ -72,6 +73,8 @@ export const blockRegistry: Record<string, BlockSpec> = {
 	divider: { component: DividerBlock as unknown as Component<BlockProps>, filler: true },
 	'home-menu': { component: HomeMenu as unknown as Component<BlockProps> },
 	link: { component: LinkBlock as unknown as Component<BlockProps> },
+	// No `isEmpty`: the page manual is always there.
+	manual: { component: ManualButton as unknown as Component<BlockProps> },
 	nav: {
 		component: NavBlock as unknown as Component<BlockProps>,
 		isEmpty: (shell, block) =>

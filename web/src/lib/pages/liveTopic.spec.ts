@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { topicName } from './liveTopic.svelte';
 
 const page = (vars: Record<string, string>, plugin = 'chat') => ({ plugin, vars });

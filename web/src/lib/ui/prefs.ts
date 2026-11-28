@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 
 export const DEFAULT_LIST_PAGE_SIZE = 10;
 export const LIST_PAGE_SIZE_CHOICES = [10, 25, 50, 100] as const;
@@ -7,9 +8,6 @@ export type UiPrefs = {
 	list_page_size: number;
 	list_page_size_choices: number[];
 };
-
-let cached: UiPrefs | null = null;
-let inflight: Promise<UiPrefs> | null = null;
 
 function normalize(size: unknown): number {
 	const n = typeof size === 'number' ? size : typeof size === 'string' ? Number(size) : NaN;
@@ -23,43 +21,41 @@ export async function fetchListPageSize(): Promise<number> {
 	return prefs.list_page_size;
 }
 
+const DEFAULT_PREFS = (): UiPrefs => ({
+	list_page_size: DEFAULT_LIST_PAGE_SIZE,
+	list_page_size_choices: [...LIST_PAGE_SIZE_CHOICES]
+});
+
+/** Read once per session through the query cache; a failure is not kept, so the next call asks again. */
 export async function fetchUiPrefs(): Promise<UiPrefs> {
-	if (cached) return cached;
-	if (inflight) return inflight;
-	inflight = (async () => {
-		try {
-			const res = await apiFetch('/api/ui/prefs');
-			if (!res.ok) {
+	try {
+		return await queryClient.fetchQuery({
+			queryKey: ['ui', 'prefs'],
+			queryFn: async () => {
+				const res = await apiFetch('/api/ui/prefs');
+				if (!res.ok) throw new Error(`prefs ${res.status}`);
+				const body = (await res.json()) as Partial<UiPrefs>;
+				const choices = Array.isArray(body.list_page_size_choices)
+					? body.list_page_size_choices
+							.map((n) => Number(n))
+							.filter((n) =>
+								LIST_PAGE_SIZE_CHOICES.includes(n as (typeof LIST_PAGE_SIZE_CHOICES)[number])
+							)
+					: [...LIST_PAGE_SIZE_CHOICES];
 				return {
-					list_page_size: DEFAULT_LIST_PAGE_SIZE,
-					list_page_size_choices: [...LIST_PAGE_SIZE_CHOICES]
+					list_page_size: normalize(body.list_page_size),
+					list_page_size_choices: choices.length > 0 ? choices : [...LIST_PAGE_SIZE_CHOICES]
 				};
-			}
-			const body = (await res.json()) as Partial<UiPrefs>;
-			const choices = Array.isArray(body.list_page_size_choices)
-				? body.list_page_size_choices
-						.map((n) => Number(n))
-						.filter((n) => LIST_PAGE_SIZE_CHOICES.includes(n as (typeof LIST_PAGE_SIZE_CHOICES)[number]))
-				: [...LIST_PAGE_SIZE_CHOICES];
-			cached = {
-				list_page_size: normalize(body.list_page_size),
-				list_page_size_choices: choices.length > 0 ? choices : [...LIST_PAGE_SIZE_CHOICES]
-			};
-			return cached;
-		} catch {
-			return {
-				list_page_size: DEFAULT_LIST_PAGE_SIZE,
-				list_page_size_choices: [...LIST_PAGE_SIZE_CHOICES]
-			};
-		} finally {
-			inflight = null;
-		}
-	})();
-	return inflight;
+			},
+			staleTime: Infinity,
+			retry: false
+		});
+	} catch {
+		return DEFAULT_PREFS();
+	}
 }
 
 /** Clear cached prefs (e.g. after org switch). */
 export function clearUiPrefsCache(): void {
-	cached = null;
-	inflight = null;
+	queryClient.removeQueries({ queryKey: ['ui', 'prefs'] });
 }

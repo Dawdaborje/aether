@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import type { CatalogPlugin } from './catalogApi';
 import { compareCatalogVersions, groupCatalogByName } from './catalogGroup';
 
@@ -15,6 +15,7 @@ function plugin(
 		description: null,
 		long_description: null,
 		category: 'hrms',
+		category_label: null,
 		kind: 'addon',
 		is_app: true,
 		is_builtin: false,

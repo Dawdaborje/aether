@@ -5,7 +5,7 @@
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
-	import { onMount } from 'svelte';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ColumnDef, RowSelectionState } from '@tanstack/table-core';
@@ -25,8 +25,22 @@
 	import UsersOrgsCell from './UsersOrgsCell.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
 
-	let users = $state<PlatformUser[] | null>(null);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const usersQuery = createQuery(() => ({
+		queryKey: ['platform', 'users'],
+		queryFn: fetchPlatformUsers
+	}));
+	const users = $derived<PlatformUser[] | null>(
+		usersQuery.isError ? [] : (usersQuery.data ?? null)
+	);
+	const create = createMutation(() => ({
+		mutationFn: createPlatformUser,
+		onSuccess: (next) => client.setQueryData(['platform', 'users'], next)
+	}));
+	/** Writable: a later success clears it until the next failure. */
+	let failed = $derived<string | null>(
+		usersQuery.error ? loadFailure(usersQuery.error, 'Users could not be loaded.') : null
+	);
 	let query = $state(textParam(page.url.searchParams, 'q'));
 	syncFilters(() => ({ q: query }));
 	let rowSelection = $state<RowSelectionState>({});
@@ -43,7 +57,7 @@
 		formError = null;
 		saving = true;
 		try {
-			users = await createPlatformUser({
+			await create.mutateAsync({
 				username: newUsername.trim(),
 				email: newEmail.trim(),
 				password: newPassword
@@ -166,17 +180,8 @@
 	);
 
 	async function load() {
-		users = null;
-		failed = null;
-		try {
-			users = await fetchPlatformUsers();
-		} catch (error) {
-			failed = loadFailure(error, 'Users could not be loaded.');
-			users = [];
-		}
+		await usersQuery.refetch();
 	}
-
-	onMount(load);
 </script>
 
 <ControlPanel crumbs={[{ label: 'Users' }]} />

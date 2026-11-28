@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 
 export interface OrgChoice {
 	/** The organization's database name: what identifies it to the API. */
@@ -42,7 +43,12 @@ class OrgStore {
 
 	/** Learn the installation's organization. */
 	async load(): Promise<void> {
-		const overview = await fetchOverview();
+		const overview = await queryClient.fetchQuery({
+			queryKey: ['auth', 'orgs'],
+			queryFn: fetchOverview,
+			staleTime: 0,
+			retry: false
+		});
 		if (!overview) return;
 		this.organizations = overview.organizations;
 		this.current = overview.current;

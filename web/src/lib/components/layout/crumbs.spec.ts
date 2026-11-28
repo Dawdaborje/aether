@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { orgCrumbs, settingsCrumbs } from './crumbs';
 
 const org = (pathname: string, single = false) =>
@@ -26,10 +26,14 @@ describe('orgCrumbs', () => {
 		expect(role.map((c) => c.label)).toEqual(['Organizations', 'Acme', 'Roles', 'sales lead']);
 		expect(role[2].href).toBe('/desk/organizations/acme/roles');
 	});
-	it('has no organizations list on a single-organization install', () => {
-		expect(org('/desk/organizations/acme/plugins', true).map((c) => c.label)).toEqual([
-			'Acme',
-			'Plugins'
+	it('never names the organization on a single-organization install', () => {
+		expect(org('/desk/organizations/acme/plugins', true).map((c) => c.label)).toEqual(['Plugins']);
+		expect(org('/desk/organizations/acme/overview', true).map((c) => c.label)).toEqual([
+			'Company'
+		]);
+		expect(org('/desk/organizations/acme/roles/editor', true).map((c) => c.label)).toEqual([
+			'Roles',
+			'editor'
 		]);
 	});
 	it('names the audit log', () => {

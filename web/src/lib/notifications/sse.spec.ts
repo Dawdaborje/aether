@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { readEventStream, type SseMessage } from './sse';
 
 /** A body that delivers `chunks` one at a time, as a network would. */

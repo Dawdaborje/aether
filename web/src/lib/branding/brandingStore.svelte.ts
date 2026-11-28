@@ -1,4 +1,17 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
+
+interface BrandingBody {
+	app_name?: string;
+	login_headline?: string;
+	login_subtitle?: string;
+	development_mode?: boolean;
+}
+
+async function fetchBranding(): Promise<BrandingBody | null> {
+	const res = await apiFetch('/api/ui/branding');
+	return res.ok ? ((await res.json()) as BrandingBody) : null;
+}
 
 /** Shown until the server answers, and when no name is set. */
 export const DEFAULT_APP_NAME = 'Aether';
@@ -20,14 +33,13 @@ class BrandingStore {
 	/** Ask the server for the name that applies to whoever is looking now. */
 	async load(): Promise<void> {
 		try {
-			const res = await apiFetch('/api/ui/branding');
-			if (!res.ok) return;
-			const body = (await res.json()) as {
-				app_name?: string;
-				login_headline?: string;
-				login_subtitle?: string;
-				development_mode?: boolean;
-			};
+			const body = await queryClient.fetchQuery({
+				queryKey: ['branding'],
+				queryFn: fetchBranding,
+				staleTime: 0,
+				retry: false
+			});
+			if (!body) return;
 			const name = body.app_name?.trim();
 			this.appName = name || DEFAULT_APP_NAME;
 			this.loginHeadline = body.login_headline?.trim() || DEFAULT_LOGIN_HEADLINE;

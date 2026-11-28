@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { reportError } from '$lib/errors/report';
 	import { onMount } from 'svelte';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -16,6 +17,15 @@
 	let { params }: { params: { db: string } } = $props();
 
 	const detail = getOrgDetailContext();
+	const client = useQueryClient();
+	/** Saving and logo changes answer with the organization as it is now. */
+	const change = createMutation(() => ({
+		mutationFn: (work: () => Promise<OrganizationProfile>) => work(),
+		onSuccess: (next) => {
+			detail.setOrganization(next);
+			void client.invalidateQueries({ queryKey: ['org', params.db] });
+		}
+	}));
 
 	let name = $state('');
 	let email = $state('');
@@ -48,14 +58,15 @@
 		failed = null;
 		message = null;
 		try {
-			const next = await updateOrganization(params.db, {
-				name,
-				// Only sent when filled: the address can be changed but not cleared.
-				email: email.trim() || undefined,
-				description,
-				set: ['description']
-			});
-			detail.setOrganization(next);
+			await change.mutateAsync(() =>
+				updateOrganization(params.db, {
+					name,
+					// Only sent when filled: the address can be changed but not cleared.
+					email: email.trim() || undefined,
+					description,
+					set: ['description']
+				})
+			);
 			message = 'Saved.';
 		} catch (error) {
 			failed = reportError(error, 'Could not save.');
@@ -73,8 +84,7 @@
 		failed = null;
 		message = null;
 		try {
-			const next = await uploadOrganizationLogo(params.db, file);
-			detail.setOrganization(next);
+			await change.mutateAsync(() => uploadOrganizationLogo(params.db, file));
 			message = 'Logo updated.';
 		} catch (error) {
 			failed = reportError(error, 'Could not upload the logo.');
@@ -89,8 +99,7 @@
 		failed = null;
 		message = null;
 		try {
-			const next = await clearOrganizationLogo(params.db);
-			detail.setOrganization(next);
+			await change.mutateAsync(() => clearOrganizationLogo(params.db));
 			message = 'Logo removed.';
 		} catch (error) {
 			failed = reportError(error, 'Could not remove the logo.');
@@ -120,8 +129,7 @@
 				bind:value={description}
 				rows="4"
 				class="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-				placeholder="What this organization is for"
-			></textarea>
+				placeholder="What this organization is for"></textarea>
 		</div>
 		{#if failed}
 			<p class="text-sm text-destructive" role="alert">{failed}</p>

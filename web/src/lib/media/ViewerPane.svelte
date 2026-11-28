@@ -1,6 +1,7 @@
 <script lang="ts">
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import {
 		downloadMedia,
 		mediaBytes,
@@ -61,13 +62,19 @@
 		printFn = null;
 	});
 
+	const client = useQueryClient();
+
 	async function toggleText() {
 		showText = !showText;
 		if (!showText || extracted || extracting) return;
 		extracting = true;
 		extractError = null;
 		try {
-			extracted = await mediaExtractedText(file);
+			const current = file;
+			extracted = await client.fetchQuery({
+				queryKey: ['media', 'text', current.key],
+				queryFn: () => mediaExtractedText(current)
+			});
 		} catch (cause) {
 			extractError = cause instanceof Error ? cause.message : 'The text could not be read.';
 		} finally {

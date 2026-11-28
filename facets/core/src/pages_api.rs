@@ -26,17 +26,21 @@ use crate::access::{
         Identity, IdentityError, ensure_visitor, identify, with_retry_after, with_visitor_cookie,
     },
 };
+use crate::overlay_store;
 use crate::plugin_manager::components::{
     collect_uses, expand_tree, registry_for_versions, wrap_page_tree,
 };
 use crate::plugin_manager::field_hints;
 use crate::plugin_manager::installed;
+use crate::plugin_manager::overlays::{self, Context as OverlayContext, ModelInfo};
 use crate::plugin_manager::page_patch;
 use crate::plugin_manager::pages::RoutePattern;
 use crate::plugin_manager::surface;
+use crate::org_admin::{MemberPermissions, member_permissions};
 use crate::state::AppState;
+use crate::system_screens::Gate;
 
-const MAX_ROUTE_BYTES: usize = 200;
+pub(crate) const MAX_ROUTE_BYTES: usize = 200;
 
 /// Mounted at the router root; the paths are spelled out because the web app
 /// requests the root page as `/api/ui/pages/` (empty slug).
@@ -54,11 +58,11 @@ struct InstalledRow {
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
-struct PageRow {
+pub(crate) struct PageRow {
     /// The page's route as declared (a pattern such as `/chat/{channel}` or a literal path).
-    route: String,
-    title: String,
-    is_public: bool,
+    pub(crate) route: String,
+    pub(crate) title: String,
+    pub(crate) is_public: bool,
     /// The layout the page asks for, overriding the theme's.
     layout: Option<String>,
     /// Content layout component; expanded into the page body before serve.
@@ -66,10 +70,114 @@ struct PageRow {
     wrap: Option<String>,
     /// Roles that may open this page (OR). Empty = any member.
     #[serde(default)]
-    required_roles: Option<Vec<String>>,
+    pub(crate) required_roles: Option<Vec<String>>,
     component_tree: Value,
-    plugin_name: String,
-    plugin_version: String,
+    pub(crate) plugin_name: String,
+    pub(crate) plugin_version: String,
+}
+
+impl PageRow {
+    pub(crate) fn from_warm(page: &surface::WarmPage) -> Self {
+        Self {
+            route: page.route.clone(),
+            title: page.title.clone(),
+            is_public: page.is_public,
+            layout: page.layout.clone(),
+            wrap: page.wrap.clone(),
+            required_roles: page.required_roles.clone(),
+            component_tree: page.component_tree.clone(),
+            plugin_name: page.plugin_name.clone(),
+            plugin_version: page.plugin_version.clone(),
+        }
+    }
+}
+
+/// Everything needed to answer "may this caller open this page?", fetched once per request. Pages and manuals
+/// both ask here, so the two can never disagree.
+pub(crate) struct PageAccess {
+    /// The signed-in member, if any. `identify` has already downgraded users who do not belong to the organization.
+    user: Option<String>,
+    /// Unrestricted developers open every page and screen.
+    is_developer: bool,
+    user_roles: Vec<String>,
+    /// Every role defined in the organization (a page that names no roles needs one of its own plugin's).
+    org_roles: Vec<String>,
+    /// What the member may do in the organization, for kernel screens; `None` when not loaded ([`Self::for_pages`]).
+    flags: Option<MemberPermissions>,
+}
+
+impl PageAccess {
+    /// Roles and the kernel-screen flags (the same computation `/api/auth/me` reports).
+    pub(crate) async fn for_identity(state: &AppState, identity: &Identity) -> Result<Self, Refusal> {
+        let mut access = Self::for_pages(state, identity).await?;
+        if let Some(user) = &access.user {
+            let (core, org) = tokio::try_join!(state.core(), state.org(&identity.org_db))
+                .map_err(|error| internal("databases for member permissions", error))?;
+            let flags = member_permissions(&state.cache, &core, &org, &identity.org_db, user, access.is_developer)
+                .await
+                .map_err(|error| internal("member permissions", error))?;
+            access.flags = Some(flags);
+        }
+        Ok(access)
+    }
+
+    /// Roles only: what [`Self::may_open`] needs. The page path uses it, so serving a page does not pay for the
+    /// screen flags; [`Self::may_open_screen`] then opens only `Member` and `Developer` screens.
+    pub(crate) async fn for_pages(state: &AppState, identity: &Identity) -> Result<Self, Refusal> {
+        let user = match &identity.actor {
+            Actor::User(user_id) => Some(user_id.clone()),
+            _ => None,
+        };
+        let is_developer = identity
+            .session
+            .as_ref()
+            .map(|session| session.user.is_super_user)
+            .unwrap_or(false);
+        let mut access = Self { user, is_developer, user_roles: Vec::new(), org_roles: Vec::new(), flags: None };
+        if let Some(user_id) = &access.user
+            && !is_developer
+        {
+            let org_db = state
+                .org(&identity.org_db)
+                .await
+                .map_err(|error| internal("organization for page roles", error))?;
+            access.user_roles = crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org_db, user_id)
+                .await
+                .map_err(|error| internal("page roles", error))?;
+            access.org_roles = crate::roles::all_names(&org_db)
+                .await
+                .map_err(|error| internal("organization roles", error))?;
+        }
+        Ok(access)
+    }
+
+    /// A public page: anyone. Otherwise a signed-in member who is a developer or holds the roles the page needs
+    /// (a page that names no roles needs a role of its own plugin, when the plugin offers any).
+    pub(crate) fn may_open(&self, page: &PageRow) -> bool {
+        if page.is_public {
+            return true;
+        }
+        let required = page.required_roles.as_deref().unwrap_or(&[]);
+        self.user.is_some()
+            && (self.is_developer
+                || crate::roles::allows_in_plugin(&self.user_roles, required, &page.plugin_name, &self.org_roles))
+    }
+
+    /// A kernel screen; see [`crate::system_screens::SCREENS`].
+    pub(crate) fn may_open_screen(&self, gate: Gate) -> bool {
+        if self.user.is_none() {
+            return false;
+        }
+        let has = |flag: fn(&MemberPermissions) -> bool| self.is_developer || self.flags.as_ref().is_some_and(flag);
+        match gate {
+            Gate::Member => true,
+            Gate::ManageUsers => has(|p| p.can_manage_users),
+            Gate::ManageRoles => has(|p| p.can_manage_roles),
+            Gate::OrgDeveloper => has(|p| p.is_org_developer),
+            Gate::ManageOrg => has(|p| p.can_manage_org),
+            Gate::Developer => self.is_developer,
+        }
+    }
 }
 
 async fn get_root_page(
@@ -194,6 +302,11 @@ async fn serve_page_inner(
                 localize(&state, &identity, &headers, tab).await;
             }
             merge_contributions(&mut found.page.component_tree, contributions);
+            // The organization's overlays, after the plugins' patches. A failure to read
+            // them serves the page as the plugins built it.
+            if let Err(error) = apply_overlays(&state, &identity, &mut found).await {
+                log::warn!("overlays for `{}`: {error}", found.page.route);
+            }
             // A page that fails to get model hints still works: its fields just keep
             // whatever `fieldType` the author wrote.
             if let Err(error) = add_field_hints(&state, &mut found.page).await {
@@ -224,7 +337,7 @@ async fn serve_page_inner(
 }
 
 /// The routes a contributed page says it extends (comma separated); `None` for an ordinary page.
-fn extends_of(tree: &Value) -> Option<Vec<&str>> {
+pub(crate) fn extends_of(tree: &Value) -> Option<Vec<&str>> {
     let raw = tree.get("extends").and_then(Value::as_str)?;
     let targets: Vec<&str> = raw
         .split(',')
@@ -360,6 +473,211 @@ fn merge_contributions(tree: &mut Value, mut contributions: Vec<PageRow>) {
         Some(view) => push_children(view, vec![notebook.take()]),
         None => push_children(tree, vec![notebook.take()]),
     }
+}
+
+/// The model a page shows, read from its plugin's catalogued models.
+async fn page_model_info(state: &AppState, page: &PageRow) -> Result<Option<ModelInfo>, String> {
+    let Some(name) = overlays::page_model(&page.component_tree) else {
+        return Ok(None);
+    };
+    let core = state.core().await.map_err(|error| error.to_string())?;
+    let rows = surface::models_cached(&state.cache, &core, &page.plugin_name, &page.plugin_version)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(rows
+        .iter()
+        .find(|(model, _)| *model == name)
+        .map(|(_, definition)| ModelInfo::from_definition(definition)))
+}
+
+/// The roles the caller holds, and whether they are a developer (who holds every role).
+async fn caller_roles(state: &AppState, identity: &Identity) -> (Vec<String>, bool) {
+    let developer = identity
+        .session
+        .as_ref()
+        .is_some_and(|session| session.user.is_super_user);
+    let Actor::User(user_id) = &identity.actor else {
+        return (Vec::new(), developer);
+    };
+    let roles = async {
+        let org = state.org(&identity.org_db).await.ok()?;
+        crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
+            .await
+            .ok()
+    }
+    .await
+    .unwrap_or_default();
+    (roles, developer)
+}
+
+/// Apply the organization's published overlays of the page to its tree: those for everyone,
+/// then those for a role the caller holds.
+async fn apply_overlays(
+    state: &AppState,
+    identity: &Identity,
+    found: &mut Found,
+) -> Result<(), String> {
+    let stored = overlay_store::published_for_page(state, &identity.org_db, &found.page.route)
+        .await
+        .map_err(|error| error.to_string())?;
+    if stored.is_empty() {
+        return Ok(());
+    }
+    let Some(model) = page_model_info(state, &found.page).await? else {
+        return Ok(());
+    };
+    let (roles, developer) = caller_roles(state, identity).await;
+    let documents: Vec<&Value> = stored
+        .iter()
+        .filter(|overlay| {
+            overlay.roles.is_empty() || overlay.roles.iter().any(|role| roles.contains(role))
+        })
+        .map(|overlay| &overlay.document)
+        .collect();
+    if documents.is_empty() {
+        return Ok(());
+    }
+    let context = OverlayContext {
+        roles,
+        developer,
+        params: found.params.clone().into_iter().collect(),
+    };
+    for problem in overlays::apply(&mut found.page.component_tree, &documents, &model, &context) {
+        log::info!("overlay on `{}` skipped an op: {problem}", found.page.route);
+    }
+    Ok(())
+}
+
+/// A page as the editor of overlays sees it: built by its plugin and the other plugins'
+/// patches and tabs, before any overlay, with its model.
+pub struct EditorPage {
+    pub route: String,
+    pub title: String,
+    pub plugin: String,
+    pub version: String,
+    pub tree: Value,
+    pub model: Option<ModelInfo>,
+}
+
+/// Build the page at `path` for the overlay editor, as `identity` would be served it without
+/// overlays. `Err` carries the status and message to answer.
+pub async fn editor_page(
+    state: &AppState,
+    identity: &mut Identity,
+    path: &str,
+) -> Result<EditorPage, (StatusCode, &'static str)> {
+    build_editor_page(state, identity, path, true).await
+}
+
+/// The page at `path` as the plugins build it, every contribution included and nobody's access
+/// checked: for the kernel itself (`overlay::*` called by a job or the command line).
+pub async fn editor_page_for_kernel(
+    state: &AppState,
+    identity: &mut Identity,
+    path: &str,
+) -> Result<EditorPage, (StatusCode, &'static str)> {
+    build_editor_page(state, identity, path, false).await
+}
+
+async fn build_editor_page(
+    state: &AppState,
+    identity: &mut Identity,
+    path: &str,
+    check_access: bool,
+) -> Result<EditorPage, (StatusCode, &'static str)> {
+    // The editor names a page by its declared route (`/deals/{id}`); served paths never match a
+    // parameter with braces, so each `{param}` stands in as a sample value for the lookup.
+    let probe: Vec<&str> = path
+        .split('/')
+        .map(|segment| if segment.starts_with('{') && segment.ends_with('}') { "sample" } else { segment })
+        .collect();
+    let mut found = resolve_with(state, identity, &probe.join("/"), check_access)
+        .await
+        .map_err(|refusal| (refusal.status, refusal.message))?;
+    let mut contributions = if check_access {
+        permitted_contributions(state, identity, &mut found).await
+    } else {
+        std::mem::take(&mut found.contributions)
+    };
+    expand_page_components(state, identity, &mut found.page, &mut contributions)
+        .await
+        .map_err(|error| {
+            log::error!("overlay editor page expand: {error}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "page could not be built")
+        })?;
+    merge_contributions(&mut found.page.component_tree, contributions);
+    let model = page_model_info(state, &found.page).await.map_err(|error| {
+        log::error!("overlay editor model: {error}");
+        (StatusCode::INTERNAL_SERVER_ERROR, "database error")
+    })?;
+    Ok(EditorPage {
+        route: found.page.route,
+        title: found.page.title,
+        plugin: found.page.plugin_name,
+        version: found.page.plugin_version,
+        tree: found.page.component_tree,
+        model,
+    })
+}
+
+/// A page an overlay can change: one of an enabled plugin that shows a model.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CustomizablePage {
+    pub route: String,
+    pub title: String,
+    pub plugin: String,
+    pub model: String,
+}
+
+/// The pages of the organization's enabled plugins that show a model, by route.
+pub async fn customizable_pages(
+    state: &AppState,
+    org_db: &str,
+) -> Result<Vec<CustomizablePage>, String> {
+    let org = state.org(org_db).await.map_err(|error| error.to_string())?;
+    let installed = installed::list_cached(&state.cache, org_db, &org)
+        .await
+        .map_err(|error| error.to_string())?;
+    let core = state.core().await.map_err(|error| error.to_string())?;
+    let mut out = Vec::new();
+    for row in installed.iter().filter(|row| row.is_enabled) {
+        let pages = surface::pages_cached(&state.cache, &core, &row.plugin_name, &row.version)
+            .await
+            .map_err(|error| error.to_string())?;
+        for page in pages.iter() {
+            if extends_of(&page.component_tree).is_some() {
+                continue;
+            }
+            if let Some(model) = overlays::page_model(&page.component_tree) {
+                out.push(CustomizablePage {
+                    route: page.route.clone(),
+                    title: page.title.clone(),
+                    plugin: page.plugin_name.clone(),
+                    model,
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.route.cmp(&b.route));
+    out.dedup_by(|a, b| a.route == b.route);
+    Ok(out)
+}
+
+/// Apply overlay `documents` to an editor page the way serving would, for a preview.
+pub fn preview_overlays(
+    page: &mut EditorPage,
+    documents: &[&Value],
+    roles: Vec<String>,
+) -> Vec<String> {
+    let Some(model) = page.model.as_ref() else {
+        return vec!["the page shows no model".into()];
+    };
+    let context = OverlayContext {
+        roles,
+        developer: false,
+        params: Default::default(),
+    };
+    overlays::apply(&mut page.tree, documents, model, &context)
 }
 
 /// Tell the page's fields what the model says they are (see `plugin_manager::field_hints`).
@@ -516,8 +834,8 @@ pub async fn translator(
     crate::plugin_manager::i18n::translator_for_cached(Some(&state.cache), &core, &installed).await
 }
 
-struct Refusal {
-    status: StatusCode,
+pub(crate) struct Refusal {
+    pub(crate) status: StatusCode,
     message: &'static str,
     /// The plugin and declared route that matched, when one did (for the audit row).
     plugin: Option<String>,
@@ -545,8 +863,8 @@ impl Refusal {
 }
 
 /// A page that matched the request and the URL parameters it captured.
-struct Found {
-    page: PageRow,
+pub(crate) struct Found {
+    pub(crate) page: PageRow,
     params: BTreeMap<String, String>,
     /// Pages of other (or the same) installed plugins that declared `extends` this page's route:
     /// their bodies are added to it as tabs when it is served.
@@ -601,6 +919,16 @@ fn pick_page(
 
 /// Find the page and decide whether this caller may see it.
 async fn resolve(state: &AppState, identity: &mut Identity, route: &str) -> Result<Found, Refusal> {
+    resolve_with(state, identity, route, true).await
+}
+
+/// [`resolve`], or with `check_access` false the page alone, for the kernel's own work on it.
+pub(crate) async fn resolve_with(
+    state: &AppState,
+    identity: &mut Identity,
+    route: &str,
+    check_access: bool,
+) -> Result<Found, Refusal> {
     if route.len() > MAX_ROUTE_BYTES {
         return Err(Refusal::new(StatusCode::NOT_FOUND, "page not found"));
     }
@@ -627,9 +955,11 @@ async fn resolve(state: &AppState, identity: &mut Identity, route: &str) -> Resu
         .map_err(|error| internal("core selection", error))?;
     // Every installed plugin's pages, read at once: one after another, a cold cache meant one
     // database round trip per plugin before the first page could be served.
-    let all_pages = futures::future::try_join_all(installed.iter().map(|row| {
-        surface::pages_cached(&state.cache, &core, &row.plugin_name, &row.version)
-    }))
+    let all_pages = futures::future::try_join_all(
+        installed
+            .iter()
+            .map(|row| surface::pages_cached(&state.cache, &core, &row.plugin_name, &row.version)),
+    )
     .await
     .map_err(|error| internal("page lookup", error))?;
     let mut exact = Vec::new();
@@ -637,24 +967,15 @@ async fn resolve(state: &AppState, identity: &mut Identity, route: &str) -> Resu
     let mut contributions = Vec::new();
     // Only the pages that could answer `route` are copied out of the shared cache.
     for page in all_pages.iter().flat_map(|pages| pages.iter()) {
-        let row = || PageRow {
-            route: page.route.clone(),
-            title: page.title.clone(),
-            is_public: page.is_public,
-            layout: page.layout.clone(),
-            wrap: page.wrap.clone(),
-            required_roles: page.required_roles.clone(),
-            component_tree: page.component_tree.clone(),
-            plugin_name: page.plugin_name.clone(),
-            plugin_version: page.plugin_version.clone(),
-        };
+        let row = || PageRow::from_warm(page);
         // A contribution is never served as a page of its own.
         if extends_of(&page.component_tree).is_some() {
             contributions.push(row());
         } else if !page.is_pattern && page.route == route {
             exact.push(row());
         } else if page.is_pattern
-            && RoutePattern::parse(&page.route).is_ok_and(|pattern| pattern.matches(route).is_some())
+            && RoutePattern::parse(&page.route)
+                .is_ok_and(|pattern| pattern.matches(route).is_some())
         {
             patterns.push(row());
         }
@@ -717,6 +1038,10 @@ async fn resolve(state: &AppState, identity: &mut Identity, route: &str) -> Resu
         found.params
     );
 
+    if !check_access {
+        return Ok(found);
+    }
+
     if found.page.is_public {
         ensure_visitor(state, identity)
             .await
@@ -747,45 +1072,16 @@ async fn resolve(state: &AppState, identity: &mut Identity, route: &str) -> Resu
     };
 
     // A page that names no roles needs a role of its own plugin (when the plugin offers any).
-    let required = found.page.required_roles.as_deref().unwrap_or(&[]);
-    {
-        let is_developer = identity
-            .session
-            .as_ref()
-            .map(|session| session.user.is_super_user)
-            .unwrap_or(false);
-        if !is_developer {
-            let org_db = state
-                .org(&identity.org_db)
-                .await
-                .map_err(|error| internal("organization for page roles", error))?;
-            let user_roles =
-                crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org_db, user_id)
-                    .await
-                    .map_err(|error| internal("page roles", error))?;
-            let org_roles = if required.is_empty() {
-                crate::roles::all_names(&org_db)
-                    .await
-                    .map_err(|error| internal("organization roles", error))?
-            } else {
-                Vec::new()
-            };
-            if !crate::roles::allows_in_plugin(
-                &user_roles,
-                required,
-                &found.page.plugin_name,
-                &org_roles,
-            ) {
-                log::info!(
-                    "{request_id} page `{route}` needs roles {required:?}; `{user_id}` lacks them -> 403"
-                );
-                return Err(Refusal::for_page(
-                    StatusCode::FORBIDDEN,
-                    "you do not have permission to open this page",
-                    &found.page,
-                ));
-            }
-        }
+    if !PageAccess::for_pages(state, identity).await?.may_open(&found.page) {
+        let required = found.page.required_roles.as_deref().unwrap_or(&[]);
+        log::info!(
+            "{request_id} page `{route}` needs roles {required:?}; `{user_id}` lacks them -> 403"
+        );
+        return Err(Refusal::for_page(
+            StatusCode::FORBIDDEN,
+            "you do not have permission to open this page",
+            &found.page,
+        ));
     }
 
     Ok(found)
@@ -807,6 +1103,66 @@ mod tests {
             plugin_name: plugin.to_string(),
             plugin_version: "1".to_string(),
         }
+    }
+
+    fn access(user: bool, is_developer: bool, roles: &[&str], org_roles: &[&str], flags: Option<MemberPermissions>) -> PageAccess {
+        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        PageAccess {
+            user: user.then(|| "users:ann".to_string()),
+            is_developer,
+            user_roles: list(roles),
+            org_roles: list(org_roles),
+            flags,
+        }
+    }
+
+    fn private(plugin: &str, roles: Option<&[&str]>) -> PageRow {
+        PageRow {
+            is_public: false,
+            required_roles: roles.map(|r| r.iter().map(|n| n.to_string()).collect()),
+            ..page("/x", plugin)
+        }
+    }
+
+    #[test]
+    fn may_open_follows_the_page_rules() {
+        // Public pages: anyone, even without a member.
+        assert!(access(false, false, &[], &[], None).may_open(&page("/p", "crm")));
+        // Private pages need a member.
+        assert!(!access(false, false, &[], &[], None).may_open(&private("crm", None)));
+        // Named roles: one of them (OR).
+        let sales = private("crm", Some(&["crm.sales", "crm.boss"]));
+        assert!(access(true, false, &["crm.boss"], &[], None).may_open(&sales));
+        assert!(!access(true, false, &["hr.clerk"], &[], None).may_open(&sales));
+        // No roles named: a role of the page's own plugin, when the organization has any.
+        let plain = private("crm", None);
+        assert!(!access(true, false, &["hr.clerk"], &["crm.sales", "hr.clerk"], None).may_open(&plain));
+        assert!(access(true, false, &["crm.sales"], &["crm.sales", "hr.clerk"], None).may_open(&plain));
+        assert!(access(true, false, &["hr.clerk"], &["hr.clerk"], None).may_open(&plain), "a plugin without roles is open to members with a role");
+        assert!(!access(true, false, &[], &["hr.clerk"], None).may_open(&plain), "a member with no roles sees nothing");
+        // Developers open everything.
+        assert!(access(true, true, &[], &["crm.sales"], None).may_open(&sales));
+    }
+
+    #[test]
+    fn may_open_screen_checks_every_gate() {
+        use crate::system_screens::Gate;
+        let all = [Gate::Member, Gate::ManageUsers, Gate::ManageRoles, Gate::OrgDeveloper, Gate::ManageOrg, Gate::Developer];
+        let open = |a: &PageAccess| all.iter().filter(|g| a.may_open_screen(**g)).copied().collect::<Vec<_>>();
+
+        assert!(open(&access(false, false, &[], &[], None)).is_empty(), "no member, no screen");
+        assert_eq!(open(&access(true, false, &[], &[], Some(MemberPermissions::default()))), [Gate::Member]);
+        assert_eq!(open(&access(true, false, &[], &[], None)), [Gate::Member], "flags not loaded: nothing beyond members");
+        assert_eq!(open(&access(true, true, &[], &[], None)), all, "a developer opens every screen");
+        let flag = |f: fn(&mut MemberPermissions)| {
+            let mut p = MemberPermissions::default();
+            f(&mut p);
+            open(&access(true, false, &[], &[], Some(p)))
+        };
+        assert_eq!(flag(|p| p.can_manage_users = true), [Gate::Member, Gate::ManageUsers]);
+        assert_eq!(flag(|p| p.can_manage_roles = true), [Gate::Member, Gate::ManageRoles]);
+        assert_eq!(flag(|p| p.is_org_developer = true), [Gate::Member, Gate::OrgDeveloper]);
+        assert_eq!(flag(|p| p.can_manage_org = true), [Gate::Member, Gate::ManageOrg]);
     }
 
     fn installed(plugins: &[&str]) -> Vec<InstalledRow> {

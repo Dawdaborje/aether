@@ -120,7 +120,7 @@ impl Cache {
         SETTINGS_CATALOG_KEY
     }
 
-    /// Tier B catalog surface: `plugin:{name}@{ver}:{kind}` (pages|components|i18n|public).
+    /// Tier B catalog surface: `plugin:{name}@{ver}:{kind}` (pages|components|i18n|public|manuals).
     pub fn warm_plugin_surface_key(name: &str, version: &str, kind: &str) -> String {
         format!("plugin:{name}@{version}:{kind}")
     }
@@ -187,7 +187,7 @@ impl Cache {
         name: &str,
         version: &str,
     ) -> Result<(), CacheError> {
-        for kind in ["pages", "components", "i18n", "public"] {
+        for kind in ["pages", "components", "i18n", "public", "manuals"] {
             let key = Self::warm_plugin_surface_key(name, version, kind);
             self.decoded.write().unwrap_or_else(|e| e.into_inner()).remove(&key);
             let _ = self.kernel_invalidate(&key)?;

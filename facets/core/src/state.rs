@@ -138,6 +138,8 @@ pub struct AppState {
     secret_store: Secrets,
     /// How this process reaches the job scheduler.
     pub scheduler: crate::scheduler::SchedulerLink,
+    /// What `overlay::*` commands use; the HTTP layer (`core_api`) sets it when it builds its routes.
+    pub overlays: Arc<std::sync::OnceLock<Arc<dyn crate::kernel::OverlayHandle>>>,
 }
 
 impl AppState {
@@ -202,6 +204,7 @@ impl AppState {
             core_database,
             secret_store,
             scheduler: crate::scheduler::SchedulerLink::default(),
+            overlays: Arc::default(),
         };
         // Tier A: org registry for identify(); CLI create still refreshes on miss.
         crate::access::org_databases::warm_at_boot(&state).await;

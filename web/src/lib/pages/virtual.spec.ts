@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { offsetsOf, rowAt, windowOf } from './virtual';
 
 describe('virtual list arithmetic', () => {

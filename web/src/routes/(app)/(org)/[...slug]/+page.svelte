@@ -60,7 +60,7 @@
 		!atRoot
 			? undefined
 			: authSession.isDeveloper
-				? { label: 'Go to organizations', href: resolve('/desk/organizations') }
+				? { label: 'Open the desk', href: resolve('/desk/apps') }
 				: authSession.isUser
 					? { label: 'Open my apps', href: resolve('/apps') }
 					: { label: 'Log in', href: resolve('/login') }

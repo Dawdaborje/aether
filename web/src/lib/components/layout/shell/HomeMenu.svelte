@@ -10,6 +10,7 @@
 	import { appsStore } from '$lib/apps/appsStore.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
+	import { m } from '$lib/paraglide/messages';
 	import { collapseDeskLinks, isActive, manageNavItems, navHref, pluginNavItems } from '../nav';
 
 	let { block }: { block?: LayoutBlock; vertical?: boolean } = $props();
@@ -168,11 +169,6 @@
 				</div>
 			{:else}
 				<div class="flex flex-col gap-1 p-2">
-					{#if variant === 'drawer' && orgStore.currentName}
-						<p class="px-3 py-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-							{orgStore.currentName}
-						</p>
-					{/if}
 					<!-- eslint-disable svelte/no-navigation-without-resolve -- navHref() applies the base path -->
 					{#each appsStore.apps ?? [] as app (app.plugin)}
 						{@const AppGlyph = iconRef(app.icon)}
@@ -195,6 +191,10 @@
 						class="mt-1 border-t border-border px-3 py-2 text-sm font-medium text-primary hover:bg-accent"
 						>All apps</a
 					>
+					<a
+						href={navHref('/manuals')}
+						class="px-3 py-2 text-sm font-medium text-primary hover:bg-accent">{m.manuals_title()}</a
+					>
 					{#if variant === 'drawer'}
 						{#each manageItems as item (item.href ?? item.label)}
 							<a
@@ -216,20 +216,6 @@
 		>
 			<div class="flex w-full flex-col gap-6 px-6 py-6 md:flex-row md:gap-8">
 				<div class="w-full shrink-0 space-y-5 md:w-64">
-					{#if orgStore.currentName}
-						<section>
-							<h2
-								class="px-3 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase"
-							>
-								Organization
-							</h2>
-							<div class="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm">
-								<AppIcon name="building-2" class="size-5 text-muted-foreground" />
-								<span class="flex-1 truncate font-medium">{orgStore.currentName}</span>
-							</div>
-						</section>
-					{/if}
-
 					{#if manageItems.length > 0}
 						<section>
 							<h2
@@ -262,12 +248,20 @@
 					<div class="flex items-center justify-between gap-2 px-3 pb-2">
 						<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Apps</h2>
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- navHref() applies the base path -->
-						<a
-							href={navHref('/apps')}
-							class="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary hover:bg-primary/15"
-						>
-							All apps
-						</a>
+						<div class="flex items-center gap-1">
+							<a
+								href={navHref('/manuals')}
+								class="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+							>
+								{m.manuals_title()}
+							</a>
+							<a
+								href={navHref('/apps')}
+								class="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary hover:bg-primary/15"
+							>
+								All apps
+							</a>
+						</div>
 						<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					</div>
 					{#if appsStore.apps === null}

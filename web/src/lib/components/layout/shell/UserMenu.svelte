@@ -9,6 +9,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { navHref } from '../nav';
 	import { themeStore } from '$lib/theme/themeStore.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	let { tone = 'light' }: { tone?: 'light' | 'on-primary' } = $props();
 
@@ -57,6 +58,9 @@
 			<DropdownMenu.Item onclick={() => goto(resolve('/profile'))}>
 				<AppIcon name="user" /> Profile
 			</DropdownMenu.Item>
+			<DropdownMenu.Item onclick={() => goto(resolve('/manuals'))}>
+				<AppIcon name="book" /> {m.manuals_title()}
+			</DropdownMenu.Item>
 			{#if authSession.canManageUsers && !authSession.isDeveloper}
 				<DropdownMenu.Item onclick={() => goto(resolve('/users'))}>
 					<AppIcon name="users" /> Users
@@ -68,6 +72,11 @@
 			{#if authSession.canManageOrg || authSession.isDeveloper}
 				<DropdownMenu.Item onclick={() => goto(resolve('/desk/settings'))}>
 					<AppIcon name="settings" /> Settings
+				</DropdownMenu.Item>
+			{/if}
+			{#if authSession.isDeveloper}
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk/apps'))}>
+					<AppIcon name="layout-grid" /> Apps
 				</DropdownMenu.Item>
 			{/if}
 			{#each appsStore.navLinks as link (link.plugin)}

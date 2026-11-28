@@ -3,7 +3,8 @@
 	import { page } from '$app/state';
 	import { textParam } from '$lib/url/filterParams';
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
-	import { reportError } from '$lib/errors/report';
+	import { errorMessage, reportError } from '$lib/errors/report';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { ColumnDef } from '@tanstack/table-core';
@@ -31,8 +32,23 @@
 		detailMode?: 'desk' | 'org';
 	} = $props();
 
-	let roles = $state<OrgRole[] | null>(null);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const rolesQuery = createQuery(() => ({
+		queryKey: ['org', db, 'roles'],
+		queryFn: () => fetchOrganizationRoles(db)
+	}));
+	const roles = $derived<OrgRole[] | null>(rolesQuery.isError ? [] : (rolesQuery.data ?? null));
+	const failed = $derived(
+		rolesQuery.error ? errorMessage(rolesQuery.error, 'Roles could not be loaded.') : null
+	);
+	$effect(() => {
+		if (rolesQuery.error) reportError(rolesQuery.error, 'Roles could not be loaded.');
+	});
+	const create = createMutation(() => ({
+		mutationFn: (input: { name: string; label: string; description?: string }) =>
+			createOrganizationRole(db, input),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['org', db, 'roles'] })
+	}));
 	let working = $state(false);
 	let query = $state(textParam(page.url.searchParams, 'q'));
 	syncFilters(() => ({ q: query }));
@@ -97,21 +113,6 @@
 		getRowId: (row) => row.name
 	});
 
-	async function reload() {
-		failed = null;
-		try {
-			roles = await fetchOrganizationRoles(db);
-		} catch (error) {
-			failed = reportError(error, 'Roles could not be loaded.');
-			roles = roles ?? [];
-		}
-	}
-
-	$effect(() => {
-		void db;
-		void reload();
-	});
-
 	function openRole(role: OrgRole) {
 		const id = encodeURIComponent(role.name);
 		if (detailMode === 'org') {
@@ -125,12 +126,11 @@
 		working = true;
 		createError = null;
 		try {
-			const created = await createOrganizationRole(db, {
+			const created = await create.mutateAsync({
 				name: slug.trim(),
 				label: label.trim(),
 				description: description.trim() || undefined
 			});
-			roles = await fetchOrganizationRoles(db);
 			slug = '';
 			label = '';
 			description = '';

@@ -407,6 +407,7 @@ async fn store_new(
         roles,
         ai_tools,
         docs: docs.as_ref().and_then(|docs| serde_json::to_value(docs).ok()),
+        manuals: package.manuals.as_ref().and_then(|manuals| serde_json::to_value(manuals).ok()),
         is_builtin: definition.is_builtin,
         is_active: true,
     };

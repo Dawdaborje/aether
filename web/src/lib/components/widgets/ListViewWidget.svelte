@@ -27,6 +27,9 @@
 	import { navHref } from '$lib/components/layout/nav';
 	import { NativeSelect } from '$lib/components/ui/native-select';
 	import { getPageChrome } from '$lib/pages/pageChrome.svelte';
+	import ColumnsMenu from '$lib/search/ColumnsMenu.svelte';
+	import { applyColumnChoice, columnsPrefKey } from '$lib/search/columns';
+	import { uiPrefs } from '$lib/theme/uiPrefs.svelte';
 	import {
 		getPageState,
 		interpolate,
@@ -89,13 +92,26 @@
 	/** Server paging / faceted search: the source gets `filter` / `q` / paging. */
 	const serverMode = $derived(xmlPageSize > 0 || filterNodes.length > 0 || Boolean(searchNode));
 	const defaultOrder = $derived(text(node.default_order) ?? text(node.defaultOrder) ?? '');
+	/** `default_group_by="stage"` (comma list): the grouping the list opens with. */
+	const defaultGroupBy = $derived(
+		(text(node.default_group_by) ?? '')
+			.split(',')
+			.map((field) => field.trim())
+			.filter(Boolean)
+	);
 
 	let rows = $state<Record<string, unknown>[] | null>(null);
 	/** Plugin, source, and route of the rows on screen. A new page must not keep the last page's rows. */
 	let rowsFor = '';
 	let total = $state<number | undefined>(undefined);
 	let failure = $state<string | null>(null);
-	let order = $state('');
+	/** The order chosen on a list without page chrome (a list inside a form, say). */
+	let localOrder = $state<string | null>(null);
+	/**
+	 * `field` or `-field`: what the person or a saved view chose (kept in the page chrome, so a
+	 * view can save it), else the list's `default_order`.
+	 */
+	const order = $derived((chrome ? chrome.order : localOrder) ?? defaultOrder);
 	let offset = $state(0);
 	let latest = 0;
 	let settingPageSize = $state(DEFAULT_LIST_PAGE_SIZE);
@@ -255,6 +271,7 @@
 		chrome.filterPresets = filterPresets;
 		chrome.fieldDefs = fieldDefs;
 		chrome.groupByOptions = groupByOptions;
+		chrome.defaultGroupBy = defaultGroupBy;
 	});
 
 	$effect(() => {
@@ -274,12 +291,16 @@
 			chrome.filterPresets = [];
 			chrome.fieldDefs = [];
 			chrome.groupByOptions = [];
+			chrome.defaultGroupBy = [];
 		};
 	});
 
 	$effect(() => {
-		order = defaultOrder;
-		offset = 0;
+		void defaultOrder;
+		untrack(() => {
+			localOrder = null;
+			offset = 0;
+		});
 	});
 
 	$effect(() => {
@@ -555,9 +576,9 @@
 	function toggleSort(field: string) {
 		if (!serverMode || !field) return;
 		offset = 0;
-		if (order === field) order = `-${field}`;
-		else if (order === `-${field}`) order = field;
-		else order = field;
+		const next = order === field ? `-${field}` : order === `-${field}` ? field : field;
+		if (chrome) chrome.setOrder(next);
+		else localOrder = next;
 	}
 
 	function sortMark(field: string): string {
@@ -598,9 +619,40 @@
 		}
 	}
 
+	/** The columns on screen: the declared ones in the person's or the view's order and choice. */
+	const shownColumns = $derived(
+		declared.length > 0 ? applyColumnChoice(columns, chrome?.columns) : columns
+	);
+
+	// Offer the declared columns in the Columns menu, and start from the person's last choice.
+	$effect(() => {
+		if (!chrome) return;
+		const options =
+			declared.length > 0 ? columns.map(({ field, label }) => ({ field, label })) : [];
+		chrome.columnOptions = options;
+		return () => {
+			chrome.columnOptions = [];
+		};
+	});
+
+	// A new list (PageShell is reused from page to page) starts from its own order and the
+	// person's last column choice for its model.
+	$effect(() => {
+		if (!chrome || !modelName) return;
+		const model = modelName;
+		untrack(() => {
+			chrome.setOrder(null);
+			chrome.setColumns(
+				declared.length > 0
+					? uiPrefs.get<{ field: string; visible: boolean }[] | null>(columnsPrefKey(model), null)
+					: null
+			);
+		});
+	});
+
 	const columnDefs = $derived.by((): ColumnDef<Record<string, unknown>>[] => {
 		const defs: ColumnDef<Record<string, unknown>>[] = [selectColumn<Record<string, unknown>>()];
-		for (const column of columns) {
+		for (const column of shownColumns) {
 			// Option labels of a selection, and the titles of a link's records.
 			const labels = { ...column.labels, ...(titles[column.field] ?? {}) };
 			defs.push({
@@ -700,18 +752,23 @@
 					/>
 				{/if}
 			</div>
-			<Button
-				type="button"
-				size="sm"
-				variant="ghost"
-				title="Refresh"
-				aria-label="Refresh"
-				disabled={loading}
-				aria-busy={loading}
-				onclick={refreshList}
-			>
-				<AppIcon name="refresh" class={loading ? 'size-4 animate-spin' : 'size-4'} />
-			</Button>
+			<div class="flex items-center gap-1">
+				{#if chrome && modelName && declared.length > 1}
+					<ColumnsMenu {chrome} model={modelName} />
+				{/if}
+				<Button
+					type="button"
+					size="sm"
+					variant="ghost"
+					title="Refresh"
+					aria-label="Refresh"
+					disabled={loading}
+					aria-busy={loading}
+					onclick={refreshList}
+				>
+					<AppIcon name="refresh" class={loading ? 'size-4 animate-spin' : 'size-4'} />
+				</Button>
+			</div>
 		</div>
 		{#if rows === null}
 			<div class="space-y-2" aria-busy="true">

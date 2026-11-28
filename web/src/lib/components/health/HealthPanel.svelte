@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { orgStore } from '$lib/org/orgStore.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
-	import { onDestroy, onMount } from 'svelte';
+	import { createQuery } from '@tanstack/svelte-query';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -17,35 +18,26 @@
 
 	const REFRESH_MS = 10_000;
 
-	let health = $state<SystemHealth | null>(null);
-	let failed = $state<string | null>(null);
-	let loading = $state(false);
-	let checkedAt = $state<Date | null>(null);
-	let timer: ReturnType<typeof setInterval> | null = null;
-
-	async function refresh() {
-		loading = true;
-		try {
-			health = await fetchSystemHealth();
-			failed = null;
-			checkedAt = new Date();
-		} catch (error) {
-			failed = loadFailure(error, 'The system health could not be loaded.');
-		} finally {
-			loading = false;
-		}
-	}
-
-	onMount(() => {
-		void refresh();
-		// Do not poll a tab nobody is looking at.
-		timer = setInterval(() => {
-			if (!document.hidden) void refresh();
-		}, REFRESH_MS);
-	});
-	onDestroy(() => {
-		if (timer) clearInterval(timer);
-	});
+	// Polls every REFRESH_MS, and not while the tab is hidden.
+	const healthQuery = createQuery(() => ({
+		queryKey: ['health'],
+		queryFn: fetchSystemHealth,
+		refetchInterval: REFRESH_MS,
+		staleTime: 0
+	}));
+	const health = $derived<SystemHealth | null>(healthQuery.data ?? null);
+	const failed = $derived(
+		healthQuery.error
+			? loadFailure(healthQuery.error, 'The system health could not be loaded.')
+			: null
+	);
+	const loading = $derived(healthQuery.isFetching);
+	const checkedAt = $derived(
+		healthQuery.dataUpdatedAt ? new Date(healthQuery.dataUpdatedAt) : null
+	);
+	const refresh = async () => {
+		await healthQuery.refetch();
+	};
 
 	const TONE: Record<HealthLevel, string> = {
 		ok: 'text-emerald-600 dark:text-emerald-400',
@@ -147,8 +139,10 @@
 						<dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
 							<dt class="text-muted-foreground">Response time</dt>
 							<dd>{health.database.latency_ms} ms</dd>
-							<dt class="text-muted-foreground">Organizations</dt>
-							<dd>{health.database.organizations ?? '–'}</dd>
+							{#if !orgStore.isSingle}
+								<dt class="text-muted-foreground">Organizations</dt>
+								<dd>{health.database.organizations ?? '–'}</dd>
+							{/if}
 						</dl>
 					{:else if check.id === 'scheduler'}
 						{#if health.scheduler.nodes.length === 0}

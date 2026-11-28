@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import { allViewers, registerViewer, resolveViewer, unregisterViewer } from './registry';
 import type { ViewerDef } from './types';
 
@@ -7,7 +7,7 @@ const stub = (id: string, priority: number, ext: string): ViewerDef => ({
 	label: id,
 	priority,
 	matches: (f) => f.name.endsWith(`.${ext}`),
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	// oxlint-disable-next-line @typescript-eslint/no-explicit-any
 	component: null as any
 });
 

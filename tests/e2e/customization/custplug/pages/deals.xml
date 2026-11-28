@@ -1,0 +1,9 @@
+<page route="/cust/deals" title="Deals" model="deal">
+  <view type="list" model="deal" source="list_deals" default_order="title">
+    <columns>
+      <column field="title"/>
+      <column field="stage"/>
+      <column field="amount"/>
+    </columns>
+  </view>
+</page>

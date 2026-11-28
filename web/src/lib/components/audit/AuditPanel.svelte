@@ -1,6 +1,11 @@
 <script lang="ts">
 	import AppIcon from '$lib/icons/AppIcon.svelte';
-	import { onMount } from 'svelte';
+	import {
+		createMutation,
+		createQuery,
+		keepPreviousData,
+		useQueryClient
+	} from '@tanstack/svelte-query';
 	import { page } from '$app/state';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { Badge } from '$lib/components/ui/badge';
@@ -57,58 +62,55 @@
 		{ table: 'data_access', within: 24 }
 	);
 
-	let result = $state<AuditPage | null>(null);
-	let failed = $state<string | null>(null);
-	let loading = $state(false);
 	let offset = $state(0);
 	let expanded = $state<string | null>(null);
 
-	let chain = $state<AuditChainStatus | null>(null);
+	/** The filters as last applied: typing waits for a pause before it asks the server. */
+	const currentFilters = () => ({
+		table,
+		q: query,
+		actor,
+		plugin,
+		request,
+		operation: table === 'data_access' ? operation : '',
+		failed: table !== 'data_access' && failedOnly,
+		withinHours: within
+	});
+	let applied = $state(currentFilters());
+
+	const client = useQueryClient();
+	const auditQuery = createQuery(() => ({
+		queryKey: ['org', db, 'audit', 'rows', applied, offset],
+		queryFn: () => fetchAudit(db, { ...applied, limit: PAGE, offset }),
+		// The last result stays on screen while the next loads, and when it fails.
+		placeholderData: keepPreviousData
+	}));
+	const result = $derived<AuditPage | null>(auditQuery.data ?? null);
+	const failed = $derived(
+		auditQuery.error ? loadFailure(auditQuery.error, 'The audit log could not be loaded.') : null
+	);
+	const loading = $derived(auditQuery.isFetching);
+	const load = async () => {
+		await auditQuery.refetch();
+	};
+
+	const chainQuery = createQuery(() => ({
+		queryKey: ['org', db, 'audit', 'chain'],
+		queryFn: () => fetchAuditChain(db).catch(() => null)
+	}));
+	const chain = $derived<AuditChainStatus | null>(chainQuery.data ?? null);
+	const verify = createMutation(() => ({
+		mutationFn: () => verifyAuditChain(db),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['org', db, 'audit', 'chain'] })
+	}));
 	let verifying = $state(false);
 	let verifyNote = $state<string | null>(null);
-
-	let token = 0;
-	async function load() {
-		const mine = ++token;
-		loading = true;
-		try {
-			const next = await fetchAudit(db, {
-				table,
-				limit: PAGE,
-				offset,
-				q: query,
-				actor,
-				plugin,
-				request,
-				operation: table === 'data_access' ? operation : '',
-				failed: table !== 'data_access' && failedOnly,
-				withinHours: within
-			});
-			if (mine !== token) return;
-			result = next;
-			failed = null;
-		} catch (error) {
-			if (mine !== token) return;
-			failed = loadFailure(error, 'The audit log could not be loaded.');
-		} finally {
-			if (mine === token) loading = false;
-		}
-	}
-
-	async function loadChain() {
-		try {
-			chain = await fetchAuditChain(db);
-		} catch {
-			chain = null;
-		}
-	}
 
 	async function verifyNow() {
 		verifying = true;
 		verifyNote = null;
 		try {
-			await verifyAuditChain(db);
-			await loadChain();
+			await verify.mutateAsync();
 		} catch (error) {
 			verifyNote = loadFailure(error, 'The check could not run.');
 		} finally {
@@ -116,12 +118,7 @@
 		}
 	}
 
-	onMount(() => {
-		void load();
-		void loadChain();
-	});
-
-	// Reload when a filter changes; typing waits for a pause.
+	// Apply the filters when one changes; typing waits for a pause.
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let first = true;
 	$effect(() => {
@@ -134,7 +131,7 @@
 		timer = setTimeout(() => {
 			offset = 0;
 			expanded = null;
-			void load();
+			applied = currentFilters();
 		}, 250);
 		return () => clearTimeout(timer);
 	});
@@ -142,7 +139,6 @@
 	function go(next: number) {
 		offset = next;
 		expanded = null;
-		void load();
 	}
 
 	function showRequest(id: string) {

@@ -406,12 +406,21 @@ pub mod permission {
     pub const ROLES_MANAGE: &str = "roles.manage";
     /// Change the organization's settings.
     pub const ORG_SETTINGS: &str = "org.settings";
+    /// Change how the interface looks and is laid out for the organization (theme edits, shared
+    /// views, overlays). See docs/architecture/customization.md.
+    pub const UI_CUSTOMIZE: &str = "ui.customize";
+
+    /// Write, enable and disable save hooks: scripts that run when the organization's records are
+    /// saved. Needs `ui.customize` as well. See docs/architecture/customization.md, "Hooks".
+    pub const HOOK_MANAGE: &str = "hook.manage";
 
     /// Every kernel permission with its label and what it lets a person do.
     pub const CATALOG: &[(&str, &str, &str)] = &[
         (MEMBERS_MANAGE, "Manage members", "List, invite, edit and deactivate the organization's members."),
         (ROLES_MANAGE, "Manage roles", "Create, edit and delete custom roles, choose what they may do, and give or take roles away from members."),
         (ORG_SETTINGS, "Manage organization settings", "Change the organization's settings."),
+        (UI_CUSTOMIZE, "Customize the interface", "Adjust the organization's theme colours, type and spacing, and publish or revert those changes."),
+        (HOOK_MANAGE, "Manage save hooks", "Write, review, enable and disable the scripts that run when the organization's records are saved."),
     ];
 
     pub fn is_known(key: &str) -> bool {
@@ -432,6 +441,8 @@ pub fn builtin_permissions(role: &str) -> &'static [&'static str] {
             permission::MEMBERS_MANAGE,
             permission::ROLES_MANAGE,
             permission::ORG_SETTINGS,
+            permission::UI_CUSTOMIZE,
+            permission::HOOK_MANAGE,
         ],
         USER_MANAGER => &[permission::MEMBERS_MANAGE, permission::ROLES_MANAGE],
         _ => &[],

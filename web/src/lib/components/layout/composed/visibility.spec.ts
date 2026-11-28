@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { blockVisible, flagProp, hideBelowClass, textProp, type Viewer } from './visibility';
 
 const member: Viewer = {

@@ -32,7 +32,7 @@ order: 10
           │        SurrealDB           │
           │  NS: aether               │
           │  DB: core  (kernel data)  │
-          │  DB: org_* (tenant data)  │
+          │  DB: org_* (org data)     │
           └───────────────────────────┘
 ```
 
@@ -60,12 +60,13 @@ These pages document the kernel and the platform features plugins build on. What
 | [Verification](verification.md) | Static checks, previews on a copy, upgrade pre-flight (proposal) |
 | [Print](print.md) | Print templates and PDF (proposal) |
 | [Views and reports](views_reports.md) | Pivot, graph, gantt, map, tree; saved reports (proposal) |
-| [Customization](customization.md) | Per-organization overlays and sandboxed hooks (proposal) |
+| [Customization](customization.md) | Theme edits and saved views (built), per-organization overlays and sandboxed hooks (partly built) |
 | [Federation](federation.md) | Signed, consented exchange between organizations (proposal) |
 | [Realtime](realtime.md) | WebSocket with topics, presence and typing for chat-like apps |
 | [Kernel improvements](kernel_improvements.md) | Review of the kernel and the work to do, in build order (partly built) |
-| [Theme breaking points](theme_gaps.md) | Where theme plugins break today and the engine changes to fix them (proposal) |
+| [Theme breaking points](theme_gaps.md) | The gaps theme plugins hit (G1–G22, all built) and how each was closed |
 | [Custom pages](custom_pages.md) | Panes, live data and plugin layouts (partly built) |
 | [Universal document viewer](document_viewer.md) | One viewer for every file, plugin viewers in sandboxed JavaScript (partly built) |
 | [Guided tours](guided_tours.md) | Plugin-declared walkthroughs, with optional video steps, shown on first visit and remembered per person (proposal) |
+| [Manuals and glossary](manuals.md) | End-user manuals and glossary terms tied to pages, a manual icon in every top bar, and a built-in /manuals page, gated by page access (built; author guide: [plugin/manuals.md](../plugin/manuals.md)) |
 | [Plugin author tutorial](plugin_tutorial.md) | A build-it-yourself path from empty folder to a tested plugin (proposal) |

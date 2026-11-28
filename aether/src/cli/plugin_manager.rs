@@ -82,6 +82,9 @@ pub fn print_check_summary(report: &CheckPluginsReport) {
                 .as_ref()
                 .map_or(String::new(), |(label, route)| format!("; app '{label}' → {route}"))
         );
+        for warning in &plugin.warnings {
+            println!("warning: {}: {warning}", plugin.name);
+        }
     }
     for (path, error) in &report.errors {
         eprintln!("error: {}: {error}", path.display());

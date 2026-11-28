@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -40,6 +41,8 @@
 	let newLabel = $state('');
 	let query = $state('');
 
+	const client = useQueryClient();
+
 	onMount(() => {
 		if (!authSession.isDeveloper) {
 			void goto(resolve(landingPath(authSession.me?.user)));
@@ -50,12 +53,18 @@
 
 	async function load() {
 		try {
-			plugins = await fetchModels();
+			// Fresh every time: a save in the editor changes what is listed.
+			const list = await client.fetchQuery({
+				queryKey: ['models'],
+				queryFn: fetchModels,
+				staleTime: 0
+			});
+			plugins = list;
 			loadError = null;
-			if (!focusPlugin && plugins.length) {
-				focusPlugin = selected?.plugin ?? created?.plugin ?? plugins[0]!.name;
-			} else if (focusPlugin && !plugins.some((p) => p.name === focusPlugin)) {
-				focusPlugin = plugins[0]?.name ?? '';
+			if (!focusPlugin && list.length) {
+				focusPlugin = selected?.plugin ?? created?.plugin ?? list[0]!.name;
+			} else if (focusPlugin && !list.some((p) => p.name === focusPlugin)) {
+				focusPlugin = list[0]?.name ?? '';
 			}
 		} catch (error) {
 			loadError = reportError(error, 'Could not load the models');

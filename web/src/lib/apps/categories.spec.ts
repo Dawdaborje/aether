@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { OTHER_CATEGORY, categoryLabel } from './categories';
 
 describe('categoryLabel', () => {
@@ -17,5 +17,10 @@ describe('categoryLabel', () => {
 		expect(categoryLabel('erp')).toBe('ERP');
 		expect(categoryLabel('erp_sales')).toBe('ERP Sales');
 		expect(categoryLabel('hr')).toBe('HR');
+	});
+
+	it("shows the workspace's own label instead of its id", () => {
+		expect(categoryLabel('ae_themes', 'Aether Themes')).toBe('Aether Themes');
+		expect(categoryLabel('ae_themes', '  ')).toBe('Ae Themes');
 	});
 });

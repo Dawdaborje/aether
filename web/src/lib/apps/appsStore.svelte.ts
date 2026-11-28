@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 import type {
 	AppCategory,
 	AppNavLink,
@@ -8,6 +9,20 @@ import type {
 } from '$lib/components/apps/types';
 import { orgStore } from '$lib/org/orgStore.svelte';
 import { classifyStatus, pageError } from '$lib/pages/pageContext.svelte';
+
+interface AppsBody {
+	apps: AppTileData[];
+	categories?: AppCategory[];
+	nav_links?: AppNavLink[];
+	setup?: AppSetupStep[];
+	palette?: AppPaletteEntry[];
+}
+
+/** A 404 or 409 is an answer (no organization), not a failure, so it is returned, not thrown. */
+async function fetchApps(): Promise<{ status: number; body: AppsBody | null }> {
+	const res = await apiFetch('/api/ui/apps');
+	return { status: res.status, body: res.ok ? ((await res.json()) as AppsBody) : null };
+}
 
 /** Why there is nothing to show, when the list could not be loaded. */
 export type AppsProblem = 'organization' | 'none-exist' | 'failed';
@@ -32,15 +47,14 @@ class AppsStore {
 		this.setup = [];
 		this.palette = [];
 		this.problem = null;
-		const res = await apiFetch('/api/ui/apps');
-		if (res.ok) {
-			const body = (await res.json()) as {
-				apps: AppTileData[];
-				categories?: AppCategory[];
-				nav_links?: AppNavLink[];
-				setup?: AppSetupStep[];
-				palette?: AppPaletteEntry[];
-			};
+		const res = await queryClient.fetchQuery({
+			queryKey: ['apps'],
+			queryFn: fetchApps,
+			staleTime: 0,
+			retry: false
+		});
+		if (res.body) {
+			const body = res.body;
 			this.apps = body.apps;
 			this.categories = body.categories ?? [];
 			this.navLinks = body.nav_links ?? [];

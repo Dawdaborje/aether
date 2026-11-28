@@ -189,6 +189,7 @@ dependencies = [
  "hmac 0.13.0",
  "image",
  "imap",
+ "include_dir",
  "jitsi",
  "jmap",
  "lettre",

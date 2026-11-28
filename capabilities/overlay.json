@@ -1,0 +1,17 @@
+{
+  "code": "overlay",
+  "name": "Overlays",
+  "description": "Read and publish the organization's overlays: the changes it makes to plugins' pages (labels, hidden fields, columns, sections, defaults).",
+  "capabilities": [
+    {
+      "code": "read",
+      "name": "Read overlays",
+      "description": "Read the organization's published overlays of a page. Maps to kernel command overlay::get."
+    },
+    {
+      "code": "manage",
+      "name": "Publish overlays",
+      "description": "Check, version and publish an overlay, or publish an earlier version of it. When the call acts for a person, they need the ui.customize permission. Maps to kernel commands overlay::apply and overlay::revert."
+    }
+  ]
+}

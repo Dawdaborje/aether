@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { describeGroup, groupToFilter, operatorsFor, valueKind } from './advanced';
 import { chipsToFilter, makeChip } from './filterCodec';
 import type { FieldDef, RuleGroup } from './types';

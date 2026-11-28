@@ -74,6 +74,8 @@ Pages are XML files under `pages/`; see [Visitors, public pages and the audit
 trail](../architecture/access.md) and [Pages and data](pages.md) for showing a plugin's data.
 Reusable UI fragments live under `components/`; see [UI components](components.md).
 Plugins can add a viewer for their own file types; see [Document viewers](viewers.md).
+End-user help goes in a `manuals/` folder: manuals and glossary terms that open from the pages they are for; see
+[Manuals and glossary](manuals.md).
 Theme plugins may also ship `layouts/<name>.json` and `errors/<name>.json`; see
 [Themes, layouts and navigation](../architecture/themes.md).
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { RealtimeClient, type MessageFrame, type SocketLike } from './client';
 
 class FakeSocket implements SocketLike {
@@ -167,7 +167,14 @@ describe('realtime client', () => {
 	describe('a kept topic (presence that outlives the page)', () => {
 		const joined = (sockets: FakeSocket[]) => {
 			sockets[0].open();
-			sockets[0].say({ t: 'sub', topic: 'chat:online', ok: true, seq: 0, presence: ['ann'], idle: [] });
+			sockets[0].say({
+				t: 'sub',
+				topic: 'chat:online',
+				ok: true,
+				seq: 0,
+				presence: ['ann'],
+				idle: []
+			});
 		};
 
 		it('stays on the topic as idle when the last widget leaves, and keeps the socket open', () => {
@@ -233,11 +240,21 @@ describe('realtime client', () => {
 			const frames: string[] = [];
 			client.subscribe(
 				'chat:online',
-				{ onJoined: (i) => (idle = i.idle), onPresence: (f) => frames.push(f.idle ? `idle:${f.idle}` : `active:${f.active}`) },
+				{
+					onJoined: (i) => (idle = i.idle),
+					onPresence: (f) => frames.push(f.idle ? `idle:${f.idle}` : `active:${f.active}`)
+				},
 				{ keep: true }
 			);
 			sockets[0].open();
-			sockets[0].say({ t: 'sub', topic: 'chat:online', ok: true, seq: 0, presence: ['ann', 'bob'], idle: ['bob'] });
+			sockets[0].say({
+				t: 'sub',
+				topic: 'chat:online',
+				ok: true,
+				seq: 0,
+				presence: ['ann', 'bob'],
+				idle: ['bob']
+			});
 			expect(idle).toEqual(['bob']);
 			sockets[0].say({ t: 'presence', topic: 'chat:online', idle: 'ann' });
 			sockets[0].say({ t: 'presence', topic: 'chat:online', active: 'bob' });
@@ -250,7 +267,14 @@ describe('realtime client', () => {
 			sockets[0].open();
 			expect(sockets[0].sent).toEqual([{ op: 'sub', topic: 'kernel:online' }]);
 			sockets[0].sent.length = 0;
-			sockets[0].say({ t: 'sub', topic: 'kernel:online', ok: true, seq: 0, presence: [], idle: [] });
+			sockets[0].say({
+				t: 'sub',
+				topic: 'kernel:online',
+				ok: true,
+				seq: 0,
+				presence: [],
+				idle: []
+			});
 			expect(sockets[0].sent).toEqual([{ op: 'idle', topic: 'kernel:online', idle: true }]);
 			sockets[0].sent.length = 0;
 			const off = client.subscribe('kernel:online', {}, { keep: true });
@@ -267,7 +291,14 @@ describe('realtime client', () => {
 			const { client, sockets } = setup();
 			client.subscribe('chat:channel.1', {});
 			sockets[0].open();
-			sockets[0].say({ t: 'sub', topic: 'chat:channel.1', ok: true, seq: 0, presence: [], idle: [] });
+			sockets[0].say({
+				t: 'sub',
+				topic: 'chat:channel.1',
+				ok: true,
+				seq: 0,
+				presence: [],
+				idle: []
+			});
 			sockets[0].sent.length = 0;
 			client.setVisible(false);
 			client.setVisible(true);

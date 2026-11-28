@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { createMutation } from '@tanstack/svelte-query';
 	import { reportError } from '$lib/errors/report';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -7,7 +8,8 @@
 	import {
 		clearProfileAvatar,
 		updateProfile,
-		uploadProfileAvatar
+		uploadProfileAvatar,
+		type AuthUser
 	} from '$lib/auth/api';
 	import { authSession } from '$lib/auth/session.svelte';
 
@@ -26,6 +28,11 @@
 		if (user) displayName = user.display_name ?? '';
 	});
 
+	/** Profile changes answer with the user as saved; `/me` is read again after each. */
+	const change = createMutation(() => ({
+		mutationFn: (work: () => Promise<AuthUser>) => work()
+	}));
+
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		if (working || !user) return;
@@ -33,7 +40,7 @@
 		failed = null;
 		message = null;
 		try {
-			const updated = await updateProfile(displayName);
+			const updated = await change.mutateAsync(() => updateProfile(displayName));
 			await authSession.load();
 			authSession.applyUser(updated);
 			message = 'Profile saved.';
@@ -53,7 +60,7 @@
 		failed = null;
 		message = null;
 		try {
-			const updated = await uploadProfileAvatar(file);
+			const updated = await change.mutateAsync(() => uploadProfileAvatar(file));
 			await authSession.load();
 			authSession.applyUser(updated);
 			photoCacheKey = Date.now();
@@ -71,7 +78,7 @@
 		failed = null;
 		message = null;
 		try {
-			const updated = await clearProfileAvatar();
+			const updated = await change.mutateAsync(clearProfileAvatar);
 			await authSession.load();
 			authSession.applyUser(updated);
 			photoCacheKey = Date.now();
@@ -88,9 +95,7 @@
 	<div class="mx-auto w-full max-w-3xl space-y-8 p-6 md:p-10">
 		<div>
 			<h1 class="text-2xl font-semibold tracking-tight">Profile</h1>
-			<p class="mt-1 text-sm text-muted-foreground">
-				Your account details and profile photo.
-			</p>
+			<p class="mt-1 text-sm text-muted-foreground">Your account details and profile photo.</p>
 		</div>
 
 		<div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
@@ -106,12 +111,7 @@
 				</div>
 				<div class="space-y-1.5">
 					<Label for="profile-username">Username</Label>
-					<Input
-						id="profile-username"
-						value={user.username ?? ''}
-						readonly
-						class="bg-muted/40"
-					/>
+					<Input id="profile-username" value={user.username ?? ''} readonly class="bg-muted/40" />
 				</div>
 				<div class="space-y-1.5">
 					<Label for="profile-email">Email</Label>

@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 import type { PageLoad } from './$types';
 
 // Org slugs are dynamic and resolved at runtime, so this route cannot be
@@ -24,14 +25,23 @@ export interface PluginPage {
  * the page's layout from route data instead of flipping after mount.
  */
 export const load: PageLoad = async ({ params, fetch }) => {
-	const res = await apiFetch(`/api/ui/pages/${params.slug}`, {}, fetch);
-	if (!res.ok) {
-		return { status: res.status, body: null as PluginPage | null, layout: null as string | null };
-	}
-	const body = (await res.json()) as PluginPage;
+	// Through the cache, so the setup dialog and this page share one request for the same page.
+	const { status, body } = await queryClient.fetchQuery({
+		queryKey: ['pages', 'route', params.slug],
+		queryFn: async () => {
+			const res = await apiFetch(`/api/ui/pages/${params.slug}`, {}, fetch);
+			// A refused or missing page is an answer the page shows, not a failure to retry.
+			return {
+				status: res.status,
+				body: res.ok ? ((await res.json()) as PluginPage) : null
+			};
+		},
+		staleTime: 0,
+		retry: false
+	});
 	return {
-		status: res.status,
+		status,
 		body,
-		layout: typeof body.layout === 'string' ? body.layout : null
+		layout: body && typeof body.layout === 'string' ? body.layout : null
 	};
 };

@@ -2,7 +2,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure } from '$lib/errors/report';
-	import { onMount } from 'svelte';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import BridgeDetailModal from '$lib/components/bridges/BridgeDetailModal.svelte';
 	import BridgeLogo from '$lib/components/bridges/BridgeLogo.svelte';
@@ -14,8 +14,14 @@
 	import { categoryLabel } from '$lib/apps/categories';
 	import { fetchBridges, type Bridge } from '$lib/bridges/api';
 
-	let bridges = $state<Bridge[] | null>(null);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const bridgesQuery = createQuery(() => ({ queryKey: ['bridges'], queryFn: fetchBridges }));
+	const bridges = $derived<Bridge[] | null>(
+		bridgesQuery.isError ? [] : (bridgesQuery.data ?? null)
+	);
+	const failed = $derived(
+		bridgesQuery.error ? loadFailure(bridgesQuery.error, 'The bridges could not be loaded.') : null
+	);
 	let query = $state('');
 	let category = $state<string | null>(null);
 	let status = $state<'all' | 'enabled' | 'available'>('all');
@@ -23,17 +29,8 @@
 	let modalOpen = $state(false);
 
 	async function load() {
-		bridges = null;
-		failed = null;
-		try {
-			bridges = await fetchBridges();
-		} catch (error) {
-			failed = loadFailure(error, 'The bridges could not be loaded.');
-			bridges = [];
-		}
+		await bridgesQuery.refetch();
 	}
-
-	onMount(load);
 
 	const categories = $derived.by(() => {
 		const counts = new Map<string, number>();
@@ -74,9 +71,8 @@
 	}
 
 	function onUpdated(updated: Bridge) {
-		if (!bridges) return;
-		bridges = bridges.map((bridge) =>
-			bridge.feature_key === updated.feature_key ? updated : bridge
+		client.setQueryData(['bridges'], (old: Bridge[] | undefined) =>
+			old?.map((bridge) => (bridge.feature_key === updated.feature_key ? updated : bridge))
 		);
 		selected = updated;
 	}

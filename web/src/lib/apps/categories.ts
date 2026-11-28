@@ -4,8 +4,12 @@ export const OTHER_CATEGORY = 'Other';
 /** Short names shown in full caps (`crm` → `CRM`, `erp_sales` → `ERP Sales`). */
 const ACRONYMS = new Set(['api', 'crm', 'erp', 'hr', 'hrms', 'pos', 'ui', 'uom']);
 
-/** The category name shown for a plugin's workspace (`erp_sales` → `ERP Sales`). */
-export function categoryLabel(workspace: string | null | undefined): string {
+/**
+ * The name shown for a plugin's workspace: its own `label` when it has one, else one made from the
+ * id (`erp_sales` → `ERP Sales`).
+ */
+export function categoryLabel(workspace: string | null | undefined, label?: string | null): string {
+	if (label?.trim()) return label.trim();
 	const name = (workspace ?? '').trim();
 	if (!name) return OTHER_CATEGORY;
 	return name

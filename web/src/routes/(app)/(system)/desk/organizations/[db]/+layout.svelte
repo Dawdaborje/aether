@@ -11,34 +11,41 @@
 	import { fetchOrganization, type OrganizationProfile } from '$lib/org/api';
 	import { setOrgDetailContext } from '$lib/org/orgDetailContext';
 	import { orgStore } from '$lib/org/orgStore.svelte';
-	import { onMount } from 'svelte';
+	import { createQuery, useQueryClient } from '@tanstack/svelte-query';
 
 	let { children, params }: { children: import('svelte').Snippet; params: { db: string } } =
 		$props();
 
-	let organization = $state<OrganizationProfile | null>(null);
-	let failed = $state<string | null>(null);
-	let loading = $state(true);
-
-	const tabs = $derived(
-		[
-			{ id: 'overview', label: 'Overview', href: `/desk/organizations/${params.db}/overview` },
-			{ id: 'members', label: 'Members', href: `/desk/organizations/${params.db}/members` },
-			{ id: 'roles', label: 'Roles', href: `/desk/organizations/${params.db}/roles` },
-			{
-				id: 'schedules',
-				label: 'Schedules',
-				href: `/desk/organizations/${params.db}/schedules`
-			},
-			{ id: 'plugins', label: 'Plugins', href: `/desk/organizations/${params.db}/plugins` },
-			{ id: 'audit', label: 'Audit log', href: `/desk/organizations/${params.db}/audit` },
-			{
-				id: 'plugin-activity',
-				label: 'Plugin activity',
-				href: `/desk/organizations/${params.db}/plugin-activity`
-			}
-		]
+	const client = useQueryClient();
+	const organizationQuery = createQuery(() => ({
+		queryKey: ['org', params.db, 'profile'],
+		queryFn: () => fetchOrganization(params.db)
+	}));
+	const organization = $derived<OrganizationProfile | null>(organizationQuery.data ?? null);
+	const failed = $derived(
+		organizationQuery.error
+			? loadFailure(organizationQuery.error, 'Organization could not be loaded.')
+			: null
 	);
+	const loading = $derived(organizationQuery.isFetching);
+
+	const tabs = $derived([
+		{ id: 'overview', label: 'Overview', href: `/desk/organizations/${params.db}/overview` },
+		{ id: 'members', label: 'Members', href: `/desk/organizations/${params.db}/members` },
+		{ id: 'roles', label: 'Roles', href: `/desk/organizations/${params.db}/roles` },
+		{
+			id: 'schedules',
+			label: 'Schedules',
+			href: `/desk/organizations/${params.db}/schedules`
+		},
+		{ id: 'plugins', label: 'Plugins', href: `/desk/organizations/${params.db}/plugins` },
+		{ id: 'audit', label: 'Audit log', href: `/desk/organizations/${params.db}/audit` },
+		{
+			id: 'plugin-activity',
+			label: 'Plugin activity',
+			href: `/desk/organizations/${params.db}/plugin-activity`
+		}
+	]);
 
 	const activeTab = $derived.by(() => {
 		const path = $page.url.pathname;
@@ -52,16 +59,7 @@
 	});
 
 	async function reload() {
-		loading = true;
-		failed = null;
-		try {
-			organization = await fetchOrganization(params.db);
-		} catch (error) {
-			failed = loadFailure(error, 'Organization could not be loaded.');
-			organization = null;
-		} finally {
-			loading = false;
-		}
+		await organizationQuery.refetch();
 	}
 
 	setOrgDetailContext({
@@ -70,17 +68,8 @@
 		},
 		reload,
 		setOrganization(next) {
-			organization = next;
+			client.setQueryData(['org', params.db, 'profile'], next);
 		}
-	});
-
-	onMount(reload);
-
-	let lastDb = params.db;
-	$effect(() => {
-		if (params.db === lastDb) return;
-		lastDb = params.db;
-		void reload();
 	});
 </script>
 
@@ -98,6 +87,11 @@
 		<DetailSkeleton fields={2} label="Loading organization…" />
 	{:else if failed && !organization}
 		<LoadFailed message={failed} onRetry={reload} retrying={loading} />
+	{:else if organization && orgStore.isSingle}
+		<!-- One organization: the sidebar links each section, so no org header or tabs. -->
+		<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+			{@render children()}
+		</div>
 	{:else if organization}
 		<header class="flex shrink-0 flex-wrap items-start gap-4">
 			<OrgLogo

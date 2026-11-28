@@ -1,7 +1,7 @@
 <script lang="ts">
 	import AppIcon from '$lib/icons/AppIcon.svelte';
-	import { reportError } from '$lib/errors/report';
-	import { onMount } from 'svelte';
+	import { errorMessage, reportError } from '$lib/errors/report';
+	import { createInfiniteQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { fetchPluginActivity, type PluginActivityEvent } from '$lib/org/api';
@@ -9,10 +9,26 @@
 	let { params }: { params: { db: string } } = $props();
 
 	const PAGE = 100;
-	let events = $state<PluginActivityEvent[] | null>(null);
-	let loading = $state(false);
-	let failed = $state<string | null>(null);
-	let more = $state(true);
+	const client = useQueryClient();
+	const activityKey = $derived(['org', params.db, 'plugin-activity']);
+	const activity = createInfiniteQuery(() => ({
+		queryKey: activityKey,
+		queryFn: ({ pageParam }) => fetchPluginActivity(params.db, { limit: PAGE, offset: pageParam }),
+		initialPageParam: 0,
+		getNextPageParam: (last: PluginActivityEvent[], pages: PluginActivityEvent[][]) =>
+			last.length === PAGE ? pages.length * PAGE : undefined
+	}));
+	const events = $derived<PluginActivityEvent[] | null>(
+		activity.data ? activity.data.pages.flat() : activity.isError ? [] : null
+	);
+	const loading = $derived(activity.isFetching);
+	const failed = $derived(
+		activity.error ? errorMessage(activity.error, 'The activity could not be loaded.') : null
+	);
+	$effect(() => {
+		if (activity.error) reportError(activity.error, 'The activity could not be loaded.');
+	});
+	const more = $derived(activity.hasNextPage);
 	let kindFilter = $state('all');
 
 	const KINDS: Record<string, string> = {
@@ -44,24 +60,12 @@
 		watch: 'File watcher'
 	};
 
+	/** `reset` starts again from the newest events; otherwise the next older page is added. */
 	async function load(reset: boolean) {
 		if (loading) return;
-		loading = true;
-		failed = null;
-		try {
-			const offset = reset ? 0 : (events?.length ?? 0);
-			const next = await fetchPluginActivity(params.db, { limit: PAGE, offset });
-			events = reset ? next : [...(events ?? []), ...next];
-			more = next.length === PAGE;
-		} catch (error) {
-			failed = reportError(error, 'The activity could not be loaded.');
-			events ??= [];
-		} finally {
-			loading = false;
-		}
+		if (reset) await client.resetQueries({ queryKey: activityKey });
+		else await activity.fetchNextPage();
 	}
-
-	onMount(() => void load(true));
 
 	const shown = $derived(
 		(events ?? []).filter((event) => kindFilter === 'all' || event.kind === kindFilter)

@@ -1,3 +1,5 @@
+@AGENTS.md
+
 # Aether: working rules
 
 ## Where documentation lives

@@ -67,6 +67,7 @@ pub fn sanitize(css: &str, plugin: &str) -> Result<String, String> {
     }
     check_braces(&text)?;
     check_at_rules(&lowered)?;
+    check_selectors(&lowered)?;
     rewrite_urls(&text, plugin)
 }
 
@@ -126,6 +127,25 @@ fn check_at_rules(lowered: &str) -> Result<(), String> {
             return Err(format!("may not use `@{name}`"));
         }
         index = end;
+    }
+    Ok(())
+}
+
+/// No selector may mention `manual`: the page manual's button and panel must stay visible, so a theme
+/// cannot target them by name. A selector is the text before a `{`, back to the previous `{`, `}` or `;`.
+fn check_selectors(lowered: &str) -> Result<(), String> {
+    let mut start = 0;
+    for (index, ch) in lowered.char_indices() {
+        match ch {
+            '{' if lowered[start..index].contains("manual") => {
+                return Err(format!(
+                    "may not mention `manual` in a selector (`{}`): the page manual must stay visible",
+                    lowered[start..index].trim()
+                ));
+            }
+            '{' | '}' | ';' => start = index + 1,
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -219,6 +239,20 @@ mod tests {
         }
         assert!(sanitize("@im/**/port 'x';", "p").is_err());
         assert!(sanitize("a { color: /* @import */ red; }", "p").is_ok());
+    }
+
+    #[test]
+    fn selectors_may_not_name_the_manual() {
+        for css in [
+            "[data-part=\"shell.manual\"] { display: none; }",
+            "a, .MANUAL-fab { opacity: 0; }",
+            "@media (min-width: 1px) { [aria-label*=\"Manual\"] { visibility: hidden; } }",
+        ] {
+            let err = sanitize(css, "p").unwrap_err();
+            assert!(err.contains("manual"), "{css}: {err}");
+        }
+        // Only selectors: a value may say it.
+        assert!(sanitize("a::after { content: \"see the manual\"; }", "p").is_ok());
     }
 
     #[test]

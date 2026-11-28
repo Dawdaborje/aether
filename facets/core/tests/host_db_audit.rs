@@ -857,6 +857,7 @@ fn with_cache(mut ctx: PluginHostContext) -> PluginHostContext {
         core: None,
         public_base: String::new(),
         open_session: None,
+        overlays: None,
     });
     ctx
 }

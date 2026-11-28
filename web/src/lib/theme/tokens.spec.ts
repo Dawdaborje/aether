@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { appRules, elevationRules, focusRules, motionReduced, motionRules } from './applyTheme';
 
 describe('elevation, motion, focus and app rules', () => {

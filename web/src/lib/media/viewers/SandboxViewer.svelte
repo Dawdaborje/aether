@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { apiFetch } from '$lib/api/client';
+	import { useQueryClient } from '@tanstack/svelte-query';
 	import { downloadMedia } from '../api';
 	import { sandboxDocument } from './sandbox';
 	import type { PluginViewerSpec, ViewerContext } from './types';
 
 	let { ctx, spec }: { ctx: ViewerContext; spec?: PluginViewerSpec } = $props();
+	const queryClient = useQueryClient();
 	let frame = $state<HTMLIFrameElement | null>(null);
 	let error = $state<string | null>(null);
 	let ready = $state(false);
@@ -18,9 +20,19 @@
 		plugin: PluginViewerSpec
 	) {
 		try {
-			const [response, bytes] = await Promise.all([apiFetch(plugin.moduleUrl), current.bytes()]);
-			if (!response.ok) throw new Error('The viewer could not be loaded.');
-			const code = await response.text();
+			const [code, bytes] = await Promise.all([
+				// A viewer module does not change while the plugin version stays: fetch it once.
+				queryClient.fetchQuery({
+					queryKey: ['viewer-module', plugin.moduleUrl],
+					queryFn: async () => {
+						const response = await apiFetch(plugin.moduleUrl);
+						if (!response.ok) throw new Error('The viewer could not be loaded.');
+						return response.text();
+					},
+					staleTime: Infinity
+				}),
+				current.bytes()
+			]);
 			target.contentWindow?.postMessage(
 				{
 					t: 'init',

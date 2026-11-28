@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import OrgSearchPicker from '$lib/components/org/OrgSearchPicker.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -30,6 +31,9 @@
 	let running = $state(false);
 	let runError = $state<string | null>(null);
 	let lastResult = $state<GenerateDemoResult | null>(null);
+
+	const client = useQueryClient();
+	const generate = createMutation(() => ({ mutationFn: generateDemo }));
 
 	onMount(() => {
 		if (!authSession.isDeveloper) {
@@ -62,7 +66,10 @@
 		runError = null;
 		void (async () => {
 			try {
-				const list = await fetchDemoCatalog(org);
+				const list = await client.fetchQuery({
+					queryKey: ['demo', 'catalog', org],
+					queryFn: () => fetchDemoCatalog(org)
+				});
 				if (cancelled) return;
 				plugins = list;
 				selectedPlugin = list[0]?.name ?? null;
@@ -115,7 +122,7 @@
 		runError = null;
 		lastResult = null;
 		try {
-			lastResult = await generateDemo({
+			lastResult = await generate.mutateAsync({
 				org: selectedDb,
 				plugin: selectedPlugin,
 				model: selectedModel,

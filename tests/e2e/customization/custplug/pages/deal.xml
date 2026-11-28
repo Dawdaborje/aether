@@ -1,0 +1,13 @@
+<page route="/cust/deals/{id}" title="Deal" model="deal">
+  <view type="form" model="deal" source="get_deal">
+    <group title="Main">
+      <field name="title"/>
+      <field name="stage"/>
+      <field name="amount"/>
+    </group>
+    <group title="More">
+      <field name="expected_close"/>
+      <field name="notes"/>
+    </group>
+  </view>
+</page>

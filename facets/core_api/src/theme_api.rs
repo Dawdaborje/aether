@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use surrealdb::types::SurrealValue;
 
 use aether_core::access::identity::{IdentityError, identify, with_retry_after};
+use aether_core::plugin_manager::theme_overrides;
 use aether_core::state::{AppState, Databases};
 
 pub fn routes() -> Router<AppState> {
@@ -72,7 +73,7 @@ fn preview(tokens: Option<&Value>) -> Value {
 }
 
 /// The organization's database session, or the response to send when it is unavailable.
-async fn org_session(state: &Databases, org_db: &str) -> Result<aether_core::state::Db, Response> {
+pub(crate) async fn org_session(state: &Databases, org_db: &str) -> Result<aether_core::state::Db, Response> {
     state.org(org_db).await.map_err(|error| {
         log::error!("theme: organization `{org_db}`: {error}");
         (
@@ -107,8 +108,12 @@ async fn get_theme(
     uri: Uri,
 ) -> Response {
     let peer_ip = peer.map(|Extension(ConnectInfo(address))| address.ip());
+    let mut chain = None;
     let (org_name, request_id) = match identify(&state, &headers, peer_ip, &uri).await {
-        Ok(identity) => (identity.org_db.clone(), identity.audit.request_id.clone()),
+        Ok(identity) => {
+            chain = Some(aether_core::pages_api::locale_chain(&state.config, &identity, &headers));
+            (identity.org_db.clone(), identity.audit.request_id.clone())
+        }
         Err(IdentityError::RateLimited) => {
             return with_retry_after(
                 (
@@ -137,17 +142,92 @@ async fn get_theme(
         },
     };
 
+    // Someone not signed in yet: the languages their browser asks for, then the server's.
+    let chain = chain.unwrap_or_else(|| {
+        let accepted = headers
+            .get(axum::http::header::ACCEPT_LANGUAGE)
+            .and_then(|value| value.to_str().ok())
+            .map(aether_localization::parse_accept_language)
+            .unwrap_or_default();
+        let mut sources: Vec<Option<&str>> = accepted.iter().map(|locale| Some(locale.as_str())).collect();
+        sources.push(Some(state.config.i18n.default_locale.as_str()));
+        aether_localization::fallback_chain(&sources)
+    });
+
     if let Ok(Some(cached)) = state.cache.warm_get_theme_json(&org_name) {
         if cached.is_null() {
             return fallback();
         }
-        return Json(cached).into_response();
+        return Json(translated(&state, &org_name, cached, &chain).await).into_response();
     }
 
-    let org_db = match org_session(state.databases(), &org_name).await {
-        Ok(db) => db,
-        Err(response) => return response,
+    match organization_theme(&state, &org_name, &request_id, Override::Published).await {
+        Ok(Some(body)) => {
+            let _ = state.cache.warm_set_theme_json(&org_name, &body);
+            Json(translated(&state, &org_name, body, &chain).await).into_response()
+        }
+        Ok(None) => {
+            let _ = state.cache.warm_set_theme_json(&org_name, &Value::Null);
+            fallback()
+        }
+        Err(response) => response,
+    }
+}
+
+/// Which theme edit [`organization_theme`] merges over the theme's tokens.
+pub(crate) enum Override<'a> {
+    /// The organization's published edit, if any.
+    Published,
+    /// This one (the editor's preview of a draft).
+    Given(&'a Value),
+}
+
+/// The organization's published theme edit for `theme`, or `None`.
+pub(crate) async fn published_override(
+    org_db: &aether_core::state::Db,
+    theme: &str,
+) -> Result<Option<Value>, surrealdb::Error> {
+    let mut response = org_db
+        .query("SELECT VALUE published FROM ui_theme_overrides WHERE theme = $theme LIMIT 1;")
+        .bind(("theme", theme.to_string()))
+        .await?
+        .check()?;
+    let found: Vec<Option<Value>> = response.take(0)?;
+    Ok(found.into_iter().next().flatten())
+}
+
+/// `tokens` with `edit` applied; a part of the edit that no longer passes the theme checks is
+/// left out and logged.
+fn with_edit(tokens: &Value, edit: Option<&Value>, org_name: &str, theme: &str) -> Value {
+    let Some(edit) = edit else {
+        return tokens.clone();
     };
+    let (merged, dropped) = theme_overrides::apply(tokens, edit);
+    if !dropped.is_empty() {
+        log::warn!(
+            "theme edit of `{theme}` in `{org_name}`: skipped {} (no longer valid for the theme)",
+            dropped.join(", ")
+        );
+    }
+    merged
+}
+
+/// What `GET /api/ui/theme` answers for `org_name`, with the edit `edit` merged in. `None` means
+/// the built-in default, unedited (the caller serves [`fallback`]).
+pub(crate) async fn organization_theme(
+    state: &AppState,
+    org_name: &str,
+    request_id: &str,
+    edit: Override<'_>,
+) -> Result<Option<Value>, Response> {
+    let database_error = || {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "database error" })),
+        )
+            .into_response()
+    };
+    let org_db = org_session(state.databases(), org_name).await?;
     let found = org_db
         .query(
             "SELECT color_mode, \
@@ -166,23 +246,15 @@ async fn get_theme(
     let mut response = match found {
         Ok(response) => response,
         Err(error) => {
-            log::error!("theme lookup in `{}`: {error}", &org_name);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "database error" })),
-            )
-                .into_response();
+            log::error!("theme lookup in `{org_name}`: {error}");
+            return Err(database_error());
         }
     };
     let rows: Vec<ActiveTheme> = match response.take(0) {
         Ok(rows) => rows,
         Err(error) => {
-            log::error!("theme decode in `{}`: {error}", &org_name);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "database error" })),
-            )
-                .into_response();
+            log::error!("theme decode in `{org_name}`: {error}");
+            return Err(database_error());
         }
     };
 
@@ -200,37 +272,52 @@ async fn get_theme(
         plugin_name,
     }) = rows.into_iter().next()
     else {
-        let _ = state
-            .cache
-            .warm_set_theme_json(&org_name, &Value::Null);
-        log::debug!(
-            "{} organization `{}` has no active theme; serving the fallback",
-            request_id,
-            org_name
-        );
-        return fallback();
+        // No theme plugin is active: the built-in default, edited if the organization edited it.
+        let edit = match edit {
+            Override::Given(edit) => Some(edit.clone()),
+            Override::Published => match published_override(&org_db, theme_overrides::BUILTIN_KEY).await {
+                Ok(edit) => edit,
+                Err(error) => {
+                    log::error!("theme edit lookup in `{org_name}`: {error}");
+                    return Err(database_error());
+                }
+            },
+        };
+        let Some(edit) = edit.filter(|edit| edit.as_object().is_some_and(|map| !map.is_empty())) else {
+            log::debug!("{request_id} organization `{org_name}` has no active theme; serving the fallback");
+            return Ok(None);
+        };
+        let mut body = json!(default_theme("organization"));
+        body["tokens"] = with_edit(&body["tokens"], Some(&edit), org_name, theme_overrides::BUILTIN_KEY);
+        return Ok(Some(body));
     };
 
-    log::debug!(
-        "{} theme `{name}` for organization `{}`",
-        request_id,
-        org_name
-    );
-    let body = json!({
+    let edit = match edit {
+        Override::Given(edit) => Some(edit.clone()),
+        Override::Published => match published_override(&org_db, &name).await {
+            Ok(edit) => edit,
+            Err(error) => {
+                log::error!("theme edit lookup in `{org_name}`: {error}");
+                return Err(database_error());
+            }
+        },
+    };
+    log::debug!("{request_id} theme `{name}` for organization `{org_name}`");
+    Ok(Some(json!({
         "name": name,
         "label": label.unwrap_or_else(|| name.clone()),
         "color_mode": color_mode.unwrap_or_else(|| "system".to_string()),
         "source": "organization",
-        "tokens": tokens,
+        "tokens": with_edit(&tokens, edit.as_ref(), org_name, &name),
         "layout": layout.unwrap_or_else(|| "default".to_string()),
         "error_pages": error_pages.unwrap_or_else(|| "default".to_string()),
         "nav": nav,
         "layout_def": layout_def,
         "error_pages_def": error_pages_def,
         "shell": shell.map(|shell| resolve_shell_assets(shell, plugin_name.as_deref())),
-    });
-    let _ = state.cache.warm_set_theme_json(&org_name, &body);
-    Json(body).into_response()
+        // The theme plugin, whose text catalog translates its sign-in screens.
+        "plugin": plugin_name,
+    })))
 }
 
 /// Turn `assets/…` references in a theme's branding into URLs the browser can load:
@@ -266,32 +353,84 @@ fn resolve_screen_images(shell: &mut Value, plugin: Option<&str>) {
         return;
     };
     for screen in screens.values_mut() {
+        resolve_background(screen, plugin);
         for part in ["aside", "main"] {
-            let Some(blocks) = screen
-                .get_mut(part)
-                .and_then(|part| part.get_mut("blocks"))
-                .and_then(Value::as_array_mut)
-            else {
-                continue;
-            };
-            blocks.retain_mut(|block| {
-                let Some(props) = block.get_mut("props").and_then(Value::as_object_mut) else {
-                    return true;
-                };
-                let Some(src) = props.get("src").and_then(Value::as_str) else {
-                    return true;
-                };
-                match (src.strip_prefix("assets/"), plugin) {
-                    (None, _) => true,
-                    (Some(path), Some(plugin)) => {
-                        let url = format!("/api/ui/plugins/{plugin}/assets/{path}");
-                        props.insert("src".into(), Value::String(url));
-                        true
-                    }
-                    (Some(_), None) => false,
-                }
-            });
+            if let Some(panel) = screen.get_mut(part) {
+                resolve_background(panel, plugin);
+                resolve_blocks(panel, plugin);
+            }
         }
+    }
+}
+
+/// An asset reference as a URL the browser can load, or `None` when no plugin serves it.
+fn asset_url(reference: &str, plugin: Option<&str>) -> Option<String> {
+    match (reference.strip_prefix("assets/"), plugin) {
+        (None, _) => Some(reference.to_string()),
+        (Some(path), Some(plugin)) => Some(format!("/api/ui/plugins/{plugin}/assets/{path}")),
+        (Some(_), None) => None,
+    }
+}
+
+fn resolve_background(object: &mut Value, plugin: Option<&str>) {
+    let Some(object) = object.as_object_mut() else { return };
+    if let Some(reference) = object.get("background").and_then(Value::as_str) {
+        match asset_url(reference, plugin) {
+            Some(url) => object.insert("background".into(), Value::String(url)),
+            None => object.remove("background"),
+        };
+    }
+}
+
+/// The blocks of a panel or container: image sources and section backgrounds, at any depth. An
+/// image that cannot be served is left out.
+fn resolve_blocks(holder: &mut Value, plugin: Option<&str>) {
+    let Some(blocks) = holder.get_mut("blocks").and_then(Value::as_array_mut) else {
+        return;
+    };
+    blocks.retain_mut(|block| {
+        if let Some(props) = block.get_mut("props") {
+            resolve_background(props, plugin);
+            if let Some(src) = props.get("src").and_then(Value::as_str) {
+                match asset_url(src, plugin) {
+                    Some(url) => props["src"] = Value::String(url),
+                    None => return false,
+                }
+            }
+        }
+        resolve_blocks(block, plugin);
+        true
+    });
+}
+
+/// The theme reply with its sign-in screens in the reader's language. Without screens, or when the
+/// catalogs cannot be read, it is returned as it is (the screens keep their own words).
+async fn translated(state: &AppState, org_name: &str, mut body: Value, chain: &[String]) -> Value {
+    if body.get("shell").and_then(|shell| shell.get("screens")).is_none() {
+        return body;
+    }
+    let translator = async {
+        let org = state.org(org_name).await?;
+        let installed = aether_core::plugin_manager::installed::list_cached(&state.cache, org_name, &org).await?;
+        let installed = aether_core::plugin_manager::installed::enabled_pairs(&installed);
+        let core = state.core().await?;
+        aether_core::plugin_manager::i18n::translator_for_cached(Some(&state.cache), &core, &installed).await
+    };
+    match translator.await {
+        Ok(translator) => translate_screens(&mut body, &translator, chain),
+        Err(error) => log::warn!("sign-in screen text not translated: {error}"),
+    }
+    body
+}
+
+/// Put the screens' `%key%` text into the reader's language, from the theme plugin's catalog
+/// (`body.plugin`). Done per request: the theme reply is cached for every reader.
+fn translate_screens(body: &mut Value, translator: &aether_localization::Translator, chain: &[String]) {
+    let Some(plugin) = body.get("plugin").and_then(Value::as_str).map(str::to_string) else {
+        return;
+    };
+    if let Some(screens) = body.get_mut("shell").and_then(|shell| shell.get_mut("screens")) {
+        aether_localization::resolve_tree(screens, &plugin, translator, chain);
     }
 }
 
@@ -487,5 +626,60 @@ mod tests {
         let orphan = resolve_shell_assets(shell, None);
         assert!(orphan["branding"].get("logo").is_none());
         assert_eq!(orphan["branding"]["product_name"], "Sea");
+    }
+
+    #[test]
+    fn screen_images_and_backgrounds_resolve_at_any_depth() {
+        let shell = json!({ "screens": { "login": {
+            "name": "login", "layout": "overlay", "background": "assets/bg.jpg",
+            "aside": { "background": "https://cdn.example/a.png", "blocks": [] },
+            "main": { "background": "assets/main.png", "blocks": [
+                { "type": "card", "blocks": [
+                    { "type": "section", "props": { "background": "assets/s.png" }, "blocks": [
+                        { "type": "image", "props": { "src": "assets/logo.svg" } },
+                        { "type": "text", "props": { "text": "kept" } }
+                    ] }
+                ] }
+            ] }
+        } } });
+        let resolved = resolve_shell_assets(shell.clone(), Some("sea"));
+        let login = &resolved["screens"]["login"];
+        assert_eq!(login["background"], "/api/ui/plugins/sea/assets/bg.jpg");
+        assert_eq!(login["aside"]["background"], "https://cdn.example/a.png");
+        assert_eq!(login["main"]["background"], "/api/ui/plugins/sea/assets/main.png");
+        let section = &login["main"]["blocks"][0]["blocks"][0];
+        assert_eq!(section["props"]["background"], "/api/ui/plugins/sea/assets/s.png");
+        assert_eq!(section["blocks"][0]["props"]["src"], "/api/ui/plugins/sea/assets/logo.svg");
+
+        // With no plugin to serve them, assets go: the image block and the background settings.
+        let orphan = resolve_shell_assets(shell, None);
+        let login = &orphan["screens"]["login"];
+        assert!(login.get("background").is_none());
+        assert!(login["main"].get("background").is_none());
+        let section = &login["main"]["blocks"][0]["blocks"][0];
+        assert!(section["props"].get("background").is_none());
+        assert_eq!(section["blocks"].as_array().map(Vec::len), Some(1));
+        assert_eq!(section["blocks"][0]["props"]["text"], "kept");
+    }
+
+    #[test]
+    fn screen_text_is_translated_with_the_theme_plugins_catalog() {
+        let catalogs = aether_localization::Catalogs::from_files(
+            "en",
+            [("en", r#"{"sign_in": "Sign in", "hello": "Hello"}"#), ("fr", r#"{"sign_in": "Connexion"}"#)],
+        )
+        .unwrap();
+        let mut translator = aether_localization::Translator::new();
+        translator.add_plugin("sea", &catalogs);
+        let mut body = json!({ "plugin": "sea", "shell": { "screens": { "login": { "main": { "blocks": [
+            { "type": "card", "blocks": [ { "type": "heading", "props": { "text": "%sign_in%" } } ] },
+            { "type": "text", "props": { "text": "%hello%" } },
+            { "type": "link", "props": { "label": "Plain words", "href": "/register" } }
+        ] } } } } });
+        translate_screens(&mut body, &translator, &aether_localization::fallback_chain(&[Some("fr-FR")]));
+        let blocks = &body["shell"]["screens"]["login"]["main"]["blocks"];
+        assert_eq!(blocks[0]["blocks"][0]["props"]["text"], "Connexion");
+        assert_eq!(blocks[1]["props"]["text"], "Hello", "falls back to the theme's default language");
+        assert_eq!(blocks[2]["props"]["label"], "Plain words");
     }
 }

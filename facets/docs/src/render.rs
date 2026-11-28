@@ -31,6 +31,22 @@ pub fn render(
     resolve: &dyn Fn(&str) -> Option<String>,
     errors: &mut Vec<String>,
 ) -> Rendered {
+    render_with(rel, body, title, trusted, resolve, None, errors)
+}
+
+/// Turns an untrusted image source into the address to serve, or says why it is refused.
+pub type ImageRule<'a> = &'a dyn Fn(&str) -> Result<String, String>;
+
+/// [`render`], with `image` deciding untrusted image sources instead of the https-only rule.
+pub fn render_with(
+    rel: &str,
+    body: &str,
+    title: &str,
+    trusted: bool,
+    resolve: &dyn Fn(&str) -> Option<String>,
+    image: Option<ImageRule>,
+    errors: &mut Vec<String>,
+) -> Rendered {
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -114,6 +130,14 @@ pub fn render(
                 Event::Html(format!("<h{} id=\"{}\">", level_num(level), h.id).into())
             }
             Event::End(TagEnd::Heading(level)) => Event::Html(format!("</h{}>\n", level_num(level)).into()),
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) if !trusted && image.is_some() => {
+                let rule = image.expect("checked by the guard");
+                let dest = rule(&dest_url).unwrap_or_else(|why| {
+                    errors.push(format!("{rel}: image `{dest_url}` {why}"));
+                    String::new()
+                });
+                Event::Start(Tag::Image { link_type, dest_url: CowStr::from(dest), title, id })
+            }
             // Plugin docs cannot ship image files, so an image must be a web address.
             Event::Start(Tag::Image { link_type, dest_url, title, id }) if !trusted && !dest_url.starts_with("https://") => {
                 errors.push(format!("{rel}: image `{dest_url}` must be an https:// address (relative images are not served)"));

@@ -747,6 +747,42 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     });
     engine.register_static_module("org", org.into());
 
+    let mut overlay = Module::new();
+    let h = host.clone();
+    overlay.set_native_fn("get", move |page: &str| {
+        h.data("overlay::get", serde_json::json!({ "page": page }))
+    });
+    let h = host.clone();
+    overlay.set_native_fn("apply", move |request: Map| {
+        let payload = to_json(&Dynamic::from_map(request))?;
+        h.data("overlay::apply", payload)
+    });
+    let h = host.clone();
+    overlay.set_native_fn("revert", move |request: Map| {
+        let payload = to_json(&Dynamic::from_map(request))?;
+        h.data("overlay::revert", payload)
+    });
+    engine.register_static_module("overlay", overlay.into());
+
+    let mut hook = Module::new();
+    let h = host.clone();
+    hook.set_native_fn("list", move || h.data("hook::list", serde_json::json!({})));
+    let h = host.clone();
+    hook.set_native_fn("get", move |id: &str| h.data("hook::get", serde_json::json!({ "id": id })));
+    for (name, command) in [
+        ("preview", "hook::preview"),
+        ("save", "hook::save"),
+        ("enable", "hook::enable"),
+        ("disable", "hook::disable"),
+    ] {
+        let h = host.clone();
+        hook.set_native_fn(name, move |request: Map| {
+            let payload = to_json(&Dynamic::from_map(request))?;
+            h.data(command, payload)
+        });
+    }
+    engine.register_static_module("hook", hook.into());
+
     let mut scheduler = Module::new();
     let h = host.clone();
     scheduler.set_native_fn("enqueue", move |function: &str| {

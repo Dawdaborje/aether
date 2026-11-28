@@ -14,9 +14,14 @@
 			href: `${base}/desk/settings/${group.slug}`,
 			icon: iconRef(group.icon) ?? 'settings'
 		})),
-		// Choosing the organization's theme is for developers (the server refuses anyone else).
-		...(authSession.isDeveloper
-			? [{ label: 'Appearance', href: `${base}/desk/settings/appearance`, icon: 'palette' }]
+		// Choosing the theme is for developers; adjusting it needs `ui.customize` (the server checks both).
+		...(authSession.canCustomize
+			? [
+					{ label: 'Appearance', href: `${base}/desk/settings/appearance`, icon: 'palette' },
+					{ label: 'Customization', href: `${base}/desk/settings/customization`, icon: 'layout' },
+					// Hooks also need `hook.manage`; the server says so when it is missing.
+					{ label: 'Save hooks', href: `${base}/desk/settings/hooks`, icon: 'zap' }
+				]
 			: [])
 	]);
 </script>
@@ -34,8 +39,9 @@
 						? 'bg-accent font-medium text-accent-foreground'
 						: 'text-muted-foreground hover:bg-muted hover:text-foreground'}"
 				>
-					<AppIcon name={link.icon} class="size-4" />
-					{link.label}
+					<!-- shrink-0: a long label (Document parsing (OCR)) must not squeeze the icon away. -->
+					<AppIcon name={link.icon} class="size-4 shrink-0" />
+					<span class="min-w-0 truncate" title={link.label}>{link.label}</span>
 				</a>
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			</li>

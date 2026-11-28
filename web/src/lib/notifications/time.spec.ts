@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { timeAgo } from './time';
 
 const now = Date.parse('2026-10-03T12:00:00Z');

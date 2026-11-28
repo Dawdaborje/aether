@@ -17,6 +17,8 @@ pub(super) struct Package {
     pub(super) app_summary: Option<(String, String)>,
     pub(super) text_catalogs: Option<super::super::i18n::PluginCatalogs>,
     pub(super) docs: Option<aether_docs::plugin_docs::PluginDocs>,
+    pub(super) manuals: Option<aether_docs::manuals::PluginManuals>,
+    pub(super) manual_warnings: Vec<String>,
     /// Logical path of the code file inside a revision, and its file name in the older layout.
     pub(super) artifact_logical: Option<String>,
     pub(super) artifact_name: Option<PathBuf>,
@@ -48,6 +50,7 @@ impl Package {
             revision,
             written_files,
             reused_files,
+            warnings: self.manual_warnings.clone(),
         }
     }
 }
@@ -67,7 +70,7 @@ pub(super) async fn read_package(
     let pages = discover_pages(package_dir).await?;
     let layouts = discover_layouts(package_dir).await?;
     let error_sets = discover_error_sets(package_dir).await?;
-    let screens = super::super::screens::discover_screens(package_dir).await?;
+    let screens = super::super::screens::discover_screens(package_dir, &manifest.plugin.name, &components).await?;
     let model_files = read_models(package_dir)?;
     let models: Vec<ModelDef> = model_files.iter().map(|(_, model)| model.clone()).collect();
     check_foreign_links(
@@ -165,6 +168,14 @@ pub(super) async fn read_package(
     if let (Some(docs), Some(def)) = (&docs, &manifest.docs) {
         files.extend(docs.pages.iter().map(|page| PathBuf::from(def.dir.trim()).join(&page.source)));
     }
+    let (manuals, manual_warnings) = read_manuals(package_dir, &manifest, &pages)?;
+    if let Some(found) = &manuals {
+        files.extend(found.files.iter().cloned());
+    }
+    let manuals = manuals.map(|found| found.manuals);
+    for warning in &manual_warnings {
+        log::warn!("plugin `{}` manuals: {warning}", manifest.plugin.name);
+    }
 
     // The artifact may live in a build folder such as `out/`; it is stored beside
     // `plugin.toml`, under its own file name.
@@ -237,10 +248,28 @@ pub(super) async fn read_package(
         app_summary,
         text_catalogs,
         docs,
+        manuals,
+        manual_warnings,
         artifact_logical,
         artifact_name: artifact.map(|artifact| artifact.name),
         contents,
         wasm_hash,
         content_hash,
     })
+}
+
+/// The package's manuals (`manuals/`), and the warnings about routes that cannot be checked at load.
+pub(super) fn read_manuals(
+    package_dir: &Path,
+    manifest: &PluginManifest,
+    pages: &[PageDocument],
+) -> Result<(Option<super::super::manuals::Read>, Vec<String>), CatalogError> {
+    let shapes: Vec<String> = pages.iter().map(|page| page.shape.clone()).collect();
+    let found = super::super::manuals::read(package_dir, &manifest.plugin.name, &manifest.plugin.version, &shapes)
+        .map_err(|problems| CatalogError::Manuals {
+            plugin: manifest.plugin.name.clone(),
+            problems: problems.join("; "),
+        })?;
+    let warnings = found.as_ref().map(|found| found.warnings.clone()).unwrap_or_default();
+    Ok((found, warnings))
 }

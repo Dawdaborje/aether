@@ -112,6 +112,7 @@ pub(super) async fn unchanged_since_last_load(
         revision: Some(revision),
         written_files: 0,
         reused_files: 0,
+        warnings: Vec::new(),
     }))
 }
 

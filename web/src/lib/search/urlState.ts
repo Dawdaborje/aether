@@ -74,7 +74,7 @@ export function mergeSearchIntoUrl(url: URL, chips: SearchChip[], groupBy: strin
 	return next;
 }
 
-/** Hydrate chips from a kernel filter JSON string (favorites). */
+/** Hydrate chips from a kernel filter JSON string (saved views). */
 export function chipsFromFilterJson(filter: unknown, q?: string | null): SearchChip[] {
 	const base =
 		filter && typeof filter === 'object' && !Array.isArray(filter)

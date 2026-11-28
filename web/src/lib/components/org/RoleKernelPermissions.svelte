@@ -3,6 +3,7 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { loadFailure, reportError } from '$lib/errors/report';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import {
 		fetchKernelPermissions,
 		setKernelPermissions,
@@ -20,41 +21,39 @@
 		editable: boolean;
 	} = $props();
 
-	let items = $state<KernelPermission[] | null>(null);
-	let failed = $state<string | null>(null);
+	const client = useQueryClient();
+	const key = $derived(['org', db, 'roles', roleName, 'kernel']);
+	const query = createQuery(() => ({
+		queryKey: key,
+		queryFn: () => fetchKernelPermissions(db, roleName)
+	}));
+	const items = $derived<KernelPermission[] | null>(query.isError ? [] : (query.data ?? null));
+	const failed = $derived(
+		query.error ? loadFailure(query.error, 'Permissions could not be loaded.') : null
+	);
+	const load = async () => {
+		await query.refetch();
+	};
+	const save = createMutation(() => ({
+		mutationFn: (next: KernelPermission[]) =>
+			setKernelPermissions(
+				db,
+				roleName,
+				next.filter((i) => i.granted && !i.built_in).map((i) => i.key)
+			),
+		onSuccess: (_result, next) => client.setQueryData(key, next),
+		onError: () => client.invalidateQueries({ queryKey: key })
+	}));
 	let saving = $state(false);
-
-	async function load() {
-		items = null;
-		failed = null;
-		try {
-			items = await fetchKernelPermissions(db, roleName);
-		} catch (error) {
-			failed = loadFailure(error, 'Permissions could not be loaded.');
-			items = [];
-		}
-	}
-
-	$effect(() => {
-		void db;
-		void roleName;
-		void load();
-	});
 
 	async function toggle(item: KernelPermission, on: boolean) {
 		if (!items || saving) return;
 		const next = items.map((i) => (i.key === item.key ? { ...i, granted: on } : i));
 		saving = true;
 		try {
-			await setKernelPermissions(
-				db,
-				roleName,
-				next.filter((i) => i.granted && !i.built_in).map((i) => i.key)
-			);
-			items = next;
+			await save.mutateAsync(next);
 		} catch (error) {
 			reportError(error, 'Permissions could not be saved.');
-			await load();
 		} finally {
 			saving = false;
 		}

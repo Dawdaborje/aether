@@ -4,6 +4,8 @@
 	import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { errorMessage } from '$lib/errors/report';
+	import { browser } from '$app/environment';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { fetchOrganizationMembers, transferOwnership, type OrgMember } from '$lib/org/api';
 
 	/**
@@ -25,7 +27,23 @@
 		onDone?: () => void | Promise<void>;
 	} = $props();
 
-	let candidates = $state<OrgMember[] | null>(null);
+	const client = useQueryClient();
+	const membersQuery = createQuery(() => ({
+		queryKey: ['org', db, 'members'],
+		queryFn: () => fetchOrganizationMembers(db),
+		enabled: browser && open && !member
+	}));
+	const candidates = $derived<OrgMember[] | null>(
+		membersQuery.isError
+			? []
+			: (membersQuery.data?.filter((person) => !person.is_owner && person.is_active !== false) ??
+					null)
+	);
+	const transfer = createMutation(() => ({
+		mutationFn: (input: { userId: string; note: string }) =>
+			transferOwnership(db, input.userId, input.note),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['org', db] })
+	}));
 	let chosen = $state('');
 	let note = $state('');
 	let working = $state(false);
@@ -44,15 +62,11 @@
 			return;
 		}
 		chosen = '';
-		candidates = null;
-		fetchOrganizationMembers(db)
-			.then((members) => {
-				candidates = members.filter((person) => !person.is_owner && person.is_active !== false);
-			})
-			.catch((error) => {
-				failed = errorMessage(error, 'Members could not be loaded.');
-				candidates = [];
-			});
+	});
+
+	$effect(() => {
+		if (membersQuery.error)
+			failed = errorMessage(membersQuery.error, 'Members could not be loaded.');
 	});
 
 	const target = $derived(
@@ -64,7 +78,7 @@
 		working = true;
 		failed = null;
 		try {
-			await transferOwnership(db, target.user_id, note);
+			await transfer.mutateAsync({ userId: target.user_id, note });
 			open = false;
 			await onDone?.();
 		} catch (error) {

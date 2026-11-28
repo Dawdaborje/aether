@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { arcPath, clip, formatChange, formatValue, niceScale, seriesColor } from './format';
 
 describe('formatValue', () => {

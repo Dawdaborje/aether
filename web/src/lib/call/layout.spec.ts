@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import { columnsFor, initials, orderTiles } from './layout';
 import type { Participant } from './client';
 
@@ -25,7 +25,11 @@ describe('orderTiles', () => {
 	const roster = [person('cy', 3), person('ann', 1), person('bob', 2)];
 
 	it('keeps the order people joined in', () => {
-		expect(orderTiles(roster, 'zed', new Set(), null).map((t) => t.person.user)).toEqual(['ann', 'bob', 'cy']);
+		expect(orderTiles(roster, 'zed', new Set(), null).map((t) => t.person.user)).toEqual([
+			'ann',
+			'bob',
+			'cy'
+		]);
 	});
 
 	it('puts the pinned person first, then speakers, then you', () => {
@@ -36,7 +40,11 @@ describe('orderTiles', () => {
 	});
 
 	it('marks which tile is you', () => {
-		expect(orderTiles(roster, 'bob', new Set(), null).filter((t) => t.you).map((t) => t.person.user)).toEqual(['bob']);
+		expect(
+			orderTiles(roster, 'bob', new Set(), null)
+				.filter((t) => t.you)
+				.map((t) => t.person.user)
+		).toEqual(['bob']);
 	});
 });
 

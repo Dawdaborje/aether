@@ -4,6 +4,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { NativeSelect } from '$lib/components/ui/native-select';
 	import { orgStore } from '$lib/org/orgStore.svelte';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import {
 		FIELD_TYPES,
 		isValidName,
@@ -155,10 +156,9 @@
 			if (out.type === 'select')
 				out.options = (out.options ?? []).filter((o) => o.value.trim() !== '');
 			else delete out.options;
-			if (!(
-				(out.type === 'link' || out.type === 'many2many' || out.type === 'child') &&
-				out.target
-			)) {
+			if (
+				!((out.type === 'link' || out.type === 'many2many' || out.type === 'child') && out.target)
+			) {
 				delete out.target;
 				delete out.target_id;
 			}
@@ -289,13 +289,18 @@
 		}
 	}
 
+	const client = useQueryClient();
+	const saveMutation = createMutation(() => ({
+		mutationFn: (options: Parameters<typeof saveModel>[2]) =>
+			saveModel(plugin.name, draft(), options),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['models'] })
+	}));
+
 	async function save() {
 		working = 'save';
 		failure = null;
 		try {
-			onsaved(
-				await saveModel(plugin.name, draft(), { writeFile: writeFile && !fileBlocked, applyTo })
-			);
+			onsaved(await saveMutation.mutateAsync({ writeFile: writeFile && !fileBlocked, applyTo }));
 		} catch (error) {
 			failure = error instanceof Error ? error.message : 'Could not save the model';
 		} finally {

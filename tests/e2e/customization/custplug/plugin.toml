@@ -1,0 +1,32 @@
+[plugin]
+name = "custplug"
+label = "Customization test"
+version = "0.1.0"
+description = "A model and a list and form page, to try organization overlays end to end."
+authors = [{ name = "Test", email = "test@example.com" }]
+dependencies = []
+capabilities = ["db::query", "db::mutate"]
+access_models = [{ name = "deal", permissions = ["read", "write"] }]
+is_builtin = false
+# The record API (hooks_e2e.py) loads the plugin, so it has a script, even an empty one.
+script = "main.lua"
+
+[plugin.api]
+version = "0.1"
+
+[plugin.meta]
+kind = "addon"
+
+[[roles]]
+name = "seller"
+label = "Seller"
+
+# For hooks_e2e.py: deals are saved over the record API so the organization's save hooks run.
+[[api]]
+model = "deal"
+operations = ["list", "get", "create", "update"]
+
+# Pages that name no roles need one of the plugin's own: bob opens them as a member, without being a seller.
+[[roles]]
+name = "member"
+label = "Member"

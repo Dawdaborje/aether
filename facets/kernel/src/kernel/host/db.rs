@@ -1126,13 +1126,14 @@ fn mutate_op(operation: &str) -> Option<&'static str> {
     }
 }
 
-fn record_id_of(data: &JsonValue) -> Option<&str> {
+pub(super) fn record_id_of(data: &JsonValue) -> Option<&str> {
     data.get("id").and_then(JsonValue::as_str)
 }
 
 async fn run_plan(ctx: &PluginHostContext, plan: Plan<'_>) -> Result<JsonValue, HostError> {
     let model = plan.access.model.clone();
-    let op = mutate_op(plan.access.operation);
+    let operation = plan.access.operation;
+    let op = mutate_op(operation);
     let grant = plan.grant;
     let rows = run_audited(
         ctx,
@@ -1155,6 +1156,12 @@ async fn run_plan(ctx: &PluginHostContext, plan: Plan<'_>) -> Result<JsonValue, 
         publish_data_changed(ctx, &model, op, id);
         publish_parent_changed(ctx, grant);
         mantle_bust_row(ctx, &model, &grant.table, id);
+    }
+    if !ctx.dry_run
+        && matches!(operation, "create" | "update")
+        && let Some(record) = data.as_ref()
+    {
+        super::hooks::after_save(ctx, grant, &model, operation == "create", record).await;
     }
     Ok(serde_json::json!({ "ok": true, "data": data }))
 }
@@ -1781,11 +1788,13 @@ async fn plan_create<'a>(
 pub(super) async fn plan_create_with<'a>(
     ctx: &'a PluginHostContext,
     model: String,
-    given: Map<String, JsonValue>,
+    mut given: Map<String, JsonValue>,
     options: Options,
 ) -> Result<Plan<'a>, HostError> {
     ctx.require_cap("db::mutate")?;
     let grant = require_model(ctx, &model, true)?;
+    // The organization's save hooks first: what they set is checked like the caller's own values.
+    super::hooks::before_save(ctx, grant, &model, None, &mut given).await?;
     if given.is_empty() && !options.allow_empty {
         return Err(HostError::InvalidPayload("data must not be empty".into()));
     }
@@ -1929,11 +1938,13 @@ pub(super) async fn plan_update_with<'a>(
     ctx: &'a PluginHostContext,
     model: String,
     id: String,
-    data: Map<String, JsonValue>,
+    mut data: Map<String, JsonValue>,
     options: Options,
 ) -> Result<Plan<'a>, HostError> {
     ctx.require_cap("db::mutate")?;
     let grant = require_model(ctx, &model, true)?;
+    // The organization's save hooks first: what they set is checked like the caller's own values.
+    super::hooks::before_save(ctx, grant, &model, Some(&id), &mut data).await?;
     let (_, locked) = guard::field_limits(ctx, grant).await?;
     guard::check_locked(&locked, data.keys(), &model)?;
     let scope = guard::scope(ctx, grant, Operation::Write, "d8")
@@ -2393,6 +2404,13 @@ pub(super) async fn run_composed(
             publish_data_changed(ctx, &plan.access.model, op, id);
             publish_parent_changed(ctx, plan.grant);
             mantle_bust_row(ctx, &plan.access.model, plan.access.table, id);
+        }
+    }
+    // After the transaction is kept: each written record's after_save hooks, in write order.
+    for (plan, row) in plans.iter().zip(&data) {
+        let operation = plan.access.operation;
+        if matches!(operation, "create" | "update") && !row.is_null() {
+            super::hooks::after_save(ctx, plan.grant, &plan.access.model, operation == "create", row).await;
         }
     }
     Ok(data)

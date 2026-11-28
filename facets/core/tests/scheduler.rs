@@ -501,6 +501,7 @@ async fn plugin_context_as(
         core: None,
         public_base: String::new(),
         open_session: None,
+        overlays: None,
     }))
 }
 

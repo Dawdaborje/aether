@@ -8,6 +8,10 @@ default: dev-serve
 dev-serve:
     {{aether}} --serve --verbose -l debug
 
+# Run the dev server with a config file and app dir, reloading plugins when their source changes
+dev-watch config="aether.toml" app_dir="app_dir":
+    {{aether}} --serve --watch --config-file {{config}} --app-dir {{app_dir}} --verbose -l debug
+
 # Bootstrap core DB: migrations + seeds + initial developer account
 init:
     {{aether}} --init --verbose -l info
@@ -15,6 +19,10 @@ init:
 # Apply pending core migrations only
 migrate:
     {{aether}} --migrate --verbose -l info
+
+# Change a user's password, e.g. `just change-password admin new-secret path/to/aether.toml`
+change-password username password config="aether.toml":
+    {{aether}} --config-file {{quote(config)}} --change-password {{quote(username)}} --password {{quote(password)}} --verbose -l info
 
 # Run the SvelteKit web app in development mode
 dev-serve-web:

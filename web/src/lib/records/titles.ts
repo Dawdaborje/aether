@@ -1,10 +1,17 @@
 import { apiFetch } from '$lib/api/client';
+import { queryClient } from '$lib/api/query';
 
-/** What a record is called: its model's `title_field`, looked up by the kernel. */
-const known = new Map<string, string>();
-const missing = new Set<string>();
-
-const keyOf = (plugin: string, target: string, id: string) => `${plugin}|${target}|${id}`;
+/**
+ * What a record is called: its model's `title_field`, looked up by the kernel. Kept in the query
+ * cache, one entry per record (`null`: the record has no title), so signing out forgets it.
+ */
+const keyOf = (plugin: string, target: string, id: string) => [
+	'records',
+	'title',
+	plugin,
+	target,
+	id
+];
 
 /**
  * The titles of `ids` of the model a link field points at (`target`, `department` or
@@ -21,9 +28,9 @@ export async function recordTitles(
 	const toAsk: string[] = [];
 	for (const id of wanted) {
 		const key = keyOf(plugin, target, id);
-		const have = known.get(key);
-		if (have !== undefined) out[id] = have;
-		else if (!missing.has(key)) toAsk.push(id);
+		const have = queryClient.getQueryData<string | null>(key);
+		if (typeof have === 'string') out[id] = have;
+		else if (have === undefined) toAsk.push(id);
 	}
 	if (toAsk.length > 0) {
 		try {
@@ -37,12 +44,8 @@ export async function recordTitles(
 				const found = body.titles ?? {};
 				for (const id of toAsk) {
 					const title = found[id] ?? found[id.replace(/[⟨⟩]/g, '')];
-					if (title) {
-						known.set(keyOf(plugin, target, id), title);
-						out[id] = title;
-					} else {
-						missing.add(keyOf(plugin, target, id));
-					}
+					queryClient.setQueryData(keyOf(plugin, target, id), title || null);
+					if (title) out[id] = title;
 				}
 			}
 		} catch {
@@ -78,7 +81,8 @@ export async function recordOptions(
 		if (!res.ok) return [];
 		const body = (await res.json()) as { options?: RecordOption[] };
 		const options = body.options ?? [];
-		for (const option of options) known.set(keyOf(plugin, target, option.id), option.title);
+		for (const option of options)
+			queryClient.setQueryData(keyOf(plugin, target, option.id), option.title);
 		return options;
 	} catch {
 		return [];

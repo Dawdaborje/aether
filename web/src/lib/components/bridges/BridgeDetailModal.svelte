@@ -6,6 +6,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { categoryLabel } from '$lib/apps/categories';
 	import { setBridgeEnabled, type Bridge } from '$lib/bridges/api';
+	import { browser } from '$app/environment';
+	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { fetchSettingsCatalog, type CatalogGroup } from '$lib/settings/api';
 	import BridgeLogo from './BridgeLogo.svelte';
 
@@ -22,37 +24,31 @@
 
 	let working = $state(false);
 	let error = $state<string | null>(null);
-	let settingsGroup = $state<CatalogGroup | null>(null);
-	let settingsLoaded = $state(false);
+	const client = useQueryClient();
+	const settingsQuery = createQuery(() => ({
+		queryKey: ['settings', 'catalog'],
+		queryFn: fetchSettingsCatalog,
+		enabled: browser && open && !!bridge
+	}));
+	/** The settings group that holds this bridge's settings, when it has any. */
+	const settingsGroup = $derived.by((): CatalogGroup | null => {
+		if (!open || !bridge || !settingsQuery.data) return null;
+		const prefix = `bridge.${bridge.feature_key}.`;
+		return (
+			settingsQuery.data.groups.find((group) =>
+				group.items.some((item) => item.key.startsWith(prefix))
+			) ?? null
+		);
+	});
+	const settingsLoaded = $derived(!settingsQuery.isPending || settingsQuery.isError);
+	const enable = createMutation(() => ({
+		mutationFn: (input: { key: string; enabled: boolean }) =>
+			setBridgeEnabled(input.key, input.enabled),
+		onSuccess: () => client.invalidateQueries({ queryKey: ['bridges'] })
+	}));
 
 	$effect(() => {
-		if (!open || !bridge) {
-			settingsGroup = null;
-			settingsLoaded = false;
-			error = null;
-			return;
-		}
-		const key = bridge.feature_key;
-		let cancelled = false;
-		settingsLoaded = false;
-		settingsGroup = null;
-		void fetchSettingsCatalog()
-			.then((catalog) => {
-				if (cancelled) return;
-				const prefix = `bridge.${key}.`;
-				settingsGroup =
-					catalog.groups.find((group) => group.items.some((item) => item.key.startsWith(prefix))) ??
-					null;
-				settingsLoaded = true;
-			})
-			.catch(() => {
-				if (cancelled) return;
-				settingsGroup = null;
-				settingsLoaded = true;
-			});
-		return () => {
-			cancelled = true;
-		};
+		if (!open || !bridge) error = null;
 	});
 
 	async function setEnabled(enabled: boolean) {
@@ -60,7 +56,7 @@
 		working = true;
 		error = null;
 		try {
-			const updated = await setBridgeEnabled(bridge.feature_key, enabled);
+			const updated = await enable.mutateAsync({ key: bridge.feature_key, enabled });
 			bridge = updated;
 			onUpdated?.(updated);
 		} catch (err) {

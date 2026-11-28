@@ -2,6 +2,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import type { PageNode } from '$lib/dsl/types';
 	import { apiFetch } from '$lib/api/client';
+	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
@@ -81,16 +82,25 @@
 		onDone?.(what);
 	}
 
+	const queryClient = useQueryClient();
+	const favoriteMutation = createMutation(() => ({
+		mutationFn: async (next: boolean) => {
+			const res = await apiFetch('/api/ui/records/favorites', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ plugin, model, ids, favorite: next })
+			});
+			return res.ok;
+		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: ['records', 'favorites'] })
+	}));
+
 	async function setFavorite(next: boolean) {
 		if (none || !model) return;
 		busy = true;
-		const res = await apiFetch('/api/ui/records/favorites', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ plugin, model, ids, favorite: next })
-		});
+		const ok = await favoriteMutation.mutateAsync(next);
 		busy = false;
-		if (!res.ok) {
+		if (!ok) {
 			fail('The favourite could not be saved.', 'favorite');
 			return;
 		}

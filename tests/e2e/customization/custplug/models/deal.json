@@ -1,0 +1,18 @@
+{
+  "model_id": "mdl_3ximsw4gbhucyz3yqotq",
+  "name": "deal",
+  "label": "Deal",
+  "title_field": "title",
+  "fields": [
+    { "id": "fld_rflmdhbqgu4eax7eob37", "name": "title", "label": "Title", "type": "string", "required": true },
+    { "id": "fld_dfwh4b6yx5v6ar3pdsxl", "name": "stage", "label": "Stage", "type": "select", "default": "new",
+      "options": [
+        { "id": "opt_gwme74jkotxohe3h3hxx", "value": "new" },
+        { "id": "opt_odg4ur75hl56fvjri75u", "value": "won" },
+        { "id": "opt_jpzegknq6ktadaciakir", "value": "lost" }
+      ] },
+    { "id": "fld_qob7hblbkkkaph7722hi", "name": "amount", "label": "Amount", "type": "decimal" },
+    { "id": "fld_lm35gpfoe6aap7ad5yo4", "name": "expected_close", "label": "Expected close", "type": "date" },
+    { "id": "fld_o5o2qg2nryp232hmu7ab", "name": "notes", "label": "Notes", "type": "text" }
+  ]
+}

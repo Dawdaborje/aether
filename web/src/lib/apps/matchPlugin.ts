@@ -10,7 +10,7 @@ export function matchPlugin(plugin: CatalogPlugin, query: string): boolean {
 		plugin.label,
 		plugin.description ?? '',
 		plugin.kind ?? '',
-		categoryLabel(plugin.category),
+		categoryLabel(plugin.category, plugin.category_label),
 		plugin.app_route ?? '',
 		...plugin.dependencies,
 		...plugin.authors.map((author) => author.name)

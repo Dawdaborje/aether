@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vite-plus/test';
 import {
 	completedShortcode,
 	inGroup,
@@ -20,7 +20,14 @@ const pack: EmojiPack = {
 		{ c: '😀', n: 'grinning face', t: ['happy', 'grin'], s: ['grinning'], g: 0 },
 		{ c: '😄', n: 'grinning face with smiling eyes', t: ['smile'], s: ['smile'], g: 0 },
 		{ c: '🙂', n: 'slightly smiling face', s: ['slight_smile'], g: 0 },
-		{ c: '👍', n: 'thumbs up', t: ['like'], s: ['+1', 'thumbsup'], g: 1, k: ['👍🏻', '👍🏼', '👍🏽', '👍🏾', '👍🏿'] }
+		{
+			c: '👍',
+			n: 'thumbs up',
+			t: ['like'],
+			s: ['+1', 'thumbsup'],
+			g: 1,
+			k: ['👍🏻', '👍🏼', '👍🏽', '👍🏾', '👍🏿']
+		}
 	]
 };
 
@@ -78,7 +85,10 @@ describe('shortcodes', () => {
 import { mergePacks } from './emoji';
 
 describe('mergePacks', () => {
-	const a: EmojiPack = { groups: [{ key: 'smileys', name: 'smileys' }], emoji: [{ c: '😀', n: 'grinning', g: 0 }] };
+	const a: EmojiPack = {
+		groups: [{ key: 'smileys', name: 'smileys' }],
+		emoji: [{ c: '😀', n: 'grinning', g: 0 }]
+	};
 	const b: EmojiPack = {
 		groups: [
 			{ key: 'flags', name: 'flags' },
@@ -94,7 +104,11 @@ describe('mergePacks', () => {
 	it('joins groups with the same key and renumbers the emoji', () => {
 		const merged = mergePacks([a, b]);
 		expect(merged.groups.map((g) => g.key)).toEqual(['smileys', 'flags']);
-		expect(merged.emoji.map((e) => [e.c, e.g])).toEqual([['😀', 0], ['🏳️', 1], ['🙂', 0]]);
+		expect(merged.emoji.map((e) => [e.c, e.g])).toEqual([
+			['😀', 0],
+			['🏳️', 1],
+			['🙂', 0]
+		]);
 	});
 
 	it('offers an emoji once, from the first pack that has it', () => {
