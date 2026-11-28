@@ -12,5 +12,6 @@
 	bind:ref
 	bind:value
 	data-slot="dropdown-menu-radio-group"
+	data-part="ui.dropdown-menu.radio-group"
 	{...restProps}
 />

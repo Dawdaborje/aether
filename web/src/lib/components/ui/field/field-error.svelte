@@ -38,6 +38,7 @@
 		bind:this={ref}
 		role="alert"
 		data-slot="field-error"
+		data-part="ui.field.error"
 		class={cn('text-sm font-normal text-destructive', className)}
 		{...restProps}
 	>

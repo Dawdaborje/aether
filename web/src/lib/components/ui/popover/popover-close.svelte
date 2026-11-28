@@ -4,4 +4,9 @@
 	let { ref = $bindable(null), ...restProps }: PopoverPrimitive.CloseProps = $props();
 </script>
 
-<PopoverPrimitive.Close bind:ref data-slot="popover-close" {...restProps} />
+<PopoverPrimitive.Close
+	bind:ref
+	data-slot="popover-close"
+	data-part="ui.popover.close"
+	{...restProps}
+/>

@@ -14,6 +14,7 @@
 <Textarea
 	bind:ref
 	data-slot="input-group-control"
+	data-part="ui.input-group.control"
 	class={cn(
 		'flex-1 resize-none border-0 bg-transparent py-2.5 ring-0 focus-visible:ring-0 aria-invalid:ring-0 dark:bg-transparent',
 		className

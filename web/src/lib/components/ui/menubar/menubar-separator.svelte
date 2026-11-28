@@ -12,6 +12,7 @@
 <MenubarPrimitive.Separator
 	bind:ref
 	data-slot="menubar-separator"
+	data-part="ui.menubar.separator"
 	class={cn('-mx-1 -mx-1.5 my-1 my-1.5 h-px h-px bg-border/50', className)}
 	{...restProps}
 />

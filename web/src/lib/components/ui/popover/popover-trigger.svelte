@@ -12,6 +12,7 @@
 <PopoverPrimitive.Trigger
 	bind:ref
 	data-slot="popover-trigger"
+	data-part="ui.popover.trigger"
 	class={cn(className)}
 	{...restProps}
 />

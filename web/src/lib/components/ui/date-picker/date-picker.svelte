@@ -236,6 +236,7 @@
 	<!-- Looks like the other inputs of the app: same height, border, fill and focus ring. -->
 	<div
 		data-slot="date-picker"
+		data-part="ui.date-picker"
 		class={cn(
 			'flex h-10 w-full min-w-0 items-center border-0 border-b border-border-strong bg-field text-sm text-foreground transition-[background-color,border-color] focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring hover:bg-field-hover aria-invalid:outline-2 aria-invalid:-outline-offset-2 aria-invalid:outline-destructive',
 			disabled && 'pointer-events-none cursor-not-allowed opacity-50',
@@ -289,7 +290,7 @@
 
 	<Popover.Content
 		align="start"
-		class="w-[16.5rem] gap-0 rounded-md p-0"
+		class="w-[16.5rem] gap-0 rounded-menu p-0"
 		bind:ref={content}
 		onkeydown={(event: KeyboardEvent) => {
 			if (event.key === 'Escape') open = false;

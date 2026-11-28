@@ -17,6 +17,7 @@
 <DropdownMenuPrimitive.Item
 	bind:ref
 	data-slot="dropdown-menu-item"
+	data-part="ui.dropdown-menu.item"
 	data-inset={inset}
 	data-variant={variant}
 	class={cn(

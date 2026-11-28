@@ -12,6 +12,7 @@
 <SheetPrimitive.Title
 	bind:ref
 	data-slot="sheet-title"
+	data-part="ui.sheet.title"
 	class={cn('type-heading text-foreground', className)}
 	{...restProps}
 />

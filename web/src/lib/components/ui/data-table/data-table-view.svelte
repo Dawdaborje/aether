@@ -127,7 +127,7 @@
 								{/if}
 								<span class="text-muted-foreground">{item.title}:</span>
 								<span>{item.label}</span>
-								<span class="ml-1 rounded-full bg-muted px-1.5 text-xs text-muted-foreground">
+								<span class="ml-1 rounded-chip bg-muted px-1.5 text-xs text-muted-foreground">
 									{item.count}
 								</span>
 							</button>

@@ -52,8 +52,9 @@ export function applyTheme(theme: ThemeConfig) {
 	if (!style) {
 		style = document.createElement('style');
 		style.id = styleId;
-		document.head.appendChild(style);
 	}
+	// Last in <head>, so the theme beats stylesheets added after it (Vite injects CSS late in dev).
+	document.head.appendChild(style);
 
 	const rules = (tokens: ThemeTokenMap) =>
 		Object.entries({ ...DERIVED_TOKENS, ...tokens })
@@ -175,8 +176,8 @@ function applyStylesheet(css: string) {
 	if (!style) {
 		style = document.createElement('style');
 		style.id = id;
-		document.head.appendChild(style);
 	}
+	document.head.appendChild(style);
 	style.textContent = css;
 }
 

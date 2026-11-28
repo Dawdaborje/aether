@@ -18,6 +18,7 @@
 <div
 	bind:this={ref}
 	data-slot="dialog-footer"
+	data-part="ui.dialog.footer"
 	class={cn(
 		'-mx-4 mt-4 flex flex-col-reverse *:data-[slot=button]:h-16 *:data-[slot=button]:flex-1 *:data-[slot=button]:items-start *:data-[slot=button]:justify-start *:data-[slot=button]:pt-4 *:data-[slot=button]:pr-16 sm:flex-row',
 		className

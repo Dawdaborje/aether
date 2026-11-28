@@ -12,6 +12,7 @@
 <AvatarPrimitive.Fallback
 	bind:ref
 	data-slot="avatar-fallback"
+	data-part="ui.avatar.fallback"
 	class={cn(
 		'flex size-full items-center justify-center rounded-avatar bg-muted text-sm text-muted-foreground group-data-[size=sm]/avatar:text-xs',
 		className

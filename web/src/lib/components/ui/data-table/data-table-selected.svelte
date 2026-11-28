@@ -16,6 +16,7 @@
 
 {#if count > 0}
 	<div
+		data-part="ui.data-table.selected"
 		class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
 		role="status"
 	>

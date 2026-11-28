@@ -12,6 +12,7 @@
 <AlertDialogPrimitive.Overlay
 	bind:ref
 	data-slot="alert-dialog-overlay"
+	data-part="ui.alert-dialog.overlay"
 	class={cn(
 		'fixed inset-0 z-50 bg-black/20 duration-short supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',
 		className

@@ -17,6 +17,7 @@
 <MenubarPrimitive.Item
 	bind:ref
 	data-slot="menubar-item"
+	data-part="ui.menubar.item"
 	data-inset={inset}
 	data-variant={variant}
 	class={cn(

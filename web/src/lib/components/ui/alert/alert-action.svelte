@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="alert-action"
+	data-part="ui.alert.action"
 	class={cn('absolute top-2.5 right-3', className)}
 	{...restProps}
 >

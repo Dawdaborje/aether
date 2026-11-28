@@ -12,11 +12,12 @@
 	}: CommandPrimitive.InputProps = $props();
 </script>
 
-<div data-slot="command-input-wrapper" class="p-1">
+<div data-slot="command-input-wrapper" data-part="ui.command.input-wrapper" class="p-1">
 	<InputGroup.Root class="border-transparent border-b-input bg-transparent px-3">
 		<CommandPrimitive.Input
 			{value}
 			data-slot="command-input"
+			data-part="ui.command.input"
 			class={cn(
 				'w-full px-2 text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50',
 				className

@@ -12,6 +12,7 @@
 <MenubarPrimitive.Trigger
 	bind:ref
 	data-slot="menubar-trigger"
+	data-part="ui.menubar.trigger"
 	class={cn(
 		'flex items-center rounded-md px-2 py-0.75 text-sm font-medium outline-hidden select-none hover:bg-muted aria-expanded:bg-muted',
 		className

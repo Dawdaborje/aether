@@ -53,6 +53,7 @@
 	<SelectPrimitive.Trigger
 		{id}
 		data-slot="select-trigger"
+		data-part="ui.select.trigger"
 		data-placeholder={shown === '' ? '' : undefined}
 		class={cn(
 			'flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-field border-0 border-b border-border-strong bg-field px-4 text-left text-sm text-foreground transition-[background-color,border-color] hover:bg-field-hover disabled:cursor-not-allowed disabled:border-transparent disabled:opacity-50 aria-invalid:outline-2 aria-invalid:-outline-offset-2 aria-invalid:outline-destructive',
@@ -69,6 +70,7 @@
 	<SelectPrimitive.Portal>
 		<SelectPrimitive.Content
 			data-slot="select-content"
+			data-part="ui.select.content"
 			sideOffset={4}
 			class="z-50 max-h-72 w-(--bits-select-anchor-width) min-w-36 origin-(--bits-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-menu bg-popover p-0 text-popover-foreground shadow-md ring-0 duration-short outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
 		>

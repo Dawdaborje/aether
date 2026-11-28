@@ -117,6 +117,45 @@ The file is checked when the plugin loads, and the plugin is refused if it:
 A stylesheet therefore cannot fetch anything from elsewhere or run anything. It can still
 change how the app looks, including hiding parts of it: install themes you trust.
 
+## Component styling hooks
+
+The default theme is Carbon-styled, but no component carries Carbon's look: the components in
+`web/src/lib/components/ui/` are headless (`bits-ui`) and read every visual decision from the
+tokens above. Any theme can therefore replace that look entirely, with tokens, its stylesheet
+and the hooks below.
+
+Every element of the component set has `data-part="ui.<component>"`, and its pieces
+`ui.<component>.<piece>`: `ui.button`, `ui.input`, `ui.textarea`, `ui.badge`, `ui.card`,
+`ui.card.header`, `ui.dialog.overlay`, `ui.dialog.content`, `ui.dialog.footer`,
+`ui.select.trigger`, `ui.select.content`, `ui.tabs.list`, `ui.tabs.trigger`, `ui.table`,
+`ui.table.row`, `ui.table.cell`, `ui.dropdown-menu.item`, `ui.sidebar.menu-button`, and so on
+for each component (the piece names follow the component's `data-slot`). Where a page gives an
+element a part of its own (`list.row`, `list.table`, `page.button`), that part wins; a wrapper's
+`ui.*` part (a trigger handing its props to a button) does not replace the inner component's.
+
+Options are attributes too, next to the `data-state` / `data-disabled` that `bits-ui` sets:
+
+| Part | `data-variant` | `data-size` |
+|---|---|---|
+| `ui.button` | `default` `outline` `secondary` `ghost` `destructive` `link` | `default` `xs` `sm` `lg` `icon` `icon-xs` `icon-sm` `icon-lg` |
+| `ui.badge` | `default` `secondary` `destructive` `outline` `ghost` `link` | |
+| `ui.alert` | `default` `destructive` | |
+| `ui.tabs.list` | `default` `line` | |
+| `ui.sidebar.menu-button` | `default` `outline` | `default` `sm` `lg` |
+| `ui.card`, `ui.switch` | | `default` `sm` |
+| `ui.avatar` | | `default` `sm` `lg` |
+
+```css
+[data-part="ui.button"] { border-radius: 999px; font-weight: 600; }
+[data-part="ui.card"] { box-shadow: 0 4px 18px rgb(0 0 0 / .1); }
+[data-part="ui.tabs.trigger"]::after { display: none; } /* Carbon's active-tab line */
+/* List screens give their rows `list.row`; other tables keep `ui.table.row`. */
+:is([data-part="list.row"], [data-part="ui.table.row"]):nth-child(even) { background: var(--muted); }
+```
+
+Control heights and some Carbon details (the active-tab line, edge-to-edge dialog buttons, the
+dark overlay) have no token: restyle them through these parts.
+
 ## Shape
 
 `radius` sets the size of the app's corners. `shape` says which corners go where:
@@ -321,12 +360,12 @@ navigation shows the desk's pages in place of the app's.
 ## The built-in default
 
 An organization with no theme plugin installed (or whose active theme was cleared
-on the Appearance page) gets the **built-in enterprise theme**, baked into the web
-app (`web/src/lib/theme/enterprise.ts`, mirrored in `routes/layout.css` so the
-first paint already matches). It is deliberately simple: a cool off-white canvas,
-ink text, one corporate blue, a deep navy sidebar, hairline borders and a modest
-radius, in light and dark. Its layout is the built-in shell: a navy sidebar with
-grouped navigation, and a top bar with the page title, organization switcher and
+on the Appearance page) gets the **built-in default theme**, baked into the web
+app (`web/src/lib/theme/default.ts` and `default-theme.json`, mirrored in
+`routes/layout.css` so the first paint already matches). It is styled after IBM
+Carbon (see "A theme plugin" above), through tokens only: any theme can replace
+that look entirely (see "Component styling hooks"). Its layout is the built-in
+shell: a sidebar with grouped navigation, and a top bar with the page title and
 account menu. Whenever the server answers `source: "fallback"`, the app uses this
 theme and ignores any tokens that came with the response.
 

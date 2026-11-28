@@ -13,6 +13,7 @@
 <span
 	bind:this={ref}
 	data-slot="menubar-shortcut"
+	data-part="ui.menubar.shortcut"
 	class={cn(
 		'ml-auto text-xs tracking-widest text-muted-foreground group-focus/menubar-item:text-accent-foreground',
 		className

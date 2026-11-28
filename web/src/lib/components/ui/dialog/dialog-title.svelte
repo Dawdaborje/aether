@@ -12,6 +12,7 @@
 <DialogPrimitive.Title
 	bind:ref
 	data-slot="dialog-title"
+	data-part="ui.dialog.title"
 	class={cn('pr-12 type-headline', className)}
 	{...restProps}
 />

@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="popover-description"
+	data-part="ui.popover.description"
 	class={cn('mt-0.5 text-sm leading-relaxed text-muted-foreground', className)}
 	{...restProps}
 >

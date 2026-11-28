@@ -13,6 +13,7 @@
 <tr
 	bind:this={ref}
 	data-slot="table-row"
+	data-part="ui.table.row"
 	class={cn(
 		'border-b border-border transition-colors hover:bg-layer-hover data-[state=selected]:bg-muted',
 		className

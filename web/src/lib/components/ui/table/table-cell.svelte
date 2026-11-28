@@ -13,6 +13,7 @@
 <td
 	bind:this={ref}
 	data-slot="table-cell"
+	data-part="ui.table.cell"
 	class={cn(
 		'h-12 px-4 py-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0',
 		className

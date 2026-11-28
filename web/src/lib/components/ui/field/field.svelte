@@ -39,6 +39,7 @@
 	bind:this={ref}
 	role="group"
 	data-slot="field"
+	data-part="ui.field"
 	data-orientation={orientation}
 	class={cn(fieldVariants({ orientation }), className)}
 	{...restProps}

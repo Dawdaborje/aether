@@ -15,7 +15,8 @@
 	bind:ref
 	bind:value
 	data-slot="sidebar-input"
+	data-part="ui.sidebar.input"
 	data-sidebar="input"
-	class={cn('h-8 w-full border-input bg-transparent shadow-none', className)}
+	class={cn('h-8 w-full border-input bg-transparent', className)}
 	{...restProps}
 />

@@ -13,6 +13,7 @@
 <tbody
 	bind:this={ref}
 	data-slot="table-body"
+	data-part="ui.table.body"
 	class={cn('[&_tr:last-child]:border-0', className)}
 	{...restProps}
 >

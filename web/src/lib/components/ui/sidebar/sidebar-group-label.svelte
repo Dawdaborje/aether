@@ -19,6 +19,7 @@
 			className
 		),
 		'data-slot': 'sidebar-group-label',
+		'data-part': 'ui.sidebar.group-label',
 		'data-sidebar': 'group-label',
 		...restProps
 	});

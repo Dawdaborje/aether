@@ -12,6 +12,7 @@
 <AvatarPrimitive.Image
 	bind:ref
 	data-slot="avatar-image"
+	data-part="ui.avatar.image"
 	class={cn('aspect-square size-full rounded-avatar object-cover', className)}
 	{...restProps}
 />

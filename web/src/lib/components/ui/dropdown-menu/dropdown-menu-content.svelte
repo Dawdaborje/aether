@@ -20,6 +20,7 @@
 	<DropdownMenuPrimitive.Content
 		bind:ref
 		data-slot="dropdown-menu-content"
+		data-part="ui.dropdown-menu.content"
 		{sideOffset}
 		{align}
 		class={cn(

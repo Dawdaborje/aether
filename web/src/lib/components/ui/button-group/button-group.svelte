@@ -38,6 +38,7 @@
 	bind:this={ref}
 	role="group"
 	data-slot="button-group"
+	data-part="ui.button-group"
 	data-orientation={orientation}
 	class={cn(buttonGroupVariants({ orientation }), className)}
 	{...restProps}

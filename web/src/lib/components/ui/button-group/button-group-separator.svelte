@@ -14,6 +14,7 @@
 <Separator
 	bind:ref
 	data-slot="button-group-separator"
+	data-part="ui.button-group.separator"
 	{orientation}
 	class={cn(
 		'relative self-stretch bg-input data-[orientation=horizontal]:mx-px data-[orientation=horizontal]:w-auto data-[orientation=vertical]:my-px data-[orientation=vertical]:h-auto',

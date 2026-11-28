@@ -8,4 +8,10 @@
 	}: MenubarPrimitive.RadioGroupProps = $props();
 </script>
 
-<MenubarPrimitive.RadioGroup bind:ref bind:value data-slot="menubar-radio-group" {...restProps} />
+<MenubarPrimitive.RadioGroup
+	bind:ref
+	bind:value
+	data-slot="menubar-radio-group"
+	data-part="ui.menubar.radio-group"
+	{...restProps}
+/>

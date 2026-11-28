@@ -22,6 +22,7 @@
 	<MenubarPrimitive.Content
 		bind:ref
 		data-slot="menubar-content"
+		data-part="ui.menubar.content"
 		{align}
 		{alignOffset}
 		{side}

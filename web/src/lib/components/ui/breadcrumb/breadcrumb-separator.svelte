@@ -14,6 +14,7 @@
 <li
 	bind:this={ref}
 	data-slot="breadcrumb-separator"
+	data-part="ui.breadcrumb.separator"
 	role="presentation"
 	aria-hidden="true"
 	class={cn('[&>svg]:size-3.5', className)}

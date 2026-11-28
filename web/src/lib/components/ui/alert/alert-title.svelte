@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="alert-title"
+	data-part="ui.alert.title"
 	class={cn(
 		'font-heading text-sm font-semibold group-has-[>svg]/alert:col-start-2 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground',
 		className

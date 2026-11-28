@@ -12,5 +12,6 @@
 	bind:ref
 	bind:value
 	data-slot="dropdown-menu-checkbox-group"
+	data-part="ui.dropdown-menu.checkbox-group"
 	{...restProps}
 />

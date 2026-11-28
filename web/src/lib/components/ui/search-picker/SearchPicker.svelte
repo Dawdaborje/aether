@@ -112,7 +112,7 @@
 
 <svelte:window onpointerdown={onWindowPointerDown} />
 
-<div class="relative w-full {className}" bind:this={rootEl}>
+<div class="relative w-full {className}" bind:this={rootEl} data-part="ui.search-picker">
 	{#if label}
 		<span class="mb-1 block text-xs text-muted-foreground">{label}</span>
 	{/if}

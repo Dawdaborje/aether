@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="field-title"
+	data-part="ui.field.title"
 	class={cn(
 		'flex w-fit items-center gap-2 type-caption group-data-[disabled=true]/field:opacity-50 in-data-[slot=field-label]:font-semibold',
 		className
