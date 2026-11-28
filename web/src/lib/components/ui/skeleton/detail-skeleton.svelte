@@ -15,7 +15,13 @@
 	} = $props();
 </script>
 
-<div role="status" aria-live="polite" aria-busy="true" class={cn('space-y-5', className)}>
+<div
+	data-part="ui.skeleton.detail"
+	role="status"
+	aria-live="polite"
+	aria-busy="true"
+	class={cn('space-y-5', className)}
+>
 	<span class="sr-only">{label}</span>
 	<div aria-hidden="true" class="space-y-5">
 		<div class="space-y-2">

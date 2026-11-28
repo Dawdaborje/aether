@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="avatar-group"
+	data-part="ui.avatar.group"
 	class={cn(
 		'cn-avatar-group group/avatar-group flex -space-x-2 *:data-[slot=avatar]:ring-2 *:data-[slot=avatar]:ring-background',
 		className

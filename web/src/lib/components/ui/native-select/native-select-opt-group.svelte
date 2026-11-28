@@ -9,6 +9,11 @@
 	}: WithElementRef<HTMLOptgroupAttributes> = $props();
 </script>
 
-<optgroup bind:this={ref} data-slot="native-select-opt-group" {...restProps}>
+<optgroup
+	bind:this={ref}
+	data-slot="native-select-opt-group"
+	data-part="ui.native-select.opt-group"
+	{...restProps}
+>
 	{@render children?.()}
 </optgroup>

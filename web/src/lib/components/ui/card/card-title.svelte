@@ -10,6 +10,12 @@
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> = $props();
 </script>
 
-<div bind:this={ref} data-slot="card-title" class={cn('type-subheading', className)} {...restProps}>
+<div
+	bind:this={ref}
+	data-slot="card-title"
+	data-part="ui.card.title"
+	class={cn('type-subheading', className)}
+	{...restProps}
+>
 	{@render children?.()}
 </div>

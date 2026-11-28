@@ -24,6 +24,7 @@
 	<TooltipPrimitive.Content
 		bind:ref
 		data-slot="tooltip-content"
+		data-part="ui.tooltip.content"
 		{sideOffset}
 		{side}
 		class={cn(

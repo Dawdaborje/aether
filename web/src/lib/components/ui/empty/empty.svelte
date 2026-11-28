@@ -22,14 +22,15 @@
 
 <div
 	data-slot="empty"
+	data-part="ui.empty"
 	class={cn(
-		'flex w-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border px-6 py-16 text-center',
+		'flex w-full flex-col items-center justify-center gap-3 rounded-card border border-dashed border-border px-6 py-16 text-center',
 		className
 	)}
 >
 	{#if icon}
 		<div
-			class="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground"
+			class="flex size-12 items-center justify-center rounded-avatar bg-muted text-muted-foreground"
 		>
 			<AppIcon name={icon} class="size-6" />
 		</div>

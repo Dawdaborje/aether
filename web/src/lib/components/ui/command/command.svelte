@@ -20,6 +20,7 @@
 	bind:value
 	bind:ref
 	data-slot="command"
+	data-part="ui.command"
 	class={cn(
 		'flex size-full flex-col overflow-hidden bg-popover text-popover-foreground',
 		className

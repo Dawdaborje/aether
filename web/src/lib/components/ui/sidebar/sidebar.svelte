@@ -39,6 +39,7 @@
 			bind:ref
 			data-sidebar="sidebar"
 			data-slot="sidebar"
+			data-part="ui.sidebar"
 			data-mobile="true"
 			class={cn(
 				'w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden',
@@ -65,10 +66,12 @@
 		data-variant={variant}
 		data-side={side}
 		data-slot="sidebar"
+		data-part="ui.sidebar"
 	>
 		<!-- This is what handles the sidebar gap on desktop -->
 		<div
 			data-slot="sidebar-gap"
+			data-part="ui.sidebar.gap"
 			class={cn(
 				'relative w-(--sidebar-width) bg-transparent transition-[width] duration-medium ease-linear',
 				'group-data-[collapsible=offcanvas]:w-0',
@@ -80,6 +83,7 @@
 		></div>
 		<div
 			data-slot="sidebar-container"
+			data-part="ui.sidebar.container"
 			class={cn(
 				'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-medium ease-linear md:flex',
 				side === 'left'
@@ -96,7 +100,8 @@
 			<div
 				data-sidebar="sidebar"
 				data-slot="sidebar-inner"
-				class="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-md group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+				data-part="ui.sidebar.inner"
+				class="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-card group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
 			>
 				{@render children?.()}
 			</div>

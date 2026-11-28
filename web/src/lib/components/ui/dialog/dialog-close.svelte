@@ -8,4 +8,10 @@
 	}: DialogPrimitive.CloseProps = $props();
 </script>
 
-<DialogPrimitive.Close bind:ref data-slot="dialog-close" {type} {...restProps} />
+<DialogPrimitive.Close
+	bind:ref
+	data-slot="dialog-close"
+	data-part="ui.dialog.close"
+	{type}
+	{...restProps}
+/>

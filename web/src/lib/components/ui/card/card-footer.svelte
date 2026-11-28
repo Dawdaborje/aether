@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="card-footer"
+	data-part="ui.card.footer"
 	class={cn('flex items-center px-(--card-spacing) [.border-t]:pt-(--card-spacing)', className)}
 	{...restProps}
 >

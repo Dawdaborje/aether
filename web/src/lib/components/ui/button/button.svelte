@@ -62,18 +62,27 @@
 		children,
 		...restProps
 	}: ButtonProps = $props();
+
+	// A page's own part (`page.button`) wins; a wrapper's ui part (a trigger passing its props) does not.
+	const ownPart = $derived((restProps as Record<string, unknown>)['data-part']);
+	const part = $derived(
+		typeof ownPart === 'string' && !ownPart.startsWith('ui.') ? ownPart : 'ui.button'
+	);
 </script>
 
 {#if href}
 	<a
 		bind:this={ref}
 		data-slot="button"
+		data-variant={variant}
+		data-size={size}
 		class={cn(buttonVariants({ variant, size }), className)}
 		href={disabled ? undefined : href}
 		aria-disabled={disabled}
 		role={disabled ? 'link' : undefined}
 		tabindex={disabled ? -1 : undefined}
 		{...restProps}
+		data-part={part}
 	>
 		{@render children?.()}
 	</a>
@@ -81,10 +90,13 @@
 	<button
 		bind:this={ref}
 		data-slot="button"
+		data-variant={variant}
+		data-size={size}
 		class={cn(buttonVariants({ variant, size }), className)}
 		{type}
 		{disabled}
 		{...restProps}
+		data-part={part}
 	>
 		{@render children?.()}
 	</button>

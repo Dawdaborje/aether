@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="sidebar-content"
+	data-part="ui.sidebar.content"
 	data-sidebar="content"
 	class={cn(
 		'no-scrollbar flex min-h-0 flex-1 flex-col gap-2 overflow-auto [--radius:0] group-data-[collapsible=icon]:overflow-hidden',

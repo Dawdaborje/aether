@@ -13,6 +13,7 @@
 <th
 	bind:this={ref}
 	data-slot="table-head"
+	data-part="ui.table.head"
 	class={cn(
 		'h-12 bg-muted px-4 text-left align-middle type-column whitespace-nowrap text-foreground [&:has([role=checkbox])]:pr-0',
 		className

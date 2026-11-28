@@ -11,13 +11,17 @@
 </script>
 
 {#if total > Math.min(...sizes)}
-	<nav class="flex flex-wrap items-center justify-between gap-3" aria-label="Pagination">
+	<nav
+		data-part="ui.data-table.pagination"
+		class="flex flex-wrap items-center justify-between gap-3"
+		aria-label="Pagination"
+	>
 		<p class="text-xs text-muted-foreground">{first}–{last} of {total}</p>
 		<div class="flex flex-wrap items-center gap-3">
 			<label class="flex items-center gap-2 text-xs text-muted-foreground">
 				Rows per page
 				<select
-					class="h-8 rounded-sm border border-input bg-card px-2 text-sm text-foreground"
+					class="h-8 rounded-field border border-input bg-card px-2 text-sm text-foreground"
 					value={pagination.pageSize}
 					onchange={(event) => table.setPageSize(Number(event.currentTarget.value))}
 				>

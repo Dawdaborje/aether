@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="card-content"
+	data-part="ui.card.content"
 	class={cn('px-(--card-spacing)', className)}
 	{...restProps}
 >

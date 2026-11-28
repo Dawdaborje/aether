@@ -12,6 +12,7 @@
 <SheetPrimitive.Description
 	bind:ref
 	data-slot="sheet-description"
+	data-part="ui.sheet.description"
 	class={cn('mt-0.5 text-sm leading-relaxed text-muted-foreground', className)}
 	{...restProps}
 />

@@ -13,6 +13,7 @@
 <li
 	bind:this={ref}
 	data-slot="breadcrumb-item"
+	data-part="ui.breadcrumb.item"
 	class={cn('inline-flex items-center gap-1.5', className)}
 	{...restProps}
 >

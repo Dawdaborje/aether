@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="popover-title"
+	data-part="ui.popover.title"
 	class={cn('text-xs font-semibold uppercase', className)}
 	{...restProps}
 >

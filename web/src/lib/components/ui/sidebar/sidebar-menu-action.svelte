@@ -23,6 +23,7 @@
 			className
 		),
 		'data-slot': 'sidebar-menu-action',
+		'data-part': 'ui.sidebar.menu-action',
 		'data-sidebar': 'menu-action',
 		...restProps
 	});

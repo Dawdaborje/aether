@@ -4,4 +4,9 @@
 	let { ref = $bindable(null), ...restProps }: CollapsiblePrimitive.ContentProps = $props();
 </script>
 
-<CollapsiblePrimitive.Content bind:ref data-slot="collapsible-content" {...restProps} />
+<CollapsiblePrimitive.Content
+	bind:ref
+	data-slot="collapsible-content"
+	data-part="ui.collapsible.content"
+	{...restProps}
+/>

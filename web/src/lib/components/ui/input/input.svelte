@@ -24,6 +24,7 @@
 	<input
 		bind:this={ref}
 		data-slot={dataSlot}
+		data-part="ui.input"
 		class={cn(
 			'h-10 w-full min-w-0 rounded-field border-0 border-b border-border-strong bg-field px-4 py-0 text-sm text-foreground transition-[background-color,border-color] file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground hover:bg-field-hover disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-transparent disabled:opacity-50 aria-invalid:outline-2 aria-invalid:-outline-offset-2 aria-invalid:outline-destructive',
 			className
@@ -37,6 +38,7 @@
 	<input
 		bind:this={ref}
 		data-slot={dataSlot}
+		data-part="ui.input"
 		class={cn(
 			'h-10 w-full min-w-0 rounded-field border-0 border-b border-border-strong bg-field px-4 py-0 text-sm text-foreground transition-[background-color,border-color] file:inline-flex file:h-7 file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground hover:bg-field-hover disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-transparent disabled:opacity-50 aria-invalid:outline-2 aria-invalid:-outline-offset-2 aria-invalid:outline-destructive',
 			className

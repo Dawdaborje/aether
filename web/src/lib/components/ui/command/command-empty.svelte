@@ -12,6 +12,7 @@
 <CommandPrimitive.Empty
 	bind:ref
 	data-slot="command-empty"
+	data-part="ui.command.empty"
 	class={cn('py-6 text-center text-sm', className)}
 	{...restProps}
 />

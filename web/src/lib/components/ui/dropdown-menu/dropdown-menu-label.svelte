@@ -16,6 +16,7 @@
 <div
 	bind:this={ref}
 	data-slot="dropdown-menu-label"
+	data-part="ui.dropdown-menu.label"
 	data-inset={inset}
 	class={cn(
 		'px-3 py-2 text-xs font-semibold text-muted-foreground data-inset:pl-9.5 data-[inset]:pl-8',

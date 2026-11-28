@@ -30,6 +30,7 @@
 	bind:this={ref}
 	data-chart={chartId}
 	data-slot="chart"
+	data-part="ui.chart"
 	class={cn(
 		'flex aspect-video justify-center overflow-visible text-xs',
 		// Overrides

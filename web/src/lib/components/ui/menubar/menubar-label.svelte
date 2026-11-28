@@ -17,6 +17,7 @@
 <div
 	bind:this={ref}
 	data-slot="menubar-label"
+	data-part="ui.menubar.label"
 	data-inset={inset}
 	class={cn('px-3.5 py-2 text-xs font-semibold text-muted-foreground data-inset:pl-9.5', className)}
 	{...restProps}

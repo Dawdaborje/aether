@@ -12,6 +12,7 @@
 <DialogPrimitive.Description
 	bind:ref
 	data-slot="dialog-description"
+	data-part="ui.dialog.description"
 	class={cn(
 		'mt-0.5 text-sm leading-relaxed text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground',
 		className

@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="sidebar-header"
+	data-part="ui.sidebar.header"
 	data-sidebar="header"
 	class={cn('flex flex-col gap-2 p-2 [--radius:0]', className)}
 	{...restProps}

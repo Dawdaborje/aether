@@ -19,6 +19,7 @@
 			className
 		),
 		'data-slot': 'sidebar-group-action',
+		'data-part': 'ui.sidebar.group-action',
 		'data-sidebar': 'group-action',
 		...restProps
 	});

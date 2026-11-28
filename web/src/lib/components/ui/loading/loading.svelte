@@ -12,6 +12,7 @@
 </script>
 
 <div
+	data-part="ui.loading"
 	role="status"
 	aria-live="polite"
 	class={cn(

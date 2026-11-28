@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="dialog-header"
+	data-part="ui.dialog.header"
 	class={cn('flex flex-col gap-2', className)}
 	{...restProps}
 >

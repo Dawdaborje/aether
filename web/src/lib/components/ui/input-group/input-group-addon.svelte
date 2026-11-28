@@ -39,6 +39,7 @@
 	bind:this={ref}
 	role="group"
 	data-slot="input-group-addon"
+	data-part="ui.input-group.addon"
 	data-align={align}
 	class={cn(inputGroupAddonVariants({ align }), className)}
 	onclick={(e) => {

@@ -13,6 +13,7 @@
 <thead
 	bind:this={ref}
 	data-slot="table-header"
+	data-part="ui.table.header"
 	class={cn('[&_tr]:border-b-0 [&_tr]:hover:bg-transparent', className)}
 	{...restProps}
 >

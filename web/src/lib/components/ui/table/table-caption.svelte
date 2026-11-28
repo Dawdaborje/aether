@@ -13,6 +13,7 @@
 <caption
 	bind:this={ref}
 	data-slot="table-caption"
+	data-part="ui.table.caption"
 	class={cn('mt-4 text-sm text-muted-foreground', className)}
 	{...restProps}
 >

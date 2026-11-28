@@ -13,6 +13,7 @@
 <option
 	bind:this={ref}
 	data-slot="native-select-option"
+	data-part="ui.native-select.option"
 	class={cn('bg-[Canvas] text-[CanvasText]', className)}
 	{...restProps}
 >

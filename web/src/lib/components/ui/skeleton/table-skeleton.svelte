@@ -21,6 +21,7 @@
 </script>
 
 <div
+	data-part="ui.skeleton.table"
 	role="status"
 	aria-live="polite"
 	aria-busy="true"

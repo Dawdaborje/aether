@@ -13,6 +13,7 @@
 <div
 	bind:this={ref}
 	data-slot="popover-header"
+	data-part="ui.popover.header"
 	class={cn('flex flex-col gap-1 text-sm', className)}
 	{...restProps}
 >

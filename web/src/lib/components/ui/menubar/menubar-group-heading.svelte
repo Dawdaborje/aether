@@ -16,6 +16,7 @@
 <MenubarPrimitive.GroupHeading
 	bind:ref
 	data-slot="menubar-group-heading"
+	data-part="ui.menubar.group-heading"
 	data-inset={inset}
 	class={cn('px-2 py-1.5 text-sm font-medium data-[inset]:ps-8', className)}
 	{...restProps}

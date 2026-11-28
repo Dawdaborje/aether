@@ -9,4 +9,9 @@
 	} = $props();
 </script>
 
-<MenubarPrimitive.Group bind:ref data-slot="menubar-group" {...restProps} />
+<MenubarPrimitive.Group
+	bind:ref
+	data-slot="menubar-group"
+	data-part="ui.menubar.group"
+	{...restProps}
+/>

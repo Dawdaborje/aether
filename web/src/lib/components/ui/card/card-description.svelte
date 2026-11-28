@@ -13,6 +13,7 @@
 <p
 	bind:this={ref}
 	data-slot="card-description"
+	data-part="ui.card.description"
 	class={cn('type-body text-muted-foreground', className)}
 	{...restProps}
 >
