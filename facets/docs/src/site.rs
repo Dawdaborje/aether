@@ -226,7 +226,7 @@ async fn search_page(State(site): State<Site>, headers: HeaderMap, Query(q): Que
 async fn llms_txt(State(site): State<Site>, headers: HeaderMap) -> Response {
     let mut out = String::from(
         "# Aether\n\n> Aether is a plugin platform: a Rust kernel runs sandboxed plugins (WebAssembly, Lua, Rhai) over a \
-         multi-tenant SurrealDB. These pages explain how to build plugins and how the kernel works. \
+         SurrealDB database. These pages explain how to build plugins and how the kernel works. \
          Pages marked (proposal) describe designs that are NOT built yet.\n\n",
     );
     for (section, label) in SECTIONS {

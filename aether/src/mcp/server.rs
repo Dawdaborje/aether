@@ -23,7 +23,7 @@ use serde::Deserialize;
 const URI_PREFIX: &str = "aether-docs://";
 
 const INSTRUCTIONS: &str = "Aether documentation and plugin tools. Aether is a plugin platform: a Rust kernel runs sandboxed \
-plugins (WebAssembly, Lua, Rhai) over a multi-tenant database. Use these tools to learn it and to build plugins.\n\
+plugins (WebAssembly, Lua, Rhai) over a SurrealDB database. Use these tools to learn it and to build plugins.\n\
 \n\
 Start with `get_reference` (kind `manifest`) or `search_docs`. Read the documentation instead of guessing: file formats and \
 kernel commands are specific to Aether. Pages marked PROPOSAL describe designs that are NOT built; never write plugins \

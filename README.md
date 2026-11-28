@@ -1,6 +1,6 @@
 # Aether
 
-A plugin-driven business suite framework. A Rust kernel hosts sandboxed plugins (WebAssembly, Lua, Rhai) on top of a multi-tenant SurrealDB database, and a SvelteKit frontend renders pages that plugins describe in XML.
+A plugin-driven business suite framework. A Rust kernel hosts sandboxed plugins (WebAssembly, Lua, Rhai) on top of a SurrealDB database, and a SvelteKit frontend renders pages that plugins describe in XML.
 
 Aether is a personal project for exploring systems programming, capability-based security and plugin architecture. The name comes from the Greek *aither*, the pure upper sky: everything in the system passes through the kernel the way light passes through it.
 
@@ -8,7 +8,7 @@ Aether is a personal project for exploring systems programming, capability-based
 
 - **Sandboxed plugins.** Plugins run as WebAssembly (Extism), Lua (Luau) or Rhai, and can call each other across languages. They never touch the database, filesystem or network directly.
 - **Capability enforcement.** A plugin declares the capabilities it needs (`db::query`, `email::send`, `storage::write`). The kernel checks them on every call.
-- **Multi-tenancy.** Each organization gets its own SurrealDB namespace and database, and the kernel scopes every query automatically.
+- **One organization per installation.** Serving several organizations from one installation (multi-tenancy) is part of Aether Enterprise.
 - **Declarative UI.** Pages are written in an XML DSL and rendered by the SvelteKit frontend, so plugin authors don't write frontend code.
 - **Single binary.** The server, CLI and documentation site ship as one `aether` executable.
 - **Pluggable storage.** Local disk, S3-compatible storage and others.
