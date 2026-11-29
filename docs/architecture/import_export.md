@@ -35,6 +35,47 @@ Only the person who started it can read its status and report or undo it (`impor
 
 `export::run { model, filter?, fields?, format?, include_id? }` writes CSV (default, UTF-8 with a BOM, so spreadsheets open it correctly) or JSON to the plugin's storage and returns `storage_key`, `rows` and `format`. It reads through the caller's rules, so an export contains exactly what the person can see. The result imports back with the same column names and changes nothing. `export.max_rows` caps it. `report::export` is still the way to get an Excel file or a PDF table of rows a plugin already has.
 
+## Export size tiers
+
+An automatic export picks its format from the row count: xlsx up to `DEFAULT_XLSX_MAX_ROWS`, csv up to `DEFAULT_CSV_MAX_ROWS`, csv.gz beyond, with `DEFAULT_MAX_ROWS` (10 000 000) as the hard cap. Exports up to `DEFAULT_SYNC_MAX_ROWS` run while the caller waits. The defaults are in `facets/report/src/data_export.rs` and come from `bash facets/report/examples/export_bench.sh`, which writes rows of 12 columns (4 text of 8 to 40 characters, some with commas, 3 integers, 3 decimals as text, 2 ISO dates) through `RowWriter` in pages of 500 and measures time, file size and peak memory (RSS, KB).
+
+Measured on an AMD Ryzen 7 5700U (8 cores, 16 threads), 13 GB RAM, Arch Linux, release build, 2026-11-29:
+
+| format | rows | ms | bytes | peak RSS KB |
+|---|---:|---:|---:|---:|
+| xlsx | 10 000 | 240 | 913 479 | 12 872 |
+| xlsx | 50 000 | 1 197 | 4 555 139 | 43 424 |
+| xlsx | 100 000 | 2 466 | 9 107 063 | 81 912 |
+| xlsx | 250 000 | 6 249 | 22 781 637 | 199 292 |
+| xlsx | 500 000 | 12 408 | 45 572 365 | 394 772 |
+| xlsx | 1 000 000 | 32 652 | 91 153 845 | 785 652 |
+| csv | 10 000 | 51 | 1 680 523 | 12 312 |
+| csv | 50 000 | 216 | 8 446 935 | 12 816 |
+| csv | 100 000 | 563 | 16 907 228 | 21 060 |
+| csv | 250 000 | 1 444 | 42 446 823 | 45 840 |
+| csv | 500 000 | 2 504 | 85 001 949 | 87 584 |
+| csv | 1 000 000 | 5 360 | 170 091 773 | 170 344 |
+| csv | 2 000 000 | 9 337 | 341 297 217 | 337 752 |
+| csv | 5 000 000 | 22 796 | 854 852 472 | 839 028 |
+| csv.gz | 10 000 | 174 | 479 707 | 12 456 |
+| csv.gz | 50 000 | 621 | 2 405 473 | 12 448 |
+| csv.gz | 100 000 | 1 290 | 4 812 218 | 12 452 |
+| csv.gz | 250 000 | 3 513 | 12 045 094 | 16 660 |
+| csv.gz | 500 000 | 6 631 | 24 098 264 | 28 304 |
+| csv.gz | 1 000 000 | 12 857 | 48 202 285 | 51 636 |
+| csv.gz | 2 000 000 | 26 770 | 96 445 884 | 98 660 |
+| csv.gz | 5 000 000 | 66 840 | 241 177 421 | 239 880 |
+
+xlsx stops at 1 000 000 rows (one sheet holds 1 048 575).
+
+The rules and what they give:
+
+- **xlsx** while the export takes at most 30 s and 256 MB (262 144 KB) of memory: the largest measured row count that passes both is 250 000 (500 000 needs 394 772 KB). `DEFAULT_XLSX_MAX_ROWS = 250_000`.
+- **csv** while the file is at most 256 MB: at 1 000 000 rows a row takes 170 091 773 / 1 000 000 = 170.09 bytes, so 268 435 456 / 170.09 = 1 578 180 rows, rounded down to a multiple of 10 000. `DEFAULT_CSV_MAX_ROWS = 1_570_000`.
+- **sync** while the automatically chosen format finishes in at most 5 s: 10 000 to 100 000 rows (xlsx) take at most 2 466 ms, 250 000 (xlsx) takes 6 249 ms. 500 000 rows (csv) take 2 504 ms, but sync is a single cutoff, and every size up to it must pass, so `DEFAULT_SYNC_MAX_ROWS = 100_000`.
+
+The xlsx writer's memory grows with the row count (about 0.8 KB a row) even in constant-memory mode, which is why memory, not time, sets the xlsx cutoff. Csv and csv.gz are built in memory too, so their peak tracks the file size.
+
 ## Commands
 
 | Command | Capability | Does |

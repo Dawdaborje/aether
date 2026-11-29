@@ -15,6 +15,17 @@ use crate::spec::ReportError;
 /// Data rows one Excel sheet holds (row 0 is the header).
 pub const XLSX_SHEET_MAX_ROWS: u64 = 1_048_575;
 
+// Defaults for the `export.*` settings, measured by `examples/export_bench.sh`
+// (docs/architecture/import_export.md, "Export size tiers").
+/// Largest row count written as xlsx within 30 s and 256 MB peak memory.
+pub const DEFAULT_XLSX_MAX_ROWS: u64 = 250_000;
+/// Largest row count whose csv stays within 256 MB.
+pub const DEFAULT_CSV_MAX_ROWS: u64 = 1_570_000;
+/// Largest row count exported within 5 s, so it can run while the caller waits.
+pub const DEFAULT_SYNC_MAX_ROWS: u64 = 100_000;
+/// Most rows one export may hold, whatever the format.
+pub const DEFAULT_MAX_ROWS: u64 = 10_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataFormat {
     Xlsx,
