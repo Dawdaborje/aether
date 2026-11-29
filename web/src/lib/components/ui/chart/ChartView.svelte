@@ -14,6 +14,7 @@
 	import SankeyChart from './layerchart/SankeyChart.svelte';
 	import TreemapChart from './layerchart/TreemapChart.svelte';
 	import MapChart from './layerchart/MapChart.svelte';
+	import FunnelChart from './d3/FunnelChart.svelte';
 
 	let {
 		card,
@@ -25,8 +26,9 @@
 	} = $props();
 
 	const SERIES = ['bar', 'stacked_bar', 'row', 'line', 'area', 'pie', 'donut'];
-	// shortcut: only the LayerChart kinds draw so far; Carbon and d3 land with their renderers.
-	const kind = $derived(rendererFor(card.kind, card.renderer) === 'layerchart' ? card.kind : null);
+	// shortcut: Carbon kinds land with their renderer.
+	const renderer = $derived(rendererFor(card.kind, card.renderer));
+	const kind = $derived(renderer === 'layerchart' ? card.kind : null);
 </script>
 
 {#if kind && SERIES.includes(kind)}
@@ -41,6 +43,8 @@
 	<TreemapChart card={card as TreemapCard} {onsegment} />
 {:else if kind === 'map'}
 	<MapChart card={card as SeriesCard} {onsegment} />
+{:else if renderer === 'd3' && card.kind === 'funnel'}
+	<FunnelChart {card} {onsegment} />
 {:else}
 	<p class="text-sm text-destructive" role="alert">This chart could not be shown.</p>
 {/if}

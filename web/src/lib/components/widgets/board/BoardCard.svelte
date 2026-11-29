@@ -4,7 +4,6 @@
 	import NumberCardView from './NumberCardView.svelte';
 	import TableCardView from './TableCardView.svelte';
 	import PivotCardView from './PivotCardView.svelte';
-	import FunnelCardView from './FunnelCardView.svelte';
 
 	let {
 		item,
@@ -66,8 +65,6 @@
 		<TableCardView {card} onsegment={drill} />
 	{:else if card.kind === 'pivot'}
 		<PivotCardView {card} onsegment={drill} />
-	{:else if card.kind === 'funnel'}
-		<FunnelCardView {card} onsegment={drill} />
 	{:else if card.kind === 'text'}
 		<p class="text-sm whitespace-pre-line text-muted-foreground">{card.text}</p>
 	{:else}
