@@ -130,6 +130,14 @@
 		const prefix = multi ? `${one.name} · ` : '';
 		return `${card.categories[c]}: ${prefix}${formatValue(one.values[c], card.format, card.currency)}`;
 	}
+	/** A line/area category band: the category and every series' value. */
+	function bandLabel(c: number): string {
+		if (!multi) return label(c, 0);
+		const values = card.series.map(
+			(one) => `${one.name} · ${formatValue(one.values[c], card.format, card.currency)}`
+		);
+		return `${card.categories[c]}: ${values.join(', ')}`;
+	}
 	/** Click and Enter/Space on a mark. */
 	function act(c: number, s: number | null) {
 		return {
@@ -273,12 +281,25 @@
 									fill={s.color}
 									stroke="var(--card)"
 									strokeWidth={1.5}
-									aria-label={label(d.c, i)}
-									onpointerenter={(e: PointerEvent) => context.tooltip.show(e, d)}
-									onpointerleave={() => context.tooltip.hide()}
-									{...act(d.c, null)}
+									class="pointer-events-none"
+									aria-hidden="true"
 								/>
 							{/each}
+						{/each}
+						<!-- One full-height band per category, so a dense line is still easy to hit. -->
+						{#each rows as d (d.c)}
+							<rect
+								x={context.xScale(d.c)}
+								y="0"
+								width={Math.max(1, bw * 2)}
+								height={context.height}
+								fill="transparent"
+								aria-label={bandLabel(d.c)}
+								onpointerenter={(e) => context.tooltip.show(e, d)}
+								onpointermove={(e) => context.tooltip.show(e, d)}
+								onpointerleave={() => context.tooltip.hide()}
+								{...act(d.c, null)}
+							/>
 						{/each}
 					{:else}
 						{#each series as s, i (s.key)}

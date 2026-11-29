@@ -64,6 +64,34 @@ describe('SeriesChart', () => {
 		expect(onsegment).toHaveBeenCalledWith({ region: 'n' }, 'North');
 	});
 
+	it('gives each category of a dense line one wide hit band', async () => {
+		const onsegment = vi.fn();
+		const n = 30;
+		await render(SeriesChart, {
+			card: card({
+				kind: 'line',
+				categories: Array.from({ length: n }, (_, i) => `Day ${i + 1}`),
+				keys: Array.from({ length: n }, (_, i) => i + 1),
+				series: [
+					{ name: 'A', key: 'a', measure: 'amount', values: Array.from({ length: n }, (_, i) => i) },
+					{ name: 'B', key: 'b', measure: 'amount', values: Array.from({ length: n }, () => 3) }
+				],
+				dimensions: ['day', 'stage']
+			}),
+			onsegment
+		});
+		await tick();
+		const hits = marks();
+		expect(hits).toHaveLength(n);
+		const band = hits[1].getBoundingClientRect().left - hits[0].getBoundingClientRect().left;
+		for (const hit of hits) {
+			expect(hit.getBoundingClientRect().width).toBeGreaterThanOrEqual(Math.min(10, band) - 0.5);
+		}
+		expect(document.querySelectorAll('circle[aria-hidden="true"]')).toHaveLength(n * 2);
+		hits[11].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(onsegment).toHaveBeenCalledWith({ day: 12 }, 'Day 12');
+	});
+
 	it('draws a target and a guide', async () => {
 		await render(SeriesChart, { card: card({ target: 10, guide: 'average' }) });
 		await tick();
