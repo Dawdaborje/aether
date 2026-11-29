@@ -18,6 +18,7 @@
 //! | `import::guess { model, headers }` | the mapping the kernel would guess |
 //! | `export::run { model, filter?, fields?, format?, include_id? }` | write the records to a CSV or JSON file in the plugin's storage |
 
+use aether_report::data_export::csv_cell;
 use aether_storage::{MediaKey, StorageError};
 use bytes::Bytes;
 use serde::Deserialize;
@@ -323,21 +324,6 @@ struct ExportRequest {
     include_id: bool,
 }
 
-fn csv_cell(value: &JsonValue) -> String {
-    let text = match value {
-        JsonValue::Null => String::new(),
-        JsonValue::String(s) => s.clone(),
-        JsonValue::Bool(b) => b.to_string(),
-        JsonValue::Number(n) => n.to_string(),
-        other => other.to_string(),
-    };
-    if text.contains([',', '"', '\n', '\r']) || text.starts_with(' ') || text.ends_with(' ') {
-        format!("\"{}\"", text.replace('"', "\"\""))
-    } else {
-        text
-    }
-}
-
 /// `export::run`: the records the caller may see, written to a file in the plugin's storage.
 ///
 /// Values are written as stored (ISO dates, decimals as plain text), so the file can be imported again;
@@ -437,20 +423,4 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
         fail("storage is unavailable")
     })?;
     Ok(json!({ "ok": true, "data": { "storage_key": name, "rows": rows.len(), "bytes": size, "format": extension } }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cells_are_quoted_when_they_need_it() {
-        assert_eq!(csv_cell(&json!("plain")), "plain");
-        assert_eq!(csv_cell(&json!("a,b")), "\"a,b\"");
-        assert_eq!(csv_cell(&json!("say \"x\"")), "\"say \"\"x\"\"\"");
-        assert_eq!(csv_cell(&json!(null)), "");
-        assert_eq!(csv_cell(&json!(true)), "true");
-        assert_eq!(csv_cell(&json!(3.5)), "3.5");
-        assert_eq!(csv_cell(&json!({ "a": 1 })), "\"{\"\"a\"\":1}\"");
-    }
 }

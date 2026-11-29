@@ -1,0 +1,318 @@
+//! Streaming data exports: rows written one batch at a time to xlsx, csv, csv.gz or json.
+//!
+//! [`choose_format`] picks the file format from the row count, so a large export
+//! moves from Excel to csv to compressed csv instead of failing.
+
+use std::io::Write;
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use rust_xlsxwriter::{Workbook, Worksheet, XlsxError};
+use serde_json::{Map, Value};
+
+use crate::spec::ReportError;
+
+/// Data rows one Excel sheet holds (row 0 is the header).
+pub const XLSX_SHEET_MAX_ROWS: u64 = 1_048_575;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFormat {
+    Xlsx,
+    Csv,
+    CsvGz,
+    Json,
+}
+
+impl DataFormat {
+    /// `"auto"` is `None`: [`choose_format`] decides.
+    pub fn parse(text: &str) -> Result<Option<DataFormat>, ReportError> {
+        match text {
+            "auto" => Ok(None),
+            "xlsx" | "excel" => Ok(Some(DataFormat::Xlsx)),
+            "csv" => Ok(Some(DataFormat::Csv)),
+            "csv.gz" => Ok(Some(DataFormat::CsvGz)),
+            "json" => Ok(Some(DataFormat::Json)),
+            _ => Err(ReportError::Invalid("format is auto, xlsx, csv, csv.gz or json".into())),
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            DataFormat::Xlsx => "xlsx",
+            DataFormat::Csv => "csv",
+            DataFormat::CsvGz => "csv.gz",
+            DataFormat::Json => "json",
+        }
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            DataFormat::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            DataFormat::Csv => "text/csv; charset=utf-8",
+            DataFormat::CsvGz => "application/gzip",
+            DataFormat::Json => "application/json",
+        }
+    }
+}
+
+/// Row-count cutoffs: up to `xlsx_max_rows` Excel, up to `csv_max_rows` csv, beyond that csv.gz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tiers {
+    pub xlsx_max_rows: u64,
+    pub csv_max_rows: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub format: DataFormat,
+    /// The requested format, when it could not hold `rows`.
+    pub switched_from: Option<DataFormat>,
+}
+
+pub fn choose_format(requested: Option<DataFormat>, rows: u64, tiers: &Tiers) -> Choice {
+    let xlsx_cap = tiers.xlsx_max_rows.min(XLSX_SHEET_MAX_ROWS);
+    let auto = if rows <= xlsx_cap {
+        DataFormat::Xlsx
+    } else if rows <= tiers.csv_max_rows {
+        DataFormat::Csv
+    } else {
+        DataFormat::CsvGz
+    };
+    match requested {
+        Some(DataFormat::Xlsx) if rows > xlsx_cap => Choice { format: auto, switched_from: requested },
+        Some(DataFormat::Csv) if rows > tiers.csv_max_rows => Choice { format: DataFormat::CsvGz, switched_from: requested },
+        Some(format) => Choice { format, switched_from: None },
+        None => Choice { format: auto, switched_from: None },
+    }
+}
+
+/// One csv value: quoted when it holds a comma, quote or line break, or starts or ends with a space.
+pub fn csv_cell(value: &Value) -> String {
+    let text = match value {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    };
+    if text.contains([',', '"', '\n', '\r']) || text.starts_with(' ') || text.ends_with(' ') {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
+}
+
+enum Sink {
+    Csv(Vec<u8>),
+    CsvGz(GzEncoder<Vec<u8>>),
+    Json(Vec<u8>),
+    Xlsx { workbook: Workbook, sheet: Worksheet },
+}
+
+/// Writes rows as they arrive; [`RowWriter::finish`] returns the file.
+pub struct RowWriter {
+    sink: Sink,
+    columns: Vec<String>,
+    rows: u64,
+}
+
+fn io_err(e: std::io::Error) -> ReportError {
+    ReportError::Invalid(format!("export: {e}"))
+}
+
+fn xlsx_err(e: XlsxError) -> ReportError {
+    ReportError::Invalid(format!("export: {e}"))
+}
+
+fn csv_line(out: &mut impl Write, cells: impl Iterator<Item = String>) -> Result<(), ReportError> {
+    let line = cells.collect::<Vec<_>>().join(",");
+    out.write_all(line.as_bytes()).and_then(|()| out.write_all(b"\n")).map_err(io_err)
+}
+
+impl RowWriter {
+    pub fn new(format: DataFormat, columns: Vec<String>) -> Result<RowWriter, ReportError> {
+        let sink = match format {
+            DataFormat::Csv | DataFormat::CsvGz => {
+                let mut out = Vec::new();
+                out.extend_from_slice("\u{feff}".as_bytes());
+                csv_line(&mut out, columns.iter().cloned())?;
+                if format == DataFormat::Csv {
+                    Sink::Csv(out)
+                } else {
+                    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+                    gz.write_all(&out).map_err(io_err)?;
+                    Sink::CsvGz(gz)
+                }
+            }
+            DataFormat::Json => Sink::Json(b"[".to_vec()),
+            DataFormat::Xlsx => {
+                let mut workbook = Workbook::new();
+                let mut sheet = workbook.new_worksheet_with_constant_memory();
+                for (col, name) in columns.iter().enumerate() {
+                    sheet.write_string(0, xlsx_col(col)?, name).map_err(xlsx_err)?;
+                }
+                Sink::Xlsx { workbook, sheet }
+            }
+        };
+        Ok(RowWriter { sink, columns, rows: 0 })
+    }
+
+    /// Each row is an object; a missing field is an empty cell.
+    pub fn write(&mut self, rows: &[Value]) -> Result<(), ReportError> {
+        for row in rows {
+            let cell = |name: &String| row.get(name).unwrap_or(&Value::Null);
+            match &mut self.sink {
+                Sink::Csv(out) => csv_line(out, self.columns.iter().map(|c| csv_cell(cell(c))))?,
+                Sink::CsvGz(out) => csv_line(out, self.columns.iter().map(|c| csv_cell(cell(c))))?,
+                Sink::Json(out) => {
+                    if self.rows > 0 {
+                        out.push(b',');
+                    }
+                    let object: Map<String, Value> =
+                        self.columns.iter().map(|c| (c.clone(), cell(c).clone())).collect();
+                    serde_json::to_writer(&mut *out, &object).map_err(|e| ReportError::Invalid(e.to_string()))?;
+                }
+                Sink::Xlsx { sheet, .. } => {
+                    let r = u32::try_from(self.rows + 1).map_err(|_| ReportError::Invalid("too many rows for xlsx".into()))?;
+                    for (col, name) in self.columns.iter().enumerate() {
+                        let c = xlsx_col(col)?;
+                        match cell(name) {
+                            Value::Null => continue,
+                            Value::Number(n) => sheet.write_number(r, c, n.as_f64().unwrap_or_default()),
+                            Value::Bool(b) => sheet.write_boolean(r, c, *b),
+                            Value::String(s) => sheet.write_string(r, c, s),
+                            other => sheet.write_string(r, c, other.to_string()),
+                        }
+                        .map_err(xlsx_err)?;
+                    }
+                }
+            }
+            self.rows += 1;
+        }
+        Ok(())
+    }
+
+    pub fn rows(&self) -> u64 {
+        self.rows
+    }
+
+    pub fn finish(self) -> Result<Vec<u8>, ReportError> {
+        match self.sink {
+            Sink::Csv(out) => Ok(out),
+            Sink::CsvGz(gz) => gz.finish().map_err(io_err),
+            Sink::Json(mut out) => {
+                out.push(b']');
+                Ok(out)
+            }
+            Sink::Xlsx { mut workbook, sheet } => {
+                workbook.push_worksheet(sheet);
+                workbook.save_to_buffer().map_err(xlsx_err)
+            }
+        }
+    }
+}
+
+fn xlsx_col(index: usize) -> Result<u16, ReportError> {
+    u16::try_from(index).map_err(|_| ReportError::Invalid("too many columns for xlsx".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Read;
+
+    fn tiers() -> Tiers {
+        Tiers { xlsx_max_rows: 100, csv_max_rows: 1_000 }
+    }
+
+    fn written(format: DataFormat, columns: &[&str], rows: &[Value]) -> Vec<u8> {
+        let mut writer = RowWriter::new(format, columns.iter().map(|c| c.to_string()).collect()).unwrap();
+        writer.write(rows).unwrap();
+        assert_eq!(writer.rows(), rows.len() as u64);
+        writer.finish().unwrap()
+    }
+
+    #[test]
+    fn auto_climbs_the_tiers() {
+        assert_eq!(choose_format(None, 0, &tiers()).format, DataFormat::Xlsx);
+        assert_eq!(choose_format(None, 100, &tiers()).format, DataFormat::Xlsx);
+        assert_eq!(choose_format(None, 101, &tiers()).format, DataFormat::Csv);
+        assert_eq!(choose_format(None, 1_001, &tiers()).format, DataFormat::CsvGz);
+    }
+
+    #[test]
+    fn an_explicit_format_over_its_cutoff_is_switched_and_says_so() {
+        let c = choose_format(Some(DataFormat::Xlsx), 500, &tiers());
+        assert_eq!((c.format, c.switched_from), (DataFormat::Csv, Some(DataFormat::Xlsx)));
+        let c = choose_format(Some(DataFormat::Csv), 5_000, &tiers());
+        assert_eq!((c.format, c.switched_from), (DataFormat::CsvGz, Some(DataFormat::Csv)));
+        let big = Tiers { xlsx_max_rows: 5_000_000, csv_max_rows: 9_000_000 };
+        assert_eq!(choose_format(Some(DataFormat::Xlsx), 2_000_000, &big).format, DataFormat::Csv);
+        assert_eq!(choose_format(Some(DataFormat::Json), 5_000, &tiers()).switched_from, None);
+    }
+
+    #[test]
+    fn parse_knows_auto_and_rejects_unknown() {
+        assert_eq!(DataFormat::parse("auto").unwrap(), None);
+        assert_eq!(DataFormat::parse("excel").unwrap(), Some(DataFormat::Xlsx));
+        assert_eq!(DataFormat::parse("csv.gz").unwrap(), Some(DataFormat::CsvGz));
+        assert!(DataFormat::parse("pdf").is_err());
+    }
+
+    #[test]
+    fn an_empty_export_is_a_header_only_file() {
+        assert_eq!(written(DataFormat::Csv, &["a", "b"], &[]), "\u{feff}a,b\n".as_bytes());
+        assert_eq!(written(DataFormat::Json, &["a", "b"], &[]), b"[]");
+        assert!(written(DataFormat::Xlsx, &["a", "b"], &[]).starts_with(b"PK"));
+    }
+
+    #[test]
+    fn csv_gz_is_the_csv_bytes_compressed() {
+        let rows = [
+            json!({ "a": "a,b", "b": "say \"x\"" }),
+            json!({ "a": "line\nbreak", "b": "😀" }),
+            json!({ "a": "مرحبا", "b": 3.5 }),
+            json!({ "b": null }),
+        ];
+        let csv = written(DataFormat::Csv, &["a", "b"], &rows);
+        assert_eq!(
+            String::from_utf8(csv.clone()).unwrap(),
+            "\u{feff}a,b\n\"a,b\",\"say \"\"x\"\"\"\n\"line\nbreak\",😀\nمرحبا,3.5\n,\n"
+        );
+        let mut unzipped = Vec::new();
+        flate2::read::GzDecoder::new(&written(DataFormat::CsvGz, &["a", "b"], &rows)[..])
+            .read_to_end(&mut unzipped)
+            .unwrap();
+        assert_eq!(unzipped, csv);
+    }
+
+    #[test]
+    fn json_round_trips_unicode_and_keeps_only_the_columns() {
+        let rows = [json!({ "a": "😀 مرحبا", "b": 1, "secret": "x" }), json!({ "a": null, "b": true })];
+        let back: Value = serde_json::from_slice(&written(DataFormat::Json, &["a", "b"], &rows)).unwrap();
+        assert_eq!(back, json!([{ "a": "😀 مرحبا", "b": 1 }, { "a": null, "b": true }]));
+    }
+
+    #[test]
+    fn xlsx_writes_formula_looking_text_as_text() {
+        let bytes = written(DataFormat::Xlsx, &["a", "n"], &[json!({ "a": "=1+1", "n": 2 })]);
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut sheet = String::new();
+        zip.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut sheet).unwrap();
+        assert!(!sheet.contains("<f>"), "{sheet}");
+        assert!(sheet.contains("=1+1"), "{sheet}");
+        assert!(sheet.contains("<v>2</v>"), "{sheet}");
+    }
+
+    #[test]
+    fn cells_are_quoted_when_they_need_it() {
+        assert_eq!(csv_cell(&json!("plain")), "plain");
+        assert_eq!(csv_cell(&json!("a,b")), "\"a,b\"");
+        assert_eq!(csv_cell(&json!("say \"x\"")), "\"say \"\"x\"\"\"");
+        assert_eq!(csv_cell(&json!(null)), "");
+        assert_eq!(csv_cell(&json!(true)), "true");
+        assert_eq!(csv_cell(&json!(3.5)), "3.5");
+        assert_eq!(csv_cell(&json!({ "a": 1 })), "\"{\"\"a\"\":1}\"");
+    }
+}
