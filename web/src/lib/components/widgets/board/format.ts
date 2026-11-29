@@ -74,7 +74,7 @@ export function niceScale(
 	return { min: start, max: end, ticks: out };
 }
 
-/** The colour of the i-th series: the theme's five, then lighter mixes of them. */
+/** The colour of the i-th series: cycles the theme's eight chart colours. */
 export function seriesColor(index: number): string {
 	return `var(--chart-${(index % 8) + 1})`;
 }

@@ -236,12 +236,12 @@ export default defineConfig({
 						{
 							patterns: [
 								{
-									group: ['carbon-icons-svelte', 'carbon-icons-svelte/*'],
+									group: ['carbon-icons-svelte', 'carbon-icons-svelte/**'],
 									message:
 										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
 								},
 								{
-									group: ['layerchart', 'layerchart/*', '@carbon/charts*', 'd3-*'],
+									group: ['layerchart', 'layerchart/**', '@carbon/charts*', 'd3-*'],
 									message:
 										'Draw charts with <ChartView card={…} /> from $lib/components/ui/chart; add new kinds to its registry.'
 								}
@@ -268,7 +268,7 @@ export default defineConfig({
 						{
 							patterns: [
 								{
-									group: ['carbon-icons-svelte', 'carbon-icons-svelte/*'],
+									group: ['carbon-icons-svelte', 'carbon-icons-svelte/**'],
 									message:
 										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
 								}
@@ -314,6 +314,9 @@ export default defineConfig({
 		sveltekit(),
 		paraglideVitePlugin({ project: './project.inlang', outdir: './src/lib/paraglide' })
 	]),
+	// Pre-bundling layerchart gives it a second Svelte runtime, and its charts then fail with
+	// `effect_orphan`.
+	optimizeDeps: { exclude: ['layerchart'] },
 	server: {
 		proxy: {
 			'/api': {

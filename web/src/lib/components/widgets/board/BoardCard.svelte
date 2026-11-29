@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { BoardItem, BubbleCard, Card, SankeyCard, SeriesCard } from './types';
+	import type { BoardItem, BubbleCard, Card, SankeyCard } from './types';
+	import { ChartView } from '$lib/components/ui/chart';
 	import NumberCardView from './NumberCardView.svelte';
-	import SeriesChartView from './SeriesChartView.svelte';
 	import TableCardView from './TableCardView.svelte';
 	import PivotCardView from './PivotCardView.svelte';
 	import FunnelCardView from './FunnelCardView.svelte';
@@ -80,6 +80,6 @@
 	{:else if card.kind === 'text'}
 		<p class="text-sm whitespace-pre-line text-muted-foreground">{card.text}</p>
 	{:else}
-		<SeriesChartView card={card as SeriesCard} onsegment={drill} />
+		<ChartView {card} onsegment={drill} />
 	{/if}
 </section>

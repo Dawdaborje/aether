@@ -44,6 +44,8 @@ export interface CardBase {
 	lower_is_better?: boolean;
 	/** A line over a bar, line or area chart, worked out in the browser from its first series. */
 	guide?: 'average' | 'median' | 'trend' | null;
+	/** Draw with this library instead of the kind's default, where the registry allows it. */
+	renderer?: 'layerchart' | 'carbon' | null;
 	meta?: {
 		source?: string;
 		applied?: string[];
