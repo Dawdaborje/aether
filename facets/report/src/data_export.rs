@@ -21,10 +21,13 @@ pub const XLSX_SHEET_MAX_ROWS: u64 = 1_048_575;
 pub const DEFAULT_XLSX_MAX_ROWS: u64 = 250_000;
 /// Largest row count whose csv stays within 256 MB.
 pub const DEFAULT_CSV_MAX_ROWS: u64 = 1_570_000;
-/// Largest row count exported within 5 s, so it can run while the caller waits.
-pub const DEFAULT_SYNC_MAX_ROWS: u64 = 100_000;
+/// Largest row count exported end to end (database reads included) within 5 s, so it can run while
+/// the caller waits.
+pub const DEFAULT_SYNC_MAX_ROWS: u64 = 10_000;
 /// Most rows one export may hold, whatever the format.
 pub const DEFAULT_MAX_ROWS: u64 = 10_000_000;
+/// Most megabytes one export file may reach while it is written (`export.max_mb`).
+pub const DEFAULT_MAX_MB: u64 = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataFormat {
@@ -207,6 +210,16 @@ impl RowWriter {
         self.rows
     }
 
+    /// Bytes of the file held so far (compressed for csv.gz). Always 0 for xlsx, whose rows go to a
+    /// temporary file until [`RowWriter::finish`]; its row cutoff bounds it instead.
+    pub fn bytes(&self) -> u64 {
+        match &self.sink {
+            Sink::Csv(out) | Sink::Json(out) => out.len() as u64,
+            Sink::CsvGz(gz) => gz.get_ref().len() as u64,
+            Sink::Xlsx { .. } => 0,
+        }
+    }
+
     pub fn finish(self) -> Result<Vec<u8>, ReportError> {
         match self.sink {
             Sink::Csv(out) => Ok(out),
@@ -314,6 +327,23 @@ mod tests {
         assert!(!sheet.contains("<f>"), "{sheet}");
         assert!(sheet.contains("=1+1"), "{sheet}");
         assert!(sheet.contains("<v>2</v>"), "{sheet}");
+    }
+
+    #[test]
+    fn bytes_counts_the_file_written_so_far() {
+        let rows = [json!({ "a": "x", "b": 1 }), json!({ "a": "y", "b": 2 })];
+        for format in [DataFormat::Csv, DataFormat::CsvGz, DataFormat::Json] {
+            let mut writer = RowWriter::new(format, vec!["a".into(), "b".into()]).unwrap();
+            let header = writer.bytes();
+            writer.write(&rows).unwrap();
+            let so_far = writer.bytes();
+            let file = writer.finish().unwrap().len() as u64;
+            assert!(so_far <= file, "{format:?}: {so_far} > {file}");
+            if format != DataFormat::CsvGz {
+                assert!(so_far > header, "{format:?}");
+                assert!(file - so_far <= 1, "{format:?}: only the closing bracket is left");
+            }
+        }
     }
 
     #[test]

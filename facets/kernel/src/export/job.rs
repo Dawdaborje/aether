@@ -50,7 +50,8 @@ fn plan_from(value: &Value) -> Option<ExportPlan> {
 }
 
 /// Make the job row; with `status == "queued"` also queue the background run. Returns its id.
-pub async fn create(db: &Db, plugin: &str, user: &str, plan: &ExportPlan, status: &str, callback: Option<Value>) -> Result<String, surrealdb::Error> {
+/// If the run cannot be queued, the row is marked failed with the reason and the error returned.
+pub async fn create(db: &Db, plugin: &str, user: &str, plan: &ExportPlan, status: &str, callback: Option<Value>) -> Result<String, HostError> {
     let mut response = db
         .query(format!(
             "CREATE export_jobs SET ulid = rand::ulid(), plugin = $plugin, model = $model, user = $user, plan = $plan, \
@@ -68,15 +69,25 @@ pub async fn create(db: &Db, plugin: &str, user: &str, plan: &ExportPlan, status
     let made: Vec<Value> = response.take(0)?;
     let ulid = made.first().and_then(|r| r.get("ulid")).and_then(Value::as_str).unwrap_or_default().to_string();
     if status == "queued" {
-        let mut job = NewJob::new(KIND, QUEUE);
-        job.payload = Some(json!({ "job": ulid }));
-        job.max_attempts = 3;
-        job.enqueued_by = Some("system:export".into());
-        if let Err(error) = queue::enqueue(db, job).await {
-            log::warn!("an export could not be queued: {error}");
+        if let Err(error) = enqueue(db, &ulid, 0).await {
+            let message = format!("the export could not be queued: {error}");
+            fail(db, &ulid, &message).await?;
+            return Err(HostError::Message(message));
         }
     }
     Ok(ulid)
+}
+
+/// Queue the background run of job `ulid`, to start in `delay_secs` seconds.
+pub async fn enqueue(db: &Db, ulid: &str, delay_secs: i64) -> Result<(), queue::QueueError> {
+    let mut job = NewJob::new(KIND, QUEUE);
+    job.payload = Some(json!({ "job": ulid }));
+    job.max_attempts = 3;
+    if delay_secs > 0 {
+        job.run_at = Utc::now() + chrono::Duration::seconds(delay_secs);
+    }
+    job.enqueued_by = Some("system:export".into());
+    queue::enqueue(db, job).await.map(|_| ())
 }
 
 /// The stored job, as JSON, or `None`.
@@ -132,11 +143,12 @@ pub async fn execute(reader: &PluginHostContext, row: &Value) -> Result<WrittenE
     Ok(written)
 }
 
-/// Delete the jobs past their expiry and their files. Failures are logged, never returned: a file that
-/// could not be deleted keeps its row, so the next purge tries again.
+/// Delete the finished (`done` or `failed`) jobs past their expiry and their files; a queued or
+/// running job is never deleted under its run. Failures are logged, never returned: a
+/// file that could not be deleted keeps its row, so the next purge tries again.
 pub async fn purge_expired(db: &Db, media: &dyn MediaBackend) {
     let found = db
-        .query("SELECT ulid, plugin, storage_key FROM export_jobs WHERE expires_at < time::now() LIMIT 100;")
+        .query("SELECT ulid, plugin, storage_key FROM export_jobs WHERE expires_at < time::now() AND status IN ['done', 'failed'] LIMIT 100;")
         .await
         .and_then(|response| response.check())
         .and_then(|mut response| response.take::<Vec<Value>>(0));

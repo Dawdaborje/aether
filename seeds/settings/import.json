@@ -67,9 +67,17 @@
           "id": "export_sync_max_rows",
           "label": "Most records in an export written while the person waits",
           "s_key": "export.sync_max_rows",
-          "s_value": 100000,
-          "description": "A person's export with more records runs in the background, and they are notified when the file is ready.",
+          "s_value": 10000,
+          "description": "A person's export with more records runs in the background, and they are notified when the file is ready. An export not started by a person is refused above it.",
           "long_description": "Organizations can override the global default."
+        },
+        {
+          "id": "export_max_mb",
+          "label": "Largest export file in megabytes",
+          "s_key": "export.max_mb",
+          "s_value": 512,
+          "description": "An export whose file grows past this size while it is written is stopped; narrow the filter or choose fewer fields.",
+          "long_description": "Excel files are bounded by the Excel row limit instead. Organizations can override the global default."
         }
       ]
     }

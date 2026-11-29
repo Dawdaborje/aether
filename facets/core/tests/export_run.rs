@@ -27,6 +27,8 @@ const NAMESPACE: &str = "aether_export_run_test";
 
 /// Databases are made one at a time within this test binary (see `data_models.rs`).
 static SETUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The tests that hold or use the process-wide export permits run one at a time.
+static PERMITS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct World {
     session: Arc<Surreal<Client>>,
@@ -156,6 +158,32 @@ impl World {
         reader.granted_capabilities.insert("db::query".into());
         aether_core::export::job::execute(&reader, &row).await?;
         Ok(ulid)
+    }
+
+    /// The app state the scheduler's `run` gets, over this test database (see `scheduler.rs`).
+    async fn app_state(&self) -> Result<(aether_core::state::AppState, tempfile::TempDir), Box<dyn std::error::Error>> {
+        let root = (*self.session).clone();
+        {
+            let _one_at_a_time = SETUP.lock().await;
+            aether_orm::migrate_core(&root, NAMESPACE, "core").await?;
+        }
+        let dir = tempfile::tempdir()?;
+        let mut config = aether_core::config_manager::models::AetherConfig::default();
+        config.app_dir = dir.path().to_path_buf();
+        config.media = aether_core::config_manager::models::MediaConfig::default_for(dir.path());
+        config.security.secret_key = Some("a long test secret key for export runs 123456".into());
+        let state = aether_core::state::AppState::new(root, config, NAMESPACE, "core", None).await?;
+        Ok((state, dir))
+    }
+
+    /// The queued export job, taken off the queue as a worker would.
+    async fn claim_export(&self) -> Result<queue::Job, Box<dyn std::error::Error>> {
+        let taken = queue::claim(&self.session, "test", &[], 5, 60).await?;
+        Ok(taken.into_iter().find(|j| j.kind == aether_core::export::job::KIND).ok_or("no export queued")?)
+    }
+
+    async fn row(&self, ulid: &str) -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(aether_core::export::job::find(&self.session, ulid).await?.ok_or("no job row")?)
     }
 
     fn field(&self, name: &str) -> String {
@@ -384,5 +412,122 @@ async fn expired_jobs_are_purged() -> TestResult {
     world.export(json!({ "model": "invoice", "preview": true })).await?;
     assert!(aether_core::export::job::find(&world.session, ulid).await?.is_none(), "the row is deleted");
     assert!(world.file(&answer).await.is_err(), "and its file");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_background_export_past_its_deadline_fails_and_says_why() -> TestResult {
+    let Some(world) = World::new("deadline", 120).await? else {
+        return Ok(());
+    };
+    world.set("export.sync_max_rows", json!(10)).await?;
+    let ulid = world.export(json!({ "model": "invoice" })).await?["job"].as_str().ok_or("no job")?.to_string();
+    let (state, _dir) = world.app_state().await?;
+    let job = world.claim_export().await?;
+    let _permits = PERMITS.lock().await;
+    aether_core::export::job::run_within(&state, &world.org, &job, std::time::Duration::ZERO)
+        .await
+        .map_err(|(message, _)| message)?;
+    let row = world.row(&ulid).await?;
+    assert_eq!(row["status"], "failed", "{row}");
+    assert_eq!(row["error"], "too large to export within 0 s; narrow the filter");
+    Ok(())
+}
+
+#[test]
+fn the_export_deadline_leaves_room_before_the_scheduler_limit() {
+    use aether_core::export::job::deadline;
+    assert_eq!(deadline(120).as_secs(), 105);
+    assert_eq!(deadline(20).as_secs(), 10, "never under 10 s");
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_background_export_waits_when_two_are_running() -> TestResult {
+    let Some(world) = World::new("busy", 120).await? else {
+        return Ok(());
+    };
+    world.set("export.sync_max_rows", json!(10)).await?;
+    let ulid = world.export(json!({ "model": "invoice" })).await?["job"].as_str().ok_or("no job")?.to_string();
+    let (state, _dir) = world.app_state().await?;
+    let job = world.claim_export().await?;
+    let _permits = PERMITS.lock().await;
+    let held = aether_core::export::job::RUNNING.acquire_many(aether_core::export::job::MAX_RUNNING as u32).await?;
+    aether_core::export::job::run(&state, &world.org, &job).await.map_err(|(message, _)| message)?;
+    drop(held);
+    assert_eq!(world.row(&ulid).await?["status"], "queued");
+    let mut response = world
+        .session
+        .query("SELECT VALUE payload.job FROM jobs WHERE kind = 'export' AND state = 'queued' AND run_at > time::now() + 20s;")
+        .await?
+        .check()?;
+    let later: Vec<Value> = response.take(0)?;
+    assert_eq!(later, vec![json!(ulid)], "the same export is queued again, about 30 s later");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_failed_enqueue_fails_the_job_row() -> TestResult {
+    let Some(world) = World::new("noqueue", 120).await? else {
+        return Ok(());
+    };
+    world.set("export.sync_max_rows", json!(10)).await?;
+    world.session.query("DEFINE EVENT OVERWRITE refuse ON jobs WHEN $event = 'CREATE' THEN { THROW 'the queue is closed' };").await?.check()?;
+    let error = world.export(json!({ "model": "invoice" })).await.err().ok_or("the export was queued")?.to_string();
+    assert!(error.contains("the export could not be queued"), "{error}");
+    let mut response = world.session.query("SELECT status, error FROM export_jobs;").await?.check()?;
+    let rows: Vec<Value> = response.take(0)?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["status"], "failed", "{rows:?}");
+    assert!(rows[0]["error"].as_str().is_some_and(|e| e.starts_with("the export could not be queued")), "{rows:?}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn an_export_past_max_mb_is_stopped() -> TestResult {
+    let Some(world) = World::new("megabytes", 120).await? else {
+        return Ok(());
+    };
+    world.set("export.max_mb", json!(0)).await?;
+    let error = world.export(json!({ "model": "invoice" })).await.err().ok_or("the export was written")?.to_string();
+    assert!(error.contains("the export is larger than 0 MB; narrow the filter or choose fewer fields"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn json_is_refused_above_the_csv_tier() -> TestResult {
+    let Some(world) = World::new("json", 120).await? else {
+        return Ok(());
+    };
+    world.set("export.csv_max_rows", json!(100)).await?;
+    let error = world.export(json!({ "model": "invoice", "format": "json" })).await.err().ok_or("json was written")?.to_string();
+    assert!(error.contains("json exports are limited to 100 rows; use csv or csv.gz"), "{error}");
+    assert!(world.export(json!({ "model": "invoice", "format": "json", "filter": { "amount": { "lte": 100 } } })).await.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn an_export_not_started_by_a_person_is_refused_above_the_sync_limit() -> TestResult {
+    let Some(world) = World::new("system", 120).await? else {
+        return Ok(());
+    };
+    world.set("export.sync_max_rows", json!(10)).await?;
+    let mut ctx = world.ctx();
+    ctx.audit.actor = Actor::System("system:scheduler".into());
+    let error = kernel_command(&ctx, "export::run", json!({ "model": "invoice" })).await.err().ok_or("the export ran")?.to_string();
+    assert!(
+        error.contains("more than 10 records match; an export that is not started by a person can write at most 10 rows; narrow the filter"),
+        "{error}"
+    );
+    ctx.audit.actor = Actor::Anonymous;
+    let small = kernel_command(&ctx, "export::run", json!({ "model": "invoice", "filter": { "amount": { "lte": 10 } } })).await?["data"].clone();
+    assert_eq!(small["rows"], 10);
+    assert!(small.get("job").is_none() && small.get("download").is_none(), "no link nobody can follow: {small}");
+    assert!(small["storage_key"].is_string());
     Ok(())
 }

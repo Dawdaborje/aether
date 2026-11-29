@@ -3,6 +3,14 @@
 //!
 //! shortcut: one run per job, no slices or checkpoint (writers cannot resume); add slicing if exports
 //! regularly exceed the scheduler's job time limit.
+//!
+//! A run has its own [`deadline`], shorter than the scheduler's time limit, so an export that takes too
+//! long is marked failed and the person told, instead of being cut off without a word. At most
+//! [`MAX_RUNNING`] exports run at once in a process; another waits [`BUSY_DELAY_SECS`] and tries again.
+
+use std::time::Duration;
+
+use tokio::sync::Semaphore;
 
 pub use aether_kernel::export::job::*;
 
@@ -14,8 +22,26 @@ use crate::state::{AppState, Db};
 
 pub type Failure = (String, bool);
 
+/// Background exports running at once in this process; each holds its file in memory.
+pub const MAX_RUNNING: usize = 2;
+/// Places for running exports; tests may hold them.
+pub static RUNNING: Semaphore = Semaphore::const_new(MAX_RUNNING);
+/// How long an export waits when [`MAX_RUNNING`] are running.
+pub const BUSY_DELAY_SECS: i64 = 30;
+
+/// How long one run may write: the scheduler's lease less a margin, so the run is closed before the
+/// scheduler's own time limit (`lease_secs - 5`) drops it. At least 10 s.
+pub fn deadline(lease_secs: i64) -> Duration {
+    Duration::from_secs(u64::try_from(lease_secs - 15).unwrap_or(0).max(10))
+}
+
 /// Run a queued export.
 pub async fn run(state: &AppState, org_db: &str, job: &Job) -> Result<(), Failure> {
+    run_within(state, org_db, job, deadline(state.config.scheduler.lease_secs)).await
+}
+
+/// [`run`], writing for at most `limit`.
+pub async fn run_within(state: &AppState, org_db: &str, job: &Job, limit: Duration) -> Result<(), Failure> {
     let payload = job.payload.clone().unwrap_or(Value::Null);
     let ulid = payload["job"].as_str().ok_or(("the job names no export".to_string(), true))?.to_string();
     let db = state.org(org_db).await.map_err(|e| (format!("the database: {e}"), false))?;
@@ -25,11 +51,22 @@ pub async fn run(state: &AppState, org_db: &str, job: &Job) -> Result<(), Failur
     if !matches!(row["status"].as_str(), Some("queued" | "running")) {
         return Ok(());
     }
+    let Ok(_place) = RUNNING.try_acquire() else {
+        // Not an attempt: the same export is queued again for later.
+        return enqueue(&db, &ulid, BUSY_DELAY_SECS).await.map_err(|e| (format!("the export could not be queued again: {e}"), false));
+    };
     let user = row["user"].as_str().unwrap_or_default().to_string();
-    match write(state, org_db, &row).await {
+    let written = tokio::time::timeout(limit, write(state, org_db, &row))
+        .await
+        .unwrap_or_else(|_| Err((format!("too large to export within {} s; narrow the filter", limit.as_secs()), true)));
+    match written {
         Ok(()) => {
             let done = find(&db, &ulid).await.ok().flatten().unwrap_or(Value::Null);
-            let body = format!("{} rows, {}", done["rows"].as_u64().unwrap_or(0), done["format"].as_str().unwrap_or_default().to_uppercase());
+            let body = format!(
+                "{} rows, {}. Rows changed while it ran may or may not be included.",
+                done["rows"].as_u64().unwrap_or(0),
+                done["format"].as_str().unwrap_or_default().to_uppercase()
+            );
             tell(state, org_db, &user, Level::Info, "Your export is ready", body, Some(download_link(&ulid))).await;
             call_back(state, &db, org_db, &ulid).await;
             Ok(())

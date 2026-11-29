@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 
 use aether_report::data_export::{
-    Choice, DEFAULT_CSV_MAX_ROWS, DEFAULT_MAX_ROWS, DEFAULT_SYNC_MAX_ROWS, DEFAULT_XLSX_MAX_ROWS, DataFormat, RowWriter, Tiers, choose_format,
+    Choice, DEFAULT_CSV_MAX_ROWS, DEFAULT_MAX_MB, DEFAULT_MAX_ROWS, DEFAULT_SYNC_MAX_ROWS, DEFAULT_XLSX_MAX_ROWS, DataFormat, RowWriter, Tiers, choose_format,
 };
 use aether_storage::{MediaKey, StorageError};
 use bytes::Bytes;
@@ -389,6 +389,7 @@ pub async fn write_export(reader: &PluginHostContext, plan: &ExportPlan) -> Resu
 pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportPlan, max: u64) -> Result<WrittenExport, HostError> {
     let format = plan.choice.format;
     let mut writer = RowWriter::new(format, plan.columns.clone()).map_err(|e| fail(e.to_string()))?;
+    let max_mb = setting(&super::settings_read::effective_settings(reader, &["export.max_mb"]).await, "export.max_mb", DEFAULT_MAX_MB);
     let mut after: Option<String> = None;
     loop {
         let filter = page_filter(&plan.filter, after.as_deref());
@@ -396,6 +397,9 @@ pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportP
         writer.write(&page).map_err(|e| fail(e.to_string()))?;
         if writer.rows() > max {
             return Err(fail(format!("more than {max} records match; narrow the filter")));
+        }
+        if writer.bytes() > max_mb.saturating_mul(1024 * 1024) {
+            return Err(fail(format!("the export is larger than {max_mb} MB; narrow the filter or choose fewer fields")));
         }
         let done = page.len() < EXPORT_PAGE as usize;
         after = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
@@ -495,6 +499,11 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
     if count > max {
         return Err(fail(format!("more than {max} records match; narrow the filter")));
     }
+    // json keeps exact values, so it is refused rather than switched to another format.
+    if requested == Some(DataFormat::Json) && count > tiers.csv_max_rows {
+        let limit = tiers.csv_max_rows;
+        return Err(fail(format!("json exports are limited to {limit} rows; use csv or csv.gz")));
+    }
     let plan = ExportPlan {
         columns: req.include_id.then(|| "id".to_string()).into_iter().chain(names).collect(),
         choice: choose_format(requested, count, &tiers),
@@ -509,6 +518,11 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
         (crate::access::audit::Actor::User(_), Some(id)) => Some(id.to_string()),
         _ => None,
     };
+    if count > sync_max && person.is_none() {
+        return Err(fail(format!(
+            "more than {sync_max} records match; an export that is not started by a person can write at most {sync_max} rows; narrow the filter"
+        )));
+    }
     if let Some(user) = person.as_deref().filter(|_| count > sync_max) {
         let callback = req.on_done.as_ref().map(|function| json!({ "plugin": ctx.plugin_name, "function": function, "ref": req.reference }));
         let ulid = crate::export::job::create(&ctx.db, &ctx.plugin_name, user, &plan, "queued", callback).await?;
@@ -527,7 +541,7 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
     let owner = ctx.audit.actor.id().unwrap_or_default();
     let ulid = crate::export::job::create(&ctx.db, &ctx.plugin_name, owner, &plan, "done", None).await?;
     crate::export::job::finish(&ctx.db, &ulid, &written).await?;
-    Ok(json!({ "ok": true, "data": {
+    let mut data = json!({
         "job": ulid,
         "download": crate::export::job::download_link(&ulid),
         "storage_key": written.storage_key,
@@ -535,7 +549,15 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
         "bytes": written.bytes,
         "format": plan.choice.format.extension(),
         "switched_from": plan.choice.switched_from.map(DataFormat::extension),
-    } }))
+    });
+    // Nobody can download a job without an owner, so no link to it is given.
+    if owner.is_empty() {
+        if let Some(fields) = data.as_object_mut() {
+            fields.remove("job");
+            fields.remove("download");
+        }
+    }
+    Ok(json!({ "ok": true, "data": data }))
 }
 
 /// `export::status`: an export this plugin wrote for the person asking. Anyone else's job, an unknown

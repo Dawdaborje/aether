@@ -17,6 +17,8 @@ use axum::{
 use aether_core::export::job::{can_download, download_headers, find};
 use aether_core::state::AppState;
 use aether_storage::{MediaKey, StorageError};
+use chrono::{DateTime, Utc};
+use serde_json::Value;
 
 use crate::ui_member::{database_error, failure, member};
 
@@ -45,13 +47,7 @@ async fn download(
         Ok(None) => return not_found(),
         Err(error) => return database_error("export download", error),
     };
-    let now = chrono::Utc::now();
-    // `member.user_id` and the job's `user` (the caller's `Actor::User` id) are both `table:key`.
-    if !can_download(&row, &member.user_id, now) {
-        return not_found();
-    }
-    let (plugin, key) = (row["plugin"].as_str().unwrap_or_default(), row["storage_key"].as_str().unwrap_or_default());
-    let Ok(full) = MediaKey::parse(&format!("plugins/{plugin}/{key}")) else {
+    let Some((full, content_type, disposition)) = decide(&row, &member.user_id, chrono::Utc::now()) else {
         return not_found();
     };
     let media = match state.org_media(&member.org_db) {
@@ -61,6 +57,7 @@ async fn download(
             return failure(StatusCode::SERVICE_UNAVAILABLE, "storage is unavailable");
         }
     };
+    // shortcut: whole-file get, stream when aether_storage gets a streaming get
     let bytes = match media.get(&full).await {
         Ok(bytes) => bytes,
         Err(StorageError::NotFound(_)) => return not_found(),
@@ -69,15 +66,50 @@ async fn download(
             return failure(StatusCode::SERVICE_UNAVAILABLE, "storage is unavailable");
         }
     };
-    let (content_type, filename) = download_headers(&row, now);
-    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")).unwrap_or(HeaderValue::from_static("attachment"));
     (
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (header::CONTENT_DISPOSITION, disposition),
+            (header::CONTENT_DISPOSITION, HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment"))),
             (header::CACHE_CONTROL, HeaderValue::from_static("private, no-store")),
         ],
         bytes,
     )
         .into_response()
+}
+
+/// What `user` gets for the job `row` at `now`: the file's key, `Content-Type` and
+/// `Content-Disposition`, or `None` for the 404. `user` and the job's `user` (the caller's
+/// `Actor::User` id) are both `table:key`.
+fn decide(row: &Value, user: &str, now: DateTime<Utc>) -> Option<(MediaKey, &'static str, String)> {
+    if !can_download(row, user, now) {
+        return None;
+    }
+    let (plugin, key) = (row["plugin"].as_str().unwrap_or_default(), row["storage_key"].as_str().unwrap_or_default());
+    let full = MediaKey::parse(&format!("plugins/{plugin}/{key}")).ok()?;
+    let (content_type, filename) = download_headers(row, now);
+    Some((full, content_type, format!("attachment; filename=\"{filename}\"")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn job(expires: DateTime<Utc>) -> Value {
+        json!({
+            "user": "users:u1", "plugin": "notes", "status": "done", "model": "invoice", "format": "csv",
+            "storage_key": "exports/invoice-1.csv", "expires_at": expires.to_rfc3339(),
+        })
+    }
+
+    #[test]
+    fn only_the_owner_gets_the_file_before_it_expires() {
+        let now = Utc::now();
+        let (key, content_type, disposition) = decide(&job(now + chrono::Duration::hours(1)), "users:u1", now).expect("the owner gets it");
+        assert_eq!(key.to_string(), "plugins/notes/exports/invoice-1.csv");
+        assert_eq!(content_type, "text/csv; charset=utf-8");
+        assert_eq!(disposition, format!("attachment; filename=\"invoice-{}.csv\"", now.format("%Y-%m-%d")));
+        assert!(decide(&job(now + chrono::Duration::hours(1)), "users:u2", now).is_none(), "another member: 404");
+        assert!(decide(&job(now - chrono::Duration::seconds(1)), "users:u1", now).is_none(), "expired: 404");
+    }
 }

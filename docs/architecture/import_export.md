@@ -37,25 +37,33 @@ Only the person who started it can read its status and report or undo it (`impor
 
 **Formats.** `format` is `csv` (the default, UTF-8 with a BOM, so spreadsheets open it correctly), `xlsx`, `csv.gz`, `json` or `auto`. `auto` picks by the row count (see *Export size tiers*): xlsx up to `export.xlsx_max_rows`, csv up to `export.csv_max_rows`, csv.gz beyond. An explicit format that cannot hold that many rows is switched: `xlsx` above `export.xlsx_max_rows` (or the 1 048 575 rows of one sheet) becomes what `auto` would pick, `csv` above `export.csv_max_rows` becomes `csv.gz`; the answer then names the asked-for format in `switched_from` (otherwise `null`). `json` and `csv.gz` are never switched.
 
-**Counting first.** The kernel counts the matching records before writing anything. More than `export.max_rows` is refused with "more than <n> records match; narrow the filter"; a background export that passes the limit while writing (records added meanwhile) fails with the same message.
+**Counting first.** The kernel counts the matching records before writing anything. More than `export.max_rows` is refused with "more than <n> records match; narrow the filter"; a background export that passes the limit while writing (records added meanwhile) fails with the same message. A `json` export of more than `export.csv_max_rows` records is refused with "json exports are limited to <n> rows; use csv or csv.gz" (json keeps exact values, so it is not switched to another format). While the file is written, an export whose file passes `export.max_mb` megabytes stops with "the export is larger than <n> MB; narrow the filter or choose fewer fields" (xlsx is not measured this way; its row cutoff bounds it).
 
 **Preview.** With `preview: true` nothing is written. The answer is `{ preview: true, count, format, switched_from, rows, totals }`: the first 50 records (in the export's columns), the count, the format the export would use, and `totals`, the sum of every int, float and decimal column over the whole matching set. A column the caller may not read is left out of the totals, as a read leaves it out of the rows.
 
-**Written now.** At or below `export.sync_max_rows`, or when the caller is not a signed-in person (a visitor, or the kernel running a scheduled job), the file is written while the caller waits. The answer is `{ storage_key, rows, bytes, format, switched_from, job, download }`; read the file with `storage::read(storage_key)`, or send the person to `download`. `download` and `export::status` work only for the signed-in person who asked; for a visitor or a scheduled job they answer not found.
+**Written now.** At or below `export.sync_max_rows` the file is written while the caller waits. The answer is `{ storage_key, rows, bytes, format, switched_from, job, download }`; read the file with `storage::read(storage_key)`, or send the person to `download`. `download` and `export::status` work only for the signed-in person who asked; for a visitor or a scheduled job they answer not found. An anonymous caller has no owner to download it, so its answer leaves out `job` and `download`.
 
-**In the background.** Above `export.sync_max_rows`, for a signed-in person, the export becomes a job and the answer is `{ job, status: "queued", count, format, switched_from }`. The job is a scheduler job of kind `export` on the queue `export` (up to 3 attempts when the database or storage fails). It writes the file **as the person who asked**, through their record and field rules. When it ends, that person gets a notification, "Your export is ready" (the row count and format, linking to the download) or "Your export failed" (the error), and the function named by `on_done` is called with `{ event: "export.done", job, status, model, format, rows, bytes, storage_key, download, error, ref }`, as for `import::start`.
+**Not a person.** A caller that is not a signed-in person (the kernel running a scheduled job, a visitor, an anonymous caller) cannot have a background export. Above `export.sync_max_rows` it is refused with "more than <n> records match; an export that is not started by a person can write at most <n> rows; narrow the filter".
+
+**In the background.** Above `export.sync_max_rows`, for a signed-in person, the export becomes a job and the answer is `{ job, status: "queued", count, format, switched_from }`. The job is a scheduler job of kind `export` on the queue `export` (up to 3 attempts when the database or storage fails). It writes the file **as the person who asked**, through their record and field rules. When it ends, that person gets a notification, "Your export is ready" (the row count and format, "Rows changed while it ran may or may not be included.", linking to the download) or "Your export failed" (the error), and the function named by `on_done` is called with `{ event: "export.done", job, status, model, format, rows, bytes, storage_key, download, error, ref }`, as for `import::start`.
+
+Above `export.sync_max_rows` a person's export therefore answers `{ job, status: "queued", … }` with no `storage_key`, `rows` or `bytes`; a caller written for the earlier answer reads them from `export::status` once it is `done`. If the job cannot be queued, the job is marked `failed` with the reason and `export::run` returns the error.
+
+A run may write for the scheduler's `lease_secs` less 15 seconds (105 s with the default 120 s lease, at least 10 s; on the machine below that is about 150 000 rows, see *End to end*), so it ends before the scheduler's own time limit (`lease_secs` less 5) cuts it off. An export that is not written by then fails, without another attempt, with "too large to export within <n> s; narrow the filter", and the person and `on_done` are told as for any failure. At most 2 background exports run at once in one process, since each holds its file in memory; another export found waiting is queued again 30 s later, without using an attempt.
 
 **Status.** `export::status { job }` answers `{ job, status, format, rows, bytes, storage_key, download, error }`. `status` is `queued`, `running`, `done` or `failed`; `download` is set once it is `done`. Only the plugin and the person that started the export can read it: anyone else's job, an unknown one and an expired one all get the same "no such export" error.
 
-**Download.** `GET /api/ui/exports/{job}` sends the file, named `<model>-<YYYY-MM-DD>.<extension>`, to the signed-in member who owns the job, in that organization, once it is done and before it expires. Anything else (another member, another organization, not written yet, expired, unknown) is a 404.
+**Download.** `GET /api/ui/exports/{job}` sends the file, named `<model>-<YYYY-MM-DD>.<extension>`, to the signed-in member who owns the job, in that organization, once it is done and before it expires. Anything else (another member, another organization, not written yet, expired, unknown) is a 404. The route reads the whole file from storage before sending it (storage has no streaming read yet), so each download holds the file in memory once.
 
-**Expiry.** A file can be downloaded for 24 hours after it was written. Expired jobs and their files are deleted when the next export starts in the organization.
+Only the download route and `export::status` are limited to the owner. The file itself sits in the plugin's storage under `exports/`, and the plugin's own code can read it there with `storage::read`, as it can any file in its storage.
+
+**Expiry.** A file can be downloaded for 24 hours after it was written. Expired `done` and `failed` jobs and their files are deleted when the next export starts in the organization; a `queued` or `running` job is never deleted.
 
 `report::export` is still the way to get an Excel file or a PDF table of rows a plugin already has.
 
 ## Export size tiers
 
-An automatic export picks its format from the row count: xlsx up to `DEFAULT_XLSX_MAX_ROWS`, csv up to `DEFAULT_CSV_MAX_ROWS`, csv.gz beyond, with `DEFAULT_MAX_ROWS` (10 000 000) as the hard cap. Exports up to `DEFAULT_SYNC_MAX_ROWS` run while the caller waits. The defaults are in `facets/report/src/data_export.rs` and come from `bash facets/report/examples/export_bench.sh`, which writes rows of 12 columns (4 text of 8 to 40 characters, some with commas, 3 integers, 3 decimals as text, 2 ISO dates) through `RowWriter` in pages of 500 and measures time, file size and peak memory (RSS, KB). The time includes generating the rows, not only writing them.
+An automatic export picks its format from the row count: xlsx up to `DEFAULT_XLSX_MAX_ROWS`, csv up to `DEFAULT_CSV_MAX_ROWS`, csv.gz beyond, with `DEFAULT_MAX_ROWS` (10 000 000) as the hard cap. Exports up to `DEFAULT_SYNC_MAX_ROWS` run while the caller waits. The defaults are in `facets/report/src/data_export.rs` and come from `bash facets/report/examples/export_bench.sh`, which writes rows of 12 columns (4 text of 8 to 40 characters, some with commas, 3 integers, 3 decimals as text, 2 ISO dates) through `RowWriter` in pages of 500 and measures time, file size and peak memory (RSS, KB). The time includes generating the rows, not only writing them; it does not include reading them from the database (see *End to end* below).
 
 Measured on an AMD Ryzen 7 5700U (8 cores, 16 threads), 13 GB RAM, Arch Linux, release build, 2026-11-29:
 
@@ -90,9 +98,26 @@ The rules and what they give:
 
 - **xlsx** while the export takes at most 30 s and 256 MB (262 144 KB) of memory: the largest measured row count that passes both is 250 000 (500 000 needs 394 772 KB). `DEFAULT_XLSX_MAX_ROWS = 250_000`.
 - **csv** while the file is at most 256 MB: at 1 000 000 rows a row takes 170 091 773 / 1 000 000 = 170.09 bytes, so 268 435 456 / 170.09 = 1 578 180 rows, rounded down to a multiple of 10 000. `DEFAULT_CSV_MAX_ROWS = 1_570_000`.
-- **sync** while the automatically chosen format finishes in at most 5 s: 10 000 to 100 000 rows (xlsx) take at most 2 466 ms, 250 000 (xlsx) takes 6 249 ms. 500 000 rows (csv) take 2 504 ms, but sync is a single cutoff, and every size up to it must pass, so `DEFAULT_SYNC_MAX_ROWS = 100_000`.
+- **sync** while the export finishes in at most 5 s end to end, database reads included (see *End to end*): 10 000 rows take 1.7 s, 25 000 take 5.6 s, so `DEFAULT_SYNC_MAX_ROWS = 10_000`. The writers alone would allow 100 000 (xlsx at 2 466 ms).
 
 The xlsx writer's memory grows with the row count (about 0.8 KB a row) even in constant-memory mode, which is why memory, not time, sets the xlsx cutoff. Csv and csv.gz are built in memory too, so their peak tracks the file size.
+
+Attaching the constant-memory sheet to the workbook (`add_worksheet_with_constant_memory`) instead of creating it apart and adding it at the end (`new_worksheet_with_constant_memory` and `push_worksheet`, as now) makes no difference: both set the same flags in rust_xlsxwriter 0.79, and the measured peak was 199 268 KB against 199 180 KB at 250 000 rows and 394 816 KB against 394 924 KB at 500 000.
+
+### End to end
+
+`export::run` (csv, 12 columns: 5 text, 3 integers, 3 floats, 2 dates as text) through the real `db_find` paging, against SurrealDB 3.1.3 in memory on the same machine. The test binary was a debug build (a release build of the database client could not be linked in the machine's memory); during the run the database server took about 65 % of a core and the export about 26 %, so most of the time is the database's.
+
+| path | rows | seconds |
+|---|---:|---:|
+| written now | 10 000 | 1.7 |
+| written now | 25 000 | 5.6 |
+| written now | 50 000 | 16.4 |
+| written now | 100 000 | 49.9 |
+| job | 150 000 | 103.2 |
+| job | 300 000 | 451.8 |
+
+The time grows faster than the row count: each page asks for the records after the last id, ordered by id, and that query costs more the further into the table it starts. With the default 120 s lease (105 s for the export) a background export of about 150 000 rows is the largest that finishes on this machine; `export.max_rows` (10 000 000) is the refusal limit, not a size that can be written in one run.
 
 Storing the file takes the whole file at once, so every export is held in memory once when it is stored; that is why csv is capped by file size. xlsx exports need a writable temporary directory at runtime: rust_xlsxwriter's constant-memory mode spills rows to a temporary file.
 
@@ -113,7 +138,7 @@ Lua calls them as `imports.start`, `imports.status`, ... and `exports.run`, `exp
 
 ## Settings
 
-`import.max_mb` (50), `import.max_rows` (1 000 000), `import.batch_size` (500), `import.dry_run_required` (a real run is refused until a dry run of the same file succeeded), `export.xlsx_max_rows` (250 000), `export.csv_max_rows` (1 570 000), `export.sync_max_rows` (100 000), `export.max_rows` (10 000 000). Organizations can override them. Each settings file is seeded once, so a database seeded before these export settings existed keeps `export.max_rows` at 50 000 until an administrator changes it, and does not list the other three (the kernel uses their defaults).
+`import.max_mb` (50), `import.max_rows` (1 000 000), `import.batch_size` (500), `import.dry_run_required` (a real run is refused until a dry run of the same file succeeded), `export.xlsx_max_rows` (250 000), `export.csv_max_rows` (1 570 000), `export.sync_max_rows` (10 000), `export.max_rows` (10 000 000), `export.max_mb` (512). Organizations can override them. Each settings file is seeded once, so a database seeded before these export settings existed keeps `export.max_rows` at 50 000 until an administrator changes it, and does not list the other four (the kernel uses their defaults).
 
 ## Tables
 

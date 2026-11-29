@@ -6,7 +6,7 @@
     {
       "code": "run",
       "name": "Export to a file",
-      "description": "Write matching records to a file, preview them, and follow an export (export::run, export::status). The format is auto, xlsx, csv (default), csv.gz or json; one that cannot hold that many rows is switched by the export.xlsx_max_rows and export.csv_max_rows tiers. Above export.sync_max_rows a signed-in person's export runs in the background and they are notified with a download link, valid for 24 hours. At most export.max_rows records."
+      "description": "Write matching records to a file, preview them, and follow an export (export::run, export::status). The format is auto, xlsx, csv (default), csv.gz or json; one that cannot hold that many rows is switched by the export.xlsx_max_rows and export.csv_max_rows tiers. Above export.sync_max_rows a signed-in person's export runs in the background and they are notified with a download link, valid for 24 hours; any other caller is refused above it. At most export.max_rows records."
     }
   ]
 }

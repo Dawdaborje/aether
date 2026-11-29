@@ -283,7 +283,7 @@ Built. Run a file import with a dry run and undo, and write records to xlsx, CSV
 
 | Command | Capability | Rhai | Status |
 |---|---|---|---|
-| `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | `export::run` | `exports::run(#{ model })` | done: `format` is `auto`, `xlsx`, `csv` (default), `csv.gz` or `json`; more than `export.max_rows` is refused; `preview: true` answers the count, the first 50 rows and the totals; above `export.sync_max_rows` a signed-in person's export runs in the background and answers `{ job, status: "queued", ... }` |
+| `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | `export::run` | `exports::run(#{ model })` | done: `format` is `auto`, `xlsx`, `csv` (default), `csv.gz` or `json`; more than `export.max_rows` is refused; `preview: true` answers the count, the first 50 rows and the totals; above `export.sync_max_rows` a signed-in person's export runs in the background and answers `{ job, status: "queued", ... }`; any other caller is refused above it |
 | `export::status { job }` | `export::run` | `exports::status(#{ job })` | done: `{ job, status, format, rows, bytes, storage_key, download, error }`; another person's, unknown or expired job: "no such export" |
 
 ## Proposed commands (not built)
