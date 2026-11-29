@@ -549,6 +549,7 @@ const RESERVED_TABLES: &[&str] = &[
     "audit_checkpoints",
     "audit_keys",
     "audit_verifications",
+    "export_jobs",
     "history_redactions",
     "import_jobs",
     "import_rows",

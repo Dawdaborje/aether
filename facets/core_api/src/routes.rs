@@ -48,6 +48,7 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::views_api::routes())
         .merge(crate::me_prefs_api::routes())
         .merge(crate::record_favorites_api::routes())
+        .merge(crate::exports_api::routes())
         .merge(crate::viewers_api::routes())
         .merge(crate::packs_api::routes())
         .merge(aether_core::realtime::ws::routes())

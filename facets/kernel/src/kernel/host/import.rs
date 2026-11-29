@@ -16,12 +16,13 @@
 //! | `import::undo { job }` | take back a finished real import |
 //! | `import::templates { model }` | a CSV header row for the model, and its fields |
 //! | `import::guess { model, headers }` | the mapping the kernel would guess |
-//! | `export::run { model, filter?, fields?, format?, include_id?, preview? }` | write the records to an xlsx, csv, csv.gz or json file in the plugin's storage, or preview them |
+//! | `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | write the records to an xlsx, csv, csv.gz or json file in the plugin's storage (in the background past `export.sync_max_rows`), or preview them |
+//! | `export::status { job }` | an export: state, rows, the file and its download link |
 
 use std::collections::HashMap;
 
 use aether_report::data_export::{
-    Choice, DEFAULT_CSV_MAX_ROWS, DEFAULT_MAX_ROWS, DEFAULT_XLSX_MAX_ROWS, DataFormat, RowWriter, Tiers, choose_format,
+    Choice, DEFAULT_CSV_MAX_ROWS, DEFAULT_MAX_ROWS, DEFAULT_SYNC_MAX_ROWS, DEFAULT_XLSX_MAX_ROWS, DataFormat, RowWriter, Tiers, choose_format,
 };
 use aether_storage::{MediaKey, StorageError};
 use bytes::Bytes;
@@ -329,6 +330,10 @@ struct ExportRequest {
     include_id: bool,
     #[serde(default)]
     preview: bool,
+    #[serde(default)]
+    on_done: Option<String>,
+    #[serde(default, rename = "ref")]
+    reference: Option<String>,
 }
 
 /// What an export writes: the records of `model` matching `filter`, these columns, in this format.
@@ -347,7 +352,7 @@ pub struct WrittenExport {
 }
 
 /// A number setting, stored as a number or as text.
-fn setting(values: &HashMap<String, JsonValue>, key: &str, default: u64) -> u64 {
+pub(crate) fn setting(values: &HashMap<String, JsonValue>, key: &str, default: u64) -> u64 {
     values
         .get(key)
         .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
@@ -377,6 +382,11 @@ fn rows_of(mut reply: JsonValue) -> Vec<JsonValue> {
 /// Writes the export page by page as `reader` (which must hold `db::query`), so record and field rules
 /// apply as for a read, and stores the file in the plugin's storage.
 pub async fn write_export(reader: &PluginHostContext, plan: &ExportPlan) -> Result<WrittenExport, HostError> {
+    write_export_upto(reader, plan, u64::MAX).await
+}
+
+/// [`write_export`], failing once more than `max` rows have been written.
+pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportPlan, max: u64) -> Result<WrittenExport, HostError> {
     let format = plan.choice.format;
     let mut writer = RowWriter::new(format, plan.columns.clone()).map_err(|e| fail(e.to_string()))?;
     let mut after: Option<String> = None;
@@ -384,6 +394,9 @@ pub async fn write_export(reader: &PluginHostContext, plan: &ExportPlan) -> Resu
         let filter = page_filter(&plan.filter, after.as_deref());
         let page = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": filter, "limit": EXPORT_PAGE, "order": "id" })).await?);
         writer.write(&page).map_err(|e| fail(e.to_string()))?;
+        if writer.rows() > max {
+            return Err(fail(format!("more than {max} records match; narrow the filter")));
+        }
         let done = page.len() < EXPORT_PAGE as usize;
         after = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
         if done || after.is_none() {
@@ -463,12 +476,17 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
             .map(|f| f.name.clone())
             .collect(),
     };
-    let values = super::settings_read::effective_settings(ctx, &["export.xlsx_max_rows", "export.csv_max_rows", "export.max_rows"]).await;
+    let values =
+        super::settings_read::effective_settings(ctx, &["export.xlsx_max_rows", "export.csv_max_rows", "export.max_rows", "export.sync_max_rows"]).await;
     let tiers = Tiers {
         xlsx_max_rows: setting(&values, "export.xlsx_max_rows", DEFAULT_XLSX_MAX_ROWS),
         csv_max_rows: setting(&values, "export.csv_max_rows", DEFAULT_CSV_MAX_ROWS),
     };
     let max = setting(&values, "export.max_rows", DEFAULT_MAX_ROWS);
+    let sync_max = setting(&values, "export.sync_max_rows", DEFAULT_SYNC_MAX_ROWS);
+    if let Some(services) = ctx.services.as_ref() {
+        crate::export::job::purge_expired(&ctx.db, services.media.as_ref()).await;
+    }
 
     // Exporting is allowed by `export::run`; the reading it does needs no other capability of the plugin.
     let mut reader = ctx.clone();
@@ -486,12 +504,65 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
     if req.preview {
         return export_preview(&reader, &plan, &defs, count).await;
     }
+    // The background run reads as a person (their rules, from a job); others wait for the file.
+    let person = match (&ctx.audit.actor, ctx.audit.actor.id()) {
+        (crate::access::audit::Actor::User(_), Some(id)) => Some(id.to_string()),
+        _ => None,
+    };
+    if let Some(user) = person.as_deref().filter(|_| count > sync_max) {
+        let callback = req.on_done.as_ref().map(|function| json!({ "plugin": ctx.plugin_name, "function": function, "ref": req.reference }));
+        let ulid = crate::export::job::create(&ctx.db, &ctx.plugin_name, user, &plan, "queued", callback).await?;
+        if let Some(scheduler) = ctx.services.as_ref().and_then(|s| s.scheduler.clone()) {
+            scheduler.wake(&ctx.database);
+        }
+        return Ok(json!({ "ok": true, "data": {
+            "job": ulid,
+            "status": "queued",
+            "count": count,
+            "format": plan.choice.format.extension(),
+            "switched_from": plan.choice.switched_from.map(DataFormat::extension),
+        } }));
+    }
     let written = write_export(&reader, &plan).await?;
+    let owner = ctx.audit.actor.id().unwrap_or_default();
+    let ulid = crate::export::job::create(&ctx.db, &ctx.plugin_name, owner, &plan, "done", None).await?;
+    crate::export::job::finish(&ctx.db, &ulid, &written).await?;
     Ok(json!({ "ok": true, "data": {
+        "job": ulid,
+        "download": crate::export::job::download_link(&ulid),
         "storage_key": written.storage_key,
         "rows": written.rows,
         "bytes": written.bytes,
         "format": plan.choice.format.extension(),
         "switched_from": plan.choice.switched_from.map(DataFormat::extension),
+    } }))
+}
+
+/// `export::status`: an export this plugin wrote for the person asking. Anyone else's job, an unknown
+/// one and an expired one get the same answer, so a job id tells nobody else anything.
+pub async fn export_status(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("export::run")?;
+    let req: JobRequest = parse_req(payload)?;
+    let row = match crate::export::job::find(&ctx.db, &req.job).await? {
+        Some(row)
+            if row["plugin"].as_str() == Some(ctx.plugin_name.as_str())
+                && ctx.audit.actor.id().is_some_and(|me| !me.is_empty() && row["user"].as_str() == Some(me))
+                && (row["status"].as_str() != Some("done")
+                    || crate::export::job::can_download(&row, row["user"].as_str().unwrap_or_default(), chrono::Utc::now())) =>
+        {
+            row
+        }
+        _ => return Err(fail("no such export")),
+    };
+    let done = row["status"].as_str() == Some("done");
+    Ok(json!({ "ok": true, "data": {
+        "job": req.job,
+        "status": row["status"],
+        "format": row["format"],
+        "rows": row["rows"],
+        "bytes": row["bytes"],
+        "storage_key": row["storage_key"],
+        "download": done.then(|| crate::export::job::download_link(&req.job)),
+        "error": row["error"],
     } }))
 }

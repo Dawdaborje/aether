@@ -17,6 +17,7 @@ pub mod config_manager;
 pub mod media;
 pub mod media_api;
 pub mod bridge_credentials;
+pub mod export;
 pub mod import;
 pub mod inbound;
 pub mod webhooks;

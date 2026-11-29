@@ -356,6 +356,9 @@ async fn execute(state: &AppState, org_db: &str, job: &Job) -> Result<(), JobFai
         crate::import::job::KIND => crate::import::job::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),
+        crate::export::job::KIND => crate::export::job::run(state, org_db, job)
+            .await
+            .map_err(|(message, permanent)| JobFailure { message, permanent }),
         crate::webhooks::KIND => crate::webhooks::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),

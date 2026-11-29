@@ -8,6 +8,7 @@ pub mod catalog_api;
 pub mod company_api;
 pub mod demo_api;
 pub mod docs_provider;
+pub mod exports_api;
 pub mod health_api;
 pub mod hooks_api;
 pub mod history_retention;
