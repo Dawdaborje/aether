@@ -354,10 +354,12 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     }
     engine.register_static_module("imports", imports.into());
     let mut exports = Module::new();
-    let h = host.clone();
-    exports.set_native_fn("run", move |request: Map| {
-        h.data("export::run", to_json(&Dynamic::from_map(request))?)
-    });
+    for name in ["run", "status"] {
+        let h = host.clone();
+        exports.set_native_fn(name, move |request: Map| {
+            h.data(&format!("export::{name}"), to_json(&Dynamic::from_map(request))?)
+        });
+    }
     engine.register_static_module("exports", exports.into());
     let mut mail = Module::new();
     let h = host.clone();

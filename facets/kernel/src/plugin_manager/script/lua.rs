@@ -335,6 +335,7 @@ const COMMANDS: &[Command] = &[
     command("imports", "templates", "import::templates", &[Merge]),
     command("imports", "guess", "import::guess", &[Merge]),
     command("exports", "run", "export::run", &[Merge]),
+    command("exports", "status", "export::status", &[Merge]),
     command("mail", "thread", "mail::thread", &[Merge]),
     command("history", "list", "history::list", &[Merge]),
     command("history", "diff", "history::diff", &[Merge]),

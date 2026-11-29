@@ -1,13 +1,13 @@
 ---
 title: "Import and export"
-description: "Import a CSV or XLSX file into a model with a dry run first, upsert keys, a file of failed rows and undo; export records to CSV or JSON. Every row goes through the same rules as a write by the person importing."
+description: "Import a CSV or XLSX file into a model with a dry run first, upsert keys, a file of failed rows and undo; export records to xlsx, CSV, gzipped CSV or JSON. Every row goes through the same rules as a write by the person importing."
 section: architecture
 status: stable
 order: 210
 ---
 # Import and export
 
-**Status: built.** CSV and XLSX in, CSV and JSON out. Not built: XLSX export, locale-formatted export, expiry of exported files, a Studio page for the mapping step, `aether import` on the command line, `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
+**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV and JSON out. Not built: locale-formatted export, a Studio page for the mapping step, `aether import` on the command line, `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
 
 Getting data in is the first thing every new organization needs. The importer's promise: **you see exactly what will happen before it happens, and you can take it back.**
 
@@ -33,11 +33,29 @@ Only the person who started it can read its status and report or undo it (`impor
 
 ## Export
 
-`export::run { model, filter?, fields?, format?, include_id? }` writes CSV (default, UTF-8 with a BOM, so spreadsheets open it correctly) or JSON to the plugin's storage and returns `storage_key`, `rows` and `format`. It reads through the caller's rules, so an export contains exactly what the person can see. The result imports back with the same column names and changes nothing. `export.max_rows` caps it. `report::export` is still the way to get an Excel file or a PDF table of rows a plugin already has.
+`export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` writes the records of `model` matching `filter` to a file in the plugin's storage (`exports/<model>-<random>.<extension>`). It reads through the caller's rules, so an export contains exactly what the person can see. `fields` defaults to every field that is not deprecated, a many-to-many or a child table; `include_id` adds an `id` column first. Values stay as stored (ISO dates, decimals as plain text) and the headers are field names, so the file imports back with the same column names and changes nothing.
+
+**Formats.** `format` is `csv` (the default, UTF-8 with a BOM, so spreadsheets open it correctly), `xlsx`, `csv.gz`, `json` or `auto`. `auto` picks by the row count (see *Export size tiers*): xlsx up to `export.xlsx_max_rows`, csv up to `export.csv_max_rows`, csv.gz beyond. An explicit format that cannot hold that many rows is switched: `xlsx` above `export.xlsx_max_rows` (or the 1 048 575 rows of one sheet) becomes what `auto` would pick, `csv` above `export.csv_max_rows` becomes `csv.gz`; the answer then names the asked-for format in `switched_from` (otherwise `null`). `json` and `csv.gz` are never switched.
+
+**Counting first.** The kernel counts the matching records before writing anything. More than `export.max_rows` is refused with "more than <n> records match; narrow the filter"; a background export that passes the limit while writing (records added meanwhile) fails with the same message.
+
+**Preview.** With `preview: true` nothing is written. The answer is `{ preview: true, count, format, switched_from, rows, totals }`: the first 50 records (in the export's columns), the count, the format the export would use, and `totals`, the sum of every int, float and decimal column over the whole matching set. A column the caller may not read is left out of the totals, as a read leaves it out of the rows.
+
+**Written now.** At or below `export.sync_max_rows`, or when the caller is not a signed-in person (a visitor, or the kernel running a scheduled job), the file is written while the caller waits. The answer is `{ storage_key, rows, bytes, format, switched_from, job, download }`; read the file with `storage::read(storage_key)`, or send the person to `download`.
+
+**In the background.** Above `export.sync_max_rows`, for a signed-in person, the export becomes a job and the answer is `{ job, status: "queued", count, format, switched_from }`. The job is a scheduler job of kind `export` on the queue `export` (up to 3 attempts when the database or storage fails). It writes the file **as the person who asked**, through their record and field rules. When it ends, that person gets a notification, "Your export is ready" (the row count and format, linking to the download) or "Your export failed" (the error), and the function named by `on_done` is called with `{ event: "export.done", job, status, model, format, rows, bytes, storage_key, download, error, ref }`, as for `import::start`.
+
+**Status.** `export::status { job }` answers `{ job, status, format, rows, bytes, storage_key, download, error }`. `status` is `queued`, `running`, `done` or `failed`; `download` is set once it is `done`. Only the plugin and the person that started the export can read it: anyone else's job, an unknown one and an expired one all get the same "no such export" error.
+
+**Download.** `GET /api/ui/exports/{job}` sends the file, named `<model>-<YYYY-MM-DD>.<extension>`, to the signed-in member who owns the job, in that organization, once it is done and before it expires. Anything else (another member, another organization, not written yet, expired, unknown) is a 404.
+
+**Expiry.** A file can be downloaded for 24 hours after it was written. Expired jobs and their files are deleted when the next export starts in the organization.
+
+`report::export` is still the way to get an Excel file or a PDF table of rows a plugin already has.
 
 ## Export size tiers
 
-An automatic export picks its format from the row count: xlsx up to `DEFAULT_XLSX_MAX_ROWS`, csv up to `DEFAULT_CSV_MAX_ROWS`, csv.gz beyond, with `DEFAULT_MAX_ROWS` (10 000 000) as the hard cap. Exports up to `DEFAULT_SYNC_MAX_ROWS` run while the caller waits. The defaults are in `facets/report/src/data_export.rs` and come from `bash facets/report/examples/export_bench.sh`, which writes rows of 12 columns (4 text of 8 to 40 characters, some with commas, 3 integers, 3 decimals as text, 2 ISO dates) through `RowWriter` in pages of 500 and measures time, file size and peak memory (RSS, KB).
+An automatic export picks its format from the row count: xlsx up to `DEFAULT_XLSX_MAX_ROWS`, csv up to `DEFAULT_CSV_MAX_ROWS`, csv.gz beyond, with `DEFAULT_MAX_ROWS` (10 000 000) as the hard cap. Exports up to `DEFAULT_SYNC_MAX_ROWS` run while the caller waits. The defaults are in `facets/report/src/data_export.rs` and come from `bash facets/report/examples/export_bench.sh`, which writes rows of 12 columns (4 text of 8 to 40 characters, some with commas, 3 integers, 3 decimals as text, 2 ISO dates) through `RowWriter` in pages of 500 and measures time, file size and peak memory (RSS, KB). The time includes generating the rows, not only writing them.
 
 Measured on an AMD Ryzen 7 5700U (8 cores, 16 threads), 13 GB RAM, Arch Linux, release build, 2026-11-29:
 
@@ -66,7 +84,7 @@ Measured on an AMD Ryzen 7 5700U (8 cores, 16 threads), 13 GB RAM, Arch Linux, r
 | csv.gz | 2 000 000 | 26 770 | 96 445 884 | 98 660 |
 | csv.gz | 5 000 000 | 66 840 | 241 177 421 | 239 880 |
 
-xlsx stops at 1 000 000 rows (one sheet holds 1 048 575).
+The benchmark measures xlsx only up to 1 000 000 rows (one sheet holds 1 048 575).
 
 The rules and what they give:
 
@@ -75,6 +93,8 @@ The rules and what they give:
 - **sync** while the automatically chosen format finishes in at most 5 s: 10 000 to 100 000 rows (xlsx) take at most 2 466 ms, 250 000 (xlsx) takes 6 249 ms. 500 000 rows (csv) take 2 504 ms, but sync is a single cutoff, and every size up to it must pass, so `DEFAULT_SYNC_MAX_ROWS = 100_000`.
 
 The xlsx writer's memory grows with the row count (about 0.8 KB a row) even in constant-memory mode, which is why memory, not time, sets the xlsx cutoff. Csv and csv.gz are built in memory too, so their peak tracks the file size.
+
+Storing the file takes the whole file at once, so every export is held in memory once when it is stored; that is why csv is capped by file size. xlsx exports need a writable temporary directory at runtime: rust_xlsxwriter's constant-memory mode spills rows to a temporary file.
 
 ## Commands
 
@@ -86,25 +106,26 @@ The xlsx writer's memory grows with the row count (about 0.8 KB a row) even in c
 | `import::undo { job }` | `import::run` | take back a finished real run |
 | `import::templates { model }` | `import::run` | field list and a CSV header line generated from the model |
 | `import::guess { model, headers }` | `import::run` | mapping proposal |
-| `export::run` | `export::run` | write an export file |
+| `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | `export::run` | write the file now (`{ storage_key, rows, bytes, format, switched_from, job, download }`), queue it (`{ job, status: "queued", count, format, switched_from }`) or preview it |
+| `export::status { job }` | `export::run` | `{ job, status, format, rows, bytes, storage_key, download, error }` |
 
-Lua and Rhai call them as `imports.start`, `imports.status`, ... and `exports.run`; the Rust SDK has `import` and `export` modules. The job is a scheduler job of kind `import` on the queue `import`; when it ends, the function named by `on_done` is called with `{ job, status, ref }`.
+Lua and Rhai call them as `imports.start`, `imports.status`, ... and `exports.run`, `exports.status`; the Rust SDK has `import` and `export` modules (`export::run`, `export::status`). The import job is a scheduler job of kind `import` on the queue `import`; when it ends, the function named by `on_done` is called with `{ job, status, ref }`.
 
 ## Settings
 
-`import.max_mb` (50), `import.max_rows` (1 000 000), `import.batch_size` (500), `import.dry_run_required` (a real run is refused until a dry run of the same file succeeded), `export.max_rows`. Organizations can override them.
+`import.max_mb` (50), `import.max_rows` (1 000 000), `import.batch_size` (500), `import.dry_run_required` (a real run is refused until a dry run of the same file succeeded), `export.xlsx_max_rows` (250 000), `export.csv_max_rows` (1 570 000), `export.sync_max_rows` (100 000), `export.max_rows` (10 000 000). Organizations can override them.
 
 ## Tables
 
-`import_jobs` (who, plugin, model, mapping, file hash, status, counters, checkpoint) and `import_rows` (per-row outcome with before and after values), in the organization database (migration `039_imports`). Both are reserved: plugins cannot read or write them.
+`import_jobs` (who, plugin, model, mapping, file hash, status, counters, checkpoint) and `import_rows` (per-row outcome with before and after values), in the organization database (migration `039_imports`), and `export_jobs` (who, plugin, model, the plan, format, status, rows, bytes, file, expiry; migration `050_export_jobs`). All three are reserved: plugins cannot read or write them.
 
 ## Where it lives
 
-`facets/core/src/import/` (`table.rs` the CSV and XLSX readers, `mapping.rs` guess and coercion, `rows.rs` one row through the write path, `job.rs` the sliced job), `kernel/host/import.rs` (the commands), `capabilities/{import,export}.json`, the scheduler arm in `scheduler/worker.rs`, the dry-run flag in `kernel/host/context.rs` and `db.rs`, SDK `../sdks/rust/src/{import,export}.rs`. HTTP end-to-end checks: `tests/e2e/api_tokens/import_e2e.py` (templates, dry run, run, upsert, undo, rules of an ordinary member, XLSX, 3 000 rows, export round trip).
+`facets/core/src/import/` (`table.rs` the CSV and XLSX readers, `mapping.rs` guess and coercion, `rows.rs` one row through the write path, `job.rs` the sliced job), `kernel/host/import.rs` (the commands), `facets/report/src/data_export.rs` (the writers, the tiers and their defaults), `facets/kernel/src/export/job.rs` and `facets/core/src/export/job.rs` (the export job), `facets/core_api/src/exports_api.rs` (the download), `capabilities/{import,export}.json`, the scheduler arm in `scheduler/worker.rs`, the dry-run flag in `kernel/host/context.rs` and `db.rs`, SDK `../sdks/rust/src/{import,export}.rs`. HTTP end-to-end checks: `tests/e2e/api_tokens/import_e2e.py` (templates, dry run, run, upsert, undo, rules of an ordinary member, XLSX, 3 000 rows, export round trip).
 
 ## Not built
 
-XLSX export, locale formatting on export and expiry of exported files; the `import.json` hook file with header aliases and value maps (mappings can carry `values` instead); a Studio or desk page for the mapping step; `aether import --org ... --file ...`; importing from another system's database directly; recurring imports (a [file watch](watch.md) plus `import::start` does this).
+Locale formatting on export; the `import.json` hook file with header aliases and value maps (mappings can carry `values` instead); a Studio or desk page for the mapping step; `aether import --org ... --file ...`; importing from another system's database directly; recurring imports (a [file watch](watch.md) plus `import::start` does this).
 
 ## Decisions
 
