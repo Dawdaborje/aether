@@ -43,8 +43,32 @@
           "id": "export_max_rows",
           "label": "Most records in an export",
           "s_key": "export.max_rows",
-          "s_value": 50000,
+          "s_value": 10000000,
           "description": "An export that matches more records is refused; narrow the filter.",
+          "long_description": "Organizations can override the global default."
+        },
+        {
+          "id": "export_xlsx_max_rows",
+          "label": "Most records in an automatic Excel export",
+          "s_key": "export.xlsx_max_rows",
+          "s_value": 250000,
+          "description": "Up to this many records an automatic export is an xlsx file; an xlsx export above it is switched to csv or csv.gz.",
+          "long_description": "One sheet holds at most 1 048 575 rows. Organizations can override the global default."
+        },
+        {
+          "id": "export_csv_max_rows",
+          "label": "Most records in a csv export",
+          "s_key": "export.csv_max_rows",
+          "s_value": 1570000,
+          "description": "Up to this many records an automatic export is a csv file; a csv export above it is switched to csv.gz.",
+          "long_description": "Organizations can override the global default."
+        },
+        {
+          "id": "export_sync_max_rows",
+          "label": "Most records in an export written while the person waits",
+          "s_key": "export.sync_max_rows",
+          "s_value": 100000,
+          "description": "A person's export with more records runs in the background, and they are notified when the file is ready.",
           "long_description": "Organizations can override the global default."
         }
       ]

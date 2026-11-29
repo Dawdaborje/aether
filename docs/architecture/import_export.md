@@ -41,7 +41,7 @@ Only the person who started it can read its status and report or undo it (`impor
 
 **Preview.** With `preview: true` nothing is written. The answer is `{ preview: true, count, format, switched_from, rows, totals }`: the first 50 records (in the export's columns), the count, the format the export would use, and `totals`, the sum of every int, float and decimal column over the whole matching set. A column the caller may not read is left out of the totals, as a read leaves it out of the rows.
 
-**Written now.** At or below `export.sync_max_rows`, or when the caller is not a signed-in person (a visitor, or the kernel running a scheduled job), the file is written while the caller waits. The answer is `{ storage_key, rows, bytes, format, switched_from, job, download }`; read the file with `storage::read(storage_key)`, or send the person to `download`.
+**Written now.** At or below `export.sync_max_rows`, or when the caller is not a signed-in person (a visitor, or the kernel running a scheduled job), the file is written while the caller waits. The answer is `{ storage_key, rows, bytes, format, switched_from, job, download }`; read the file with `storage::read(storage_key)`, or send the person to `download`. `download` and `export::status` work only for the signed-in person who asked; for a visitor or a scheduled job they answer not found.
 
 **In the background.** Above `export.sync_max_rows`, for a signed-in person, the export becomes a job and the answer is `{ job, status: "queued", count, format, switched_from }`. The job is a scheduler job of kind `export` on the queue `export` (up to 3 attempts when the database or storage fails). It writes the file **as the person who asked**, through their record and field rules. When it ends, that person gets a notification, "Your export is ready" (the row count and format, linking to the download) or "Your export failed" (the error), and the function named by `on_done` is called with `{ event: "export.done", job, status, model, format, rows, bytes, storage_key, download, error, ref }`, as for `import::start`.
 
@@ -109,11 +109,11 @@ Storing the file takes the whole file at once, so every export is held in memory
 | `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | `export::run` | write the file now (`{ storage_key, rows, bytes, format, switched_from, job, download }`), queue it (`{ job, status: "queued", count, format, switched_from }`) or preview it |
 | `export::status { job }` | `export::run` | `{ job, status, format, rows, bytes, storage_key, download, error }` |
 
-Lua and Rhai call them as `imports.start`, `imports.status`, ... and `exports.run`, `exports.status`; the Rust SDK has `import` and `export` modules (`export::run`, `export::status`). The import job is a scheduler job of kind `import` on the queue `import`; when it ends, the function named by `on_done` is called with `{ job, status, ref }`.
+Lua calls them as `imports.start`, `imports.status`, ... and `exports.run`, `exports.status`, Rhai as `imports::start`, `imports::status`, ... and `exports::run`, `exports::status`; the Rust SDK has `import` and `export` modules (`export::run`, `export::status`). The import job is a scheduler job of kind `import` on the queue `import`; when it ends, the function named by `on_done` is called with `{ job, status, ref }`.
 
 ## Settings
 
-`import.max_mb` (50), `import.max_rows` (1 000 000), `import.batch_size` (500), `import.dry_run_required` (a real run is refused until a dry run of the same file succeeded), `export.xlsx_max_rows` (250 000), `export.csv_max_rows` (1 570 000), `export.sync_max_rows` (100 000), `export.max_rows` (10 000 000). Organizations can override them.
+`import.max_mb` (50), `import.max_rows` (1 000 000), `import.batch_size` (500), `import.dry_run_required` (a real run is refused until a dry run of the same file succeeded), `export.xlsx_max_rows` (250 000), `export.csv_max_rows` (1 570 000), `export.sync_max_rows` (100 000), `export.max_rows` (10 000 000). Organizations can override them. Each settings file is seeded once, so a database seeded before these export settings existed keeps `export.max_rows` at 50 000 until an administrator changes it, and does not list the other three (the kernel uses their defaults).
 
 ## Tables
 
