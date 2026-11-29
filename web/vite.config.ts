@@ -239,6 +239,11 @@ export default defineConfig({
 									group: ['carbon-icons-svelte', 'carbon-icons-svelte/*'],
 									message:
 										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
+								},
+								{
+									group: ['layerchart', 'layerchart/*', '@carbon/charts*', 'd3-*'],
+									message:
+										'Draw charts with <ChartView card={…} /> from $lib/components/ui/chart; add new kinds to its registry.'
 								}
 							]
 						}
@@ -252,6 +257,24 @@ export default defineConfig({
 					$bindable: 'readonly',
 					$inspect: 'readonly',
 					$host: 'readonly'
+				}
+			},
+			{
+				// The chart renderers are the only place allowed to import chart libraries.
+				files: ['src/lib/components/ui/chart/**'],
+				rules: {
+					'no-restricted-imports': [
+						'error',
+						{
+							patterns: [
+								{
+									group: ['carbon-icons-svelte', 'carbon-icons-svelte/*'],
+									message:
+										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
+								}
+							]
+						}
+					]
 				}
 			}
 		],
