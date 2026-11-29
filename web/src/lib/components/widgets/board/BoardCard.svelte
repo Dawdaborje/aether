@@ -1,13 +1,10 @@
 <script lang="ts">
-	import type { BoardItem, BubbleCard, Card, SankeyCard } from './types';
+	import type { BoardItem, Card } from './types';
 	import { ChartView } from '$lib/components/ui/chart';
 	import NumberCardView from './NumberCardView.svelte';
 	import TableCardView from './TableCardView.svelte';
 	import PivotCardView from './PivotCardView.svelte';
 	import FunnelCardView from './FunnelCardView.svelte';
-	import MapCardView from './MapCardView.svelte';
-	import BubbleCardView from './BubbleCardView.svelte';
-	import SankeyCardView from './SankeyCardView.svelte';
 
 	let {
 		item,
@@ -67,16 +64,10 @@
 		<NumberCardView {card} />
 	{:else if card.kind === 'table'}
 		<TableCardView {card} onsegment={drill} />
-	{:else if card.kind === 'pivot' || card.kind === 'heatmap'}
+	{:else if card.kind === 'pivot'}
 		<PivotCardView {card} onsegment={drill} />
 	{:else if card.kind === 'funnel'}
 		<FunnelCardView {card} onsegment={drill} />
-	{:else if card.kind === 'map'}
-		<MapCardView {card} onsegment={drill} />
-	{:else if card.kind === 'bubble'}
-		<BubbleCardView card={card as BubbleCard} onsegment={drill} />
-	{:else if card.kind === 'sankey'}
-		<SankeyCardView card={card as SankeyCard} onsegment={drill} />
 	{:else if card.kind === 'text'}
 		<p class="text-sm whitespace-pre-line text-muted-foreground">{card.text}</p>
 	{:else}

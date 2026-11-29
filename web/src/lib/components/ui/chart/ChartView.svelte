@@ -1,7 +1,19 @@
 <script lang="ts">
-	import type { Card, SeriesCard } from '$lib/components/widgets/board/types';
+	import type {
+		BubbleCard,
+		Card,
+		PivotCard,
+		SankeyCard,
+		SeriesCard,
+		TreemapCard
+	} from '$lib/components/widgets/board/types';
 	import { rendererFor } from './registry';
 	import SeriesChart from './layerchart/SeriesChart.svelte';
+	import BubbleChart from './layerchart/BubbleChart.svelte';
+	import HeatmapChart from './layerchart/HeatmapChart.svelte';
+	import SankeyChart from './layerchart/SankeyChart.svelte';
+	import TreemapChart from './layerchart/TreemapChart.svelte';
+	import MapChart from './layerchart/MapChart.svelte';
 
 	let {
 		card,
@@ -12,13 +24,23 @@
 		onsegment?: (segment: Record<string, unknown>, summary?: string) => void;
 	} = $props();
 
-	// shortcut: only the series kinds have a renderer so far; the other kinds land with their renderers.
 	const SERIES = ['bar', 'stacked_bar', 'row', 'line', 'area', 'pie', 'donut'];
-	const renderer = $derived(rendererFor(card.kind, card.renderer));
+	// shortcut: only the LayerChart kinds draw so far; Carbon and d3 land with their renderers.
+	const kind = $derived(rendererFor(card.kind, card.renderer) === 'layerchart' ? card.kind : null);
 </script>
 
-{#if renderer === 'layerchart' && SERIES.includes(card.kind)}
+{#if kind && SERIES.includes(kind)}
 	<SeriesChart card={card as SeriesCard} {onsegment} />
+{:else if kind === 'bubble' || kind === 'scatter'}
+	<BubbleChart card={card as BubbleCard} {onsegment} />
+{:else if kind === 'heatmap'}
+	<HeatmapChart card={card as PivotCard} {onsegment} />
+{:else if kind === 'sankey'}
+	<SankeyChart card={card as SankeyCard} {onsegment} />
+{:else if kind === 'treemap'}
+	<TreemapChart card={card as TreemapCard} {onsegment} />
+{:else if kind === 'map'}
+	<MapChart card={card as SeriesCard} {onsegment} />
 {:else}
 	<p class="text-sm text-destructive" role="alert">This chart could not be shown.</p>
 {/if}

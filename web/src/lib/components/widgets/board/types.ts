@@ -109,9 +109,14 @@ export interface PivotCard extends CardBase {
 	dimensions: (string | null)[];
 }
 
-/** One bubble per group: `x` and `y` place it, `size` (when there is a third measure) scales it. */
+/** One tile per category, sized by the first series; with a second dimension, one tile per series inside it. */
+export interface TreemapCard extends Omit<SeriesCard, 'kind'> {
+	kind: 'treemap';
+}
+
+/** One bubble per group: `x` and `y` place it, `size` (when there is a third measure) scales it; scatter ignores `size`. */
 export interface BubbleCard extends CardBase {
-	kind: 'bubble';
+	kind: 'bubble' | 'scatter';
 	points: { label: string; key: unknown; x: number; y: number; size: number | null }[];
 	axes: { x: string; y: string; size: string | null };
 	dimensions: (string | null)[];
@@ -135,7 +140,14 @@ export interface TextCard extends CardBase {
 }
 
 export type Card =
-	NumberCard | SeriesCard | TableCard | PivotCard | BubbleCard | SankeyCard | TextCard;
+	| NumberCard
+	| SeriesCard
+	| TreemapCard
+	| TableCard
+	| PivotCard
+	| BubbleCard
+	| SankeyCard
+	| TextCard;
 
 export interface BoardItem {
 	id: string;
