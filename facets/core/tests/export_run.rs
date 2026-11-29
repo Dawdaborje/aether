@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use aether_core::access::audit::{Actor, AuditContext};
 use aether_core::data_model::{
-    ModelDef,
+    ModelDef, RuleSet,
     apply::{apply_plans, plan_models},
     schemas_of, sync_ids,
 };
@@ -32,6 +32,8 @@ struct World {
     org: String,
     model: ModelDef,
     media: Arc<dyn MediaBackend>,
+    /// The plugin's rules for `invoice`, if any.
+    rules: Option<Arc<RuleSet>>,
 }
 
 fn invoice() -> ModelDef {
@@ -76,7 +78,7 @@ impl World {
             .await?
             .check()?;
         let media: Arc<dyn MediaBackend> = Arc::new(aether_storage::ObjectStoreBackend::new(object_store::memory::InMemory::new()));
-        Ok(Some(Self { session, org, model, media }))
+        Ok(Some(Self { session, org, model, media, rules: None }))
     }
 
     async fn set(&self, key: &str, value: Value) -> TestResult {
@@ -95,6 +97,7 @@ impl World {
             .map(|(name, schema)| {
                 let mut grant = ModelGrant::from_access(&name, &["read".into()], Some(&schema.table));
                 grant.schema = Some(schema);
+                grant.rules = self.rules.clone();
                 (name, grant)
             })
             .collect();
@@ -158,6 +161,29 @@ async fn preview_counts_everything_but_returns_fifty_rows() -> TestResult {
 
 #[tokio::test]
 #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn preview_leaves_hidden_columns_out_of_the_totals() -> TestResult {
+    let Some(mut world) = World::new("hidden", 120).await? else {
+        return Ok(());
+    };
+    let rules = RuleSet::parse(
+        &json!({
+            "model": "invoice",
+            "access": [ { "name": "everyone", "operations": ["read"] } ],
+            "fields": [ { "fields": ["amount"], "read_roles": ["approver"] } ]
+        })
+        .to_string(),
+    )?;
+    world.rules = Some(Arc::new(rules));
+    let answer = world.export(json!({ "model": "invoice", "preview": true })).await?;
+    assert_eq!(answer["count"], 120);
+    assert_eq!(answer["rows"].as_array().map(Vec::len), Some(50));
+    assert!(answer["rows"][0]["amount"].is_null(), "{answer}");
+    assert_eq!(answer["totals"], json!({}), "{answer}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
 async fn preview_of_nothing_is_empty_not_an_error() -> TestResult {
     let Some(world) = World::new("empty", 120).await? else {
         return Ok(());
@@ -208,7 +234,7 @@ async fn exported_csv_has_every_row_once() -> TestResult {
     let Some(world) = World::new("pages", 1234).await? else {
         return Ok(());
     };
-    let answer = world.export(json!({ "model": "invoice", "include_id": true })).await?;
+    let answer = world.export(json!({ "model": "invoice", "include_id": true, "filter": { "amount": { "gt": 0 } } })).await?;
     assert_eq!(answer["rows"], 1234);
     let text = String::from_utf8(world.file(&answer).await?)?;
     let lines: Vec<&str> = text.lines().collect();

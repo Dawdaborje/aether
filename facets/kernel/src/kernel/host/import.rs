@@ -411,9 +411,12 @@ async fn export_preview(reader: &PluginHostContext, plan: &ExportPlan, defs: &[F
         .iter()
         .map(|row| JsonValue::Object(plan.columns.iter().map(|c| (c.clone(), row.get(c).cloned().unwrap_or(JsonValue::Null))).collect()))
         .collect();
+    // A column the caller may not read is left out of the totals, as a read leaves it out of the rows.
+    let (hidden, _) = super::guard::field_limits(reader, require_model(reader, &plan.model, false)?).await?;
     let aggs: Map<String, JsonValue> = plan
         .columns
         .iter()
+        .filter(|c| !hidden.contains(*c))
         .filter(|c| defs.iter().any(|f| &f.name == *c && matches!(f.kind, FieldType::Int | FieldType::Float | FieldType::Decimal)))
         .map(|c| (c.clone(), json!({ "sum": c })))
         .collect();
