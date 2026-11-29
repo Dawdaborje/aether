@@ -16,9 +16,13 @@
 //! | `import::undo { job }` | take back a finished real import |
 //! | `import::templates { model }` | a CSV header row for the model, and its fields |
 //! | `import::guess { model, headers }` | the mapping the kernel would guess |
-//! | `export::run { model, filter?, fields?, format?, include_id? }` | write the records to a CSV or JSON file in the plugin's storage |
+//! | `export::run { model, filter?, fields?, format?, include_id?, preview? }` | write the records to an xlsx, csv, csv.gz or json file in the plugin's storage, or preview them |
 
-use aether_report::data_export::csv_cell;
+use std::collections::HashMap;
+
+use aether_report::data_export::{
+    Choice, DEFAULT_CSV_MAX_ROWS, DEFAULT_MAX_ROWS, DEFAULT_XLSX_MAX_ROWS, DataFormat, RowWriter, Tiers, choose_format,
+};
 use aether_storage::{MediaKey, StorageError};
 use bytes::Bytes;
 use serde::Deserialize;
@@ -27,12 +31,13 @@ use serde_json::{Map, Value as JsonValue, json};
 use super::context::PluginHostContext;
 use super::db::{parse_req, require_model};
 use super::error::HostError;
+use crate::data_model::{FieldDef, FieldType};
 use crate::import::job;
 use crate::import::mapping::{Mapping, guess, importable};
 
 const MAX_RESULT_ROWS: u32 = 500;
-const DEFAULT_EXPORT_ROWS: u64 = 50_000;
 const EXPORT_PAGE: u32 = 500;
+const PREVIEW_ROWS: u32 = 50;
 
 fn fail(message: impl Into<String>) -> HostError {
     HostError::Message(message.into())
@@ -255,7 +260,7 @@ pub async fn import_undo(ctx: &PluginHostContext, payload: &JsonValue) -> Result
     Ok(json!({ "ok": true, "data": { "job": req.job, "status": "undoing" } }))
 }
 
-fn model_def_fields(ctx: &PluginHostContext, model: &str) -> Result<Vec<crate::data_model::FieldDef>, HostError> {
+fn model_def_fields(ctx: &PluginHostContext, model: &str) -> Result<Vec<FieldDef>, HostError> {
     let grant = require_model(ctx, model, false)?;
     let schema = grant
         .schema
@@ -322,19 +327,123 @@ struct ExportRequest {
     format: Option<String>,
     #[serde(default)]
     include_id: bool,
+    #[serde(default)]
+    preview: bool,
 }
 
-/// `export::run`: the records the caller may see, written to a file in the plugin's storage.
+/// What an export writes: the records of `model` matching `filter`, these columns, in this format.
+pub struct ExportPlan {
+    pub model: String,
+    pub filter: Map<String, JsonValue>,
+    pub columns: Vec<String>,
+    pub choice: Choice,
+}
+
+/// A finished export file in the plugin's storage.
+pub struct WrittenExport {
+    pub storage_key: String,
+    pub rows: u64,
+    pub bytes: u64,
+}
+
+/// A number setting, stored as a number or as text.
+fn setting(values: &HashMap<String, JsonValue>, key: &str, default: u64) -> u64 {
+    values
+        .get(key)
+        .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+        .unwrap_or(default)
+}
+
+/// `filter`, narrowed to the records after `after` when paging by id.
+fn page_filter(filter: &Map<String, JsonValue>, after: Option<&str>) -> Map<String, JsonValue> {
+    let Some(last) = after else {
+        return filter.clone();
+    };
+    let page = json!({ "id": { "gt": last } });
+    if filter.is_empty() {
+        page.as_object().cloned().unwrap_or_default()
+    } else {
+        Map::from_iter([("and".to_string(), json!([JsonValue::Object(filter.clone()), page]))])
+    }
+}
+
+fn rows_of(mut reply: JsonValue) -> Vec<JsonValue> {
+    match reply.get_mut("data").map(JsonValue::take) {
+        Some(JsonValue::Array(rows)) => rows,
+        _ => Vec::new(),
+    }
+}
+
+/// Writes the export page by page as `reader` (which must hold `db::query`), so record and field rules
+/// apply as for a read, and stores the file in the plugin's storage.
+pub async fn write_export(reader: &PluginHostContext, plan: &ExportPlan) -> Result<WrittenExport, HostError> {
+    let format = plan.choice.format;
+    let mut writer = RowWriter::new(format, plan.columns.clone()).map_err(|e| fail(e.to_string()))?;
+    let mut after: Option<String> = None;
+    loop {
+        let filter = page_filter(&plan.filter, after.as_deref());
+        let page = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": filter, "limit": EXPORT_PAGE, "order": "id" })).await?);
+        writer.write(&page).map_err(|e| fail(e.to_string()))?;
+        let done = page.len() < EXPORT_PAGE as usize;
+        after = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
+        if done || after.is_none() {
+            break;
+        }
+    }
+    let rows = writer.rows();
+    let bytes = writer.finish().map_err(|e| fail(e.to_string()))?;
+    let mut random = [0u8; 8];
+    rand::RngExt::fill(&mut rand::rng(), &mut random);
+    let name = format!("exports/{}-{}.{}", plan.model, random.iter().map(|b| format!("{b:02x}")).collect::<String>(), format.extension());
+    let key = super::storage::plugin_key(reader, &name)?;
+    let size = bytes.len() as u64;
+    reader.services()?.media.put(&key, Bytes::from(bytes)).await.map_err(|e| {
+        log::error!("export: storage in `{}`: {e}", reader.database);
+        fail("storage is unavailable")
+    })?;
+    Ok(WrittenExport { storage_key: name, rows, bytes: size })
+}
+
+/// The answer to a preview: the first rows, the count and the numeric totals over the whole set.
+async fn export_preview(reader: &PluginHostContext, plan: &ExportPlan, defs: &[FieldDef], count: u64) -> Result<JsonValue, HostError> {
+    let found = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": plan.filter, "limit": PREVIEW_ROWS, "order": "id" })).await?);
+    let rows: Vec<JsonValue> = found
+        .iter()
+        .map(|row| JsonValue::Object(plan.columns.iter().map(|c| (c.clone(), row.get(c).cloned().unwrap_or(JsonValue::Null))).collect()))
+        .collect();
+    let aggs: Map<String, JsonValue> = plan
+        .columns
+        .iter()
+        .filter(|c| defs.iter().any(|f| &f.name == *c && matches!(f.kind, FieldType::Int | FieldType::Float | FieldType::Decimal)))
+        .map(|c| (c.clone(), json!({ "sum": c })))
+        .collect();
+    let totals = if aggs.is_empty() {
+        JsonValue::Object(Map::new())
+    } else {
+        let reply = super::db::db_aggregate(reader, &json!({ "model": plan.model, "filter": plan.filter, "aggs": aggs })).await?;
+        rows_of(reply).into_iter().next().unwrap_or_else(|| JsonValue::Object(Map::new()))
+    };
+    Ok(json!({ "ok": true, "data": {
+        "preview": true,
+        "count": count,
+        "format": plan.choice.format.extension(),
+        "switched_from": plan.choice.switched_from.map(DataFormat::extension),
+        "rows": rows,
+        "totals": totals,
+    } }))
+}
+
+/// `export::run`: the records the caller may see, written to a file in the plugin's storage, or with
+/// `preview` the first rows and the totals.
 ///
 /// Values are written as stored (ISO dates, decimals as plain text), so the file can be imported again;
-/// field and record rules apply exactly as for a read. At most `export.max_rows` records (50 000).
+/// field and record rules apply exactly as for a read. The format is the one asked for (`csv` by default)
+/// unless it cannot hold that many rows; `auto` picks by the `export.*_max_rows` tiers. At most
+/// `export.max_rows` records.
 pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
     ctx.require_cap("export::run")?;
     let req: ExportRequest = parse_req(payload)?;
-    let format = req.format.as_deref().unwrap_or("csv");
-    if !matches!(format, "csv" | "json") {
-        return Err(HostError::InvalidPayload("`format` is csv or json".into()));
-    }
+    let requested = DataFormat::parse(req.format.as_deref().unwrap_or("csv")).map_err(|e| HostError::InvalidPayload(e.to_string()))?;
     let defs = model_def_fields(ctx, &req.model)?;
     let names: Vec<String> = match &req.fields {
         Some(list) => {
@@ -347,80 +456,39 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
         }
         None => defs
             .iter()
-            .filter(|f| !f.deprecated && !matches!(f.kind, crate::data_model::FieldType::Many2many | crate::data_model::FieldType::Child))
+            .filter(|f| !f.deprecated && !matches!(f.kind, FieldType::Many2many | FieldType::Child))
             .map(|f| f.name.clone())
             .collect(),
     };
-    let max = super::settings_read::effective_settings(ctx, &["export.max_rows"])
-        .await
-        .get("export.max_rows")
-        .and_then(JsonValue::as_u64)
-        .unwrap_or(DEFAULT_EXPORT_ROWS);
+    let values = super::settings_read::effective_settings(ctx, &["export.xlsx_max_rows", "export.csv_max_rows", "export.max_rows"]).await;
+    let tiers = Tiers {
+        xlsx_max_rows: setting(&values, "export.xlsx_max_rows", DEFAULT_XLSX_MAX_ROWS),
+        csv_max_rows: setting(&values, "export.csv_max_rows", DEFAULT_CSV_MAX_ROWS),
+    };
+    let max = setting(&values, "export.max_rows", DEFAULT_MAX_ROWS);
 
     // Exporting is allowed by `export::run`; the reading it does needs no other capability of the plugin.
     let mut reader = ctx.clone();
     reader.granted_capabilities.insert("db::query".into());
-    let mut rows: Vec<JsonValue> = Vec::new();
-    let mut after: Option<String> = None;
-    loop {
-        let mut filter = req.filter.clone();
-        if let Some(last) = &after {
-            let page = json!({ "id": { "gt": last } });
-            filter = if filter.is_empty() { page.as_object().cloned().unwrap_or_default() } else { Map::from_iter([("and".to_string(), json!([JsonValue::Object(filter), page]))]) };
-        }
-        let reply = super::db::db_find(&reader, &json!({ "model": req.model, "filter": filter, "limit": EXPORT_PAGE, "order": "id" })).await?;
-        let page = reply.get("data").and_then(JsonValue::as_array).cloned().unwrap_or_default();
-        let done = page.len() < EXPORT_PAGE as usize;
-        after = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
-        rows.extend(page);
-        if rows.len() as u64 > max {
-            return Err(fail(format!("more than {max} records match; narrow the filter")));
-        }
-        if done || after.is_none() {
-            break;
-        }
+    let count = super::db::db_count(&reader, &json!({ "model": req.model, "filter": req.filter })).await?["data"].as_u64().unwrap_or(0);
+    if count > max {
+        return Err(fail(format!("more than {max} records match; narrow the filter")));
     }
-
-    let (bytes, extension): (Vec<u8>, &str) = if format == "json" {
-        let shaped: Vec<JsonValue> = rows
-            .iter()
-            .map(|row| {
-                let mut out = Map::new();
-                if req.include_id {
-                    out.insert("id".into(), row.get("id").cloned().unwrap_or(JsonValue::Null));
-                }
-                for name in &names {
-                    out.insert(name.clone(), row.get(name).cloned().unwrap_or(JsonValue::Null));
-                }
-                JsonValue::Object(out)
-            })
-            .collect();
-        (serde_json::to_vec(&shaped).map_err(|e| fail(e.to_string()))?, "json")
-    } else {
-        let mut text = String::from('\u{feff}');
-        let header: Vec<String> = req.include_id.then(|| "id".to_string()).into_iter().chain(names.iter().cloned()).collect();
-        text.push_str(&header.join(","));
-        text.push('\n');
-        for row in &rows {
-            let cells: Vec<String> = req
-                .include_id
-                .then(|| csv_cell(row.get("id").unwrap_or(&JsonValue::Null)))
-                .into_iter()
-                .chain(names.iter().map(|name| csv_cell(row.get(name).unwrap_or(&JsonValue::Null))))
-                .collect();
-            text.push_str(&cells.join(","));
-            text.push('\n');
-        }
-        (text.into_bytes(), "csv")
+    let plan = ExportPlan {
+        columns: req.include_id.then(|| "id".to_string()).into_iter().chain(names).collect(),
+        choice: choose_format(requested, count, &tiers),
+        model: req.model,
+        filter: req.filter,
     };
-    let mut random = [0u8; 8];
-    rand::RngExt::fill(&mut rand::rng(), &mut random);
-    let name = format!("exports/{}-{}.{extension}", req.model, random.iter().map(|b| format!("{b:02x}")).collect::<String>());
-    let key = super::storage::plugin_key(ctx, &name)?;
-    let size = bytes.len();
-    ctx.services()?.media.put(&key, Bytes::from(bytes)).await.map_err(|e| {
-        log::error!("export: storage in `{}`: {e}", ctx.database);
-        fail("storage is unavailable")
-    })?;
-    Ok(json!({ "ok": true, "data": { "storage_key": name, "rows": rows.len(), "bytes": size, "format": extension } }))
+    if req.preview {
+        return export_preview(&reader, &plan, &defs, count).await;
+    }
+    let written = write_export(&reader, &plan).await?;
+    Ok(json!({ "ok": true, "data": {
+        "storage_key": written.storage_key,
+        "rows": written.rows,
+        "bytes": written.bytes,
+        "format": plan.choice.format.extension(),
+        "switched_from": plan.choice.switched_from.map(DataFormat::extension),
+    } }))
 }
