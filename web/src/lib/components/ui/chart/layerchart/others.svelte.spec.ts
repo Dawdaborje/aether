@@ -192,11 +192,45 @@ describe('empty data', () => {
 		['heatmap', heatmap({ rows: [], row_keys: [], matrix: [] })],
 		['sankey', sankey({ links: [] })],
 		['treemap', treemap({ series: [{ name: 'Amount', measure: 'amount', values: [0, 0, 0] }] })],
-		['map', map({ categories: [], keys: [], series: [] })]
+		['map', map({ categories: [], keys: [], series: [] })],
+		['all-zero bubble', bubble({ points: [{ label: 'North', key: 'n', x: 0, y: 0, size: 0 }] })],
+		[
+			'all-zero heatmap',
+			heatmap({
+				matrix: [
+					[0, 0],
+					[0, 0]
+				]
+			})
+		],
+		['all-zero map', map({ series: [{ name: 'Amount', measure: 'amount', values: [0, 0, 0] }] })]
 	] as [string, Card][])('%s says so', async (_, card) => {
 		const { view } = await show(card);
 		expect(document.body.textContent).toContain('No data for this selection');
 		expect(document.body.textContent).not.toContain('could not be shown');
 		view.unmount();
+	});
+});
+
+describe('keyboard', () => {
+	it('shows a focus ring on a transparent hit target', async () => {
+		await show(sankey());
+		const band = mark('North to Lost: 1');
+		expect(band.getAttribute('stroke')).toBe('transparent');
+		band.focus();
+		expect(document.activeElement).toBe(band);
+		expect(band.getAttribute('class')).toContain('focus-visible:stroke-ring');
+	});
+
+	it('Enter and Space on a focused mark drill into it', async () => {
+		const { onsegment } = await show(heatmap());
+		const row = mark('South');
+		row.focus();
+		row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		expect(onsegment).toHaveBeenLastCalledWith({ region: 's' }, 'South');
+		const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+		mark('North · Lost: 1').dispatchEvent(space);
+		expect(space.defaultPrevented).toBe(true);
+		expect(onsegment).toHaveBeenLastCalledWith({ region: 'n', stage: 'lost' }, 'North · Lost');
 	});
 });

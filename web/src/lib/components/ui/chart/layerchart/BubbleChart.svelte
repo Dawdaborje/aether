@@ -50,7 +50,7 @@
 	<MarkTooltip />
 {/snippet}
 
-{#if card.points.length === 0}
+{#if !card.points.some((p) => p.x || p.y || p.size)}
 	<div
 		class="flex h-40 items-center justify-center rounded-md bg-muted/40 text-sm text-muted-foreground"
 	>

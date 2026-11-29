@@ -4,6 +4,7 @@
 	import { clip, formatValue, niceScale, seriesColor } from '$lib/components/widgets/board/format';
 	import ChartContainer from '../chart-container.svelte';
 	import ChartTooltip from '../chart-tooltip.svelte';
+	import { act } from './marks';
 
 	let {
 		card,
@@ -42,7 +43,13 @@
 		Object.fromEntries(series.map((s) => [s.key, { label: s.label, color: s.color }]))
 	);
 	const layout = $derived(
-		stacked ? (card.kind === 'area' ? 'stack' : 'stackDiverging') : multi && !lines ? 'group' : 'overlap'
+		stacked
+			? card.kind === 'area'
+				? 'stack'
+				: 'stackDiverging'
+			: multi && !lines
+				? 'group'
+				: 'overlap'
 	);
 
 	const goal = $derived(card.target != null && !round ? card.target : null);
@@ -138,17 +145,6 @@
 		);
 		return `${card.categories[c]}: ${values.join(', ')}`;
 	}
-	/** Click and Enter/Space on a mark. */
-	function act(c: number, s: number | null) {
-		return {
-			role: 'button',
-			tabindex: 0,
-			'data-part': 'chart.mark',
-			class: 'cursor-pointer outline-none focus-visible:opacity-70',
-			onclick: () => pick(c, s),
-			onkeydown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && pick(c, s)
-		};
-	}
 
 	const pieTotal = $derived((card.series[0]?.values ?? []).reduce((a, b) => a + b, 0));
 	const compact = (v: unknown) => formatValue(v, 'compact');
@@ -196,12 +192,10 @@
 											fill={seriesColor(c)}
 											stroke="var(--card)"
 											strokeWidth={1.5}
-											aria-label="{card.categories[c]}: {formatValue(
-												values[c],
-												card.format,
-												card.currency
-											)}"
-											{...act(c, null)}
+											{...act(
+												`${card.categories[c]}: ${formatValue(values[c], card.format, card.currency)}`,
+												() => pick(c, null)
+											)}
 										/>
 									{/each}
 								{/snippet}
@@ -294,11 +288,10 @@
 								width={Math.max(1, bw * 2)}
 								height={context.height}
 								fill="transparent"
-								aria-label={bandLabel(d.c)}
 								onpointerenter={(e) => context.tooltip.show(e, d)}
 								onpointermove={(e) => context.tooltip.show(e, d)}
 								onpointerleave={() => context.tooltip.hide()}
-								{...act(d.c, null)}
+								{...act(bandLabel(d.c), () => pick(d.c, null))}
 							/>
 						{/each}
 					{:else}
@@ -313,8 +306,7 @@
 									fill={s.color}
 									strokeWidth={0}
 									tooltip
-									aria-label={label(d.c, i)}
-									{...act(d.c, multi ? i : null)}
+									{...act(label(d.c, i), () => pick(d.c, multi ? i : null))}
 								/>
 							{/each}
 						{/each}

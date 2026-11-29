@@ -55,7 +55,7 @@
 </script>
 
 <div bind:clientWidth={width} class="w-full min-w-0 overflow-hidden">
-	{#if card.categories.length === 0}
+	{#if !card.series[0]?.values.some((v) => v)}
 		<div
 			class="flex h-40 items-center justify-center rounded-md bg-muted/40 text-sm text-muted-foreground"
 		>

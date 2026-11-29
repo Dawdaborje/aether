@@ -43,7 +43,7 @@
 </script>
 
 <div bind:clientWidth={width} class="w-full min-w-0 overflow-hidden">
-	{#if card.rows.length === 0 || card.columns.length === 0}
+	{#if card.rows.length === 0 || card.columns.length === 0 || peak <= 0}
 		<div
 			class="flex h-40 items-center justify-center rounded-md bg-muted/40 text-sm text-muted-foreground"
 		>
