@@ -4,8 +4,15 @@
 	import { clip, formatValue, seriesColor } from '$lib/components/widgets/board/format';
 	import ChartContainer from '../chart-container.svelte';
 	import MarkTooltip from './MarkTooltip.svelte';
-	import { act, hover } from './marks';
-	import { hierarchy, type Node, type Tile } from './hierarchy';
+	import { act, hover } from '../marks';
+	import { hierarchy } from 'd3-hierarchy';
+
+	interface Tile {
+		c: number;
+		s: number | null;
+		value: number;
+		children?: Tile[];
+	}
 
 	let {
 		card,
@@ -24,12 +31,14 @@
 				.filter((t) => t.value > 0);
 			return { c, s: null, value: 0, children };
 		});
-		return hierarchy({
+		return hierarchy<Tile>({
 			c: -1,
 			s: null,
 			value: 0,
 			children: tiles.filter((t) => t.value > 0 || t.children?.length)
-		});
+		})
+			.sum((t) => (t.children ? 0 : t.value))
+			.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
 	});
 
 	function pick(t: Tile) {
@@ -44,7 +53,7 @@
 	const label = (t: Tile) => `${name(t)}: ${formatValue(t.value, card.format, card.currency)}`;
 </script>
 
-{#if root.value <= 0}
+{#if !root.value}
 	<div
 		class="flex h-40 items-center justify-center rounded-md bg-muted/40 text-sm text-muted-foreground"
 	>
@@ -57,8 +66,7 @@
 				<Svg>
 					<Treemap hierarchy={root} paddingInner={2} paddingTop={nested ? 16 : 0}>
 						{#snippet children({ nodes })}
-							{#each nodes as node, i (i)}
-								{@const n = node as unknown as Node}
+							{#each nodes as n, i (i)}
 								{@const w = (n.x1 ?? 0) - (n.x0 ?? 0)}
 								{@const h = (n.y1 ?? 0) - (n.y0 ?? 0)}
 								{#if n.depth > 0 && !n.children}

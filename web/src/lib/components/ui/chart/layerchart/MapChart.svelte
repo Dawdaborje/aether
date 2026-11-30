@@ -1,11 +1,17 @@
 <script lang="ts">
-	import { Chart, Circle, Svg } from 'layerchart';
+	import { Chart, GeoPath, GeoPoint, Svg } from 'layerchart';
+	import {
+		geoEquirectangular,
+		type GeoIdentityTransform,
+		type GeoProjection,
+		type GeoStream
+	} from 'd3-geo';
 	import type { SeriesCard } from '$lib/components/widgets/board/types';
 	import { findCountry, LAND, LAT, LNG } from '$lib/components/widgets/board/geo';
 	import { formatValue } from '$lib/components/widgets/board/format';
 	import ChartContainer from '../chart-container.svelte';
 	import MarkTooltip from './MarkTooltip.svelte';
-	import { act, hover } from './marks';
+	import { act, hover } from '../marks';
 
 	let {
 		card,
@@ -45,11 +51,38 @@
 		const field = card.dimensions[0];
 		onsegment?.(field ? { [field]: card.keys[c] ?? null } : {}, name);
 	}
-	/** The rough continent outlines, drawn on the chart's own scales. */
-	const land = (x: (v: number) => number, y: (v: number) => number) =>
-		LAND.map((ring) => `M ${ring.map(([lng, lat]) => `${x(lng)} ${y(lat)}`).join(' L ')} Z`).join(
-			' '
-		);
+	// The map's frame: longitude LNG and latitude LAT fill the chart.
+	const FRAME: GeoJSON.MultiPoint = {
+		type: 'MultiPoint',
+		coordinates: [
+			[LNG[0], LAT[0]],
+			[LNG[1], LAT[1]]
+		]
+	};
+	const LAND_SHAPE: GeoJSON.MultiPolygon = {
+		type: 'MultiPolygon',
+		coordinates: LAND.map((ring) => [ring])
+	};
+	const GRID: GeoJSON.MultiLineString = {
+		type: 'MultiLineString',
+		coordinates: [
+			...[-120, -60, 0, 60, 120].map((lng) => [
+				[lng, LAT[0]],
+				[lng, LAT[1]]
+			]),
+			...[60, 30, 0, -30].map((lat) => [
+				[LNG[0], lat],
+				[LNG[1], lat]
+			])
+		]
+	};
+	/** Project each vertex but join them straight, as the rough outlines are drawn (and no ring winding applies). */
+	const straight = (projection: GeoProjection | GeoIdentityTransform) => ({
+		point(this: { stream: GeoStream }, lng: number, lat: number) {
+			const [x, y] = (projection as GeoProjection)([lng, lat]) ?? [0, 0];
+			this.stream.point(x, y);
+		}
+	});
 	const label = (p: (typeof placed)[number]) =>
 		`${p.name}: ${formatValue(p.value, card.format, card.currency)}`;
 </script>
@@ -68,46 +101,30 @@
 			style="height: {Math.round((width * (LAT[0] - LAT[1])) / (LNG[1] - LNG[0]))}px"
 		>
 			<Chart
-				data={placed}
-				x="lng"
-				y="lat"
-				xDomain={[LNG[0], LNG[1]]}
-				yDomain={[LAT[1], LAT[0]]}
+				geo={{ projection: geoEquirectangular, fitGeojson: FRAME }}
 				tooltipContext={{ mode: 'manual' }}
 			>
 				{#snippet children({ context })}
 					<Svg>
 						<g class="pointer-events-none" aria-hidden="true">
-							{#each [-120, -60, 0, 60, 120] as lng (lng)}
-								<line
-									x1={context.xScale(lng)}
-									x2={context.xScale(lng)}
-									y1="0"
-									y2={context.height}
-									class="stroke-border"
-									stroke-dasharray="2 4"
-								/>
-							{/each}
-							{#each [60, 30, 0, -30] as lat (lat)}
-								<line
-									x1="0"
-									x2={context.width}
-									y1={context.yScale(lat)}
-									y2={context.yScale(lat)}
-									class="stroke-border"
-									stroke-dasharray="2 4"
-								/>
-							{/each}
-							<path
-								d={land(context.xScale, context.yScale)}
+							<GeoPath
+								geojson={GRID}
+								geoTransform={straight}
+								fill="none"
+								class="stroke-border"
+								stroke-dasharray="2 4"
+							/>
+							<GeoPath
+								geojson={LAND_SHAPE}
+								geoTransform={straight}
 								class="fill-muted stroke-border"
-								stroke-width="0.6"
+								strokeWidth={0.6}
 							/>
 						</g>
 						{#each placed as p (p.c)}
-							<Circle
-								cx={context.xScale(p.lng)}
-								cy={context.yScale(p.lat)}
+							<GeoPoint
+								long={p.lng}
+								lat={p.lat}
 								r={radius(p.value)}
 								fill="var(--chart-1)"
 								fillOpacity={0.55}

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { SeriesCard } from '$lib/components/widgets/board/types';
 	import { formatValue, seriesColor } from '$lib/components/widgets/board/format';
-	import { act } from '../layerchart/marks';
+	import { act } from '../marks';
 
 	let {
 		card,
@@ -74,7 +74,7 @@
 					<!-- The whole row is the hit target, so narrow stages stay easy to click. -->
 					<g {...act(`${stage.name}: ${full}`, () => pick(stage.c, stage.name))}>
 						<title>{stage.name}: {full}</title>
-						<rect x="0" {y} width={width} height={ROW} rx="4" fill="transparent" />
+						<rect x="0" {y} {width} height={ROW} rx="4" fill="transparent" />
 						<path
 							data-part="chart.stage"
 							d={trapezoid(i)}
@@ -83,7 +83,13 @@
 						/>
 					</g>
 					<g class="pointer-events-none" stroke="none">
-						<text x={LABEL} y={y + ROW / 2} dy="0.35em" text-anchor="end" class="fill-muted-foreground">
+						<text
+							x={LABEL}
+							y={y + ROW / 2}
+							dy="0.35em"
+							text-anchor="end"
+							class="fill-muted-foreground"
+						>
 							{stage.name.length > 18 ? `${stage.name.slice(0, 17)}…` : stage.name}
 						</text>
 						<text

@@ -4,7 +4,7 @@
 	import { clip, formatValue } from '$lib/components/widgets/board/format';
 	import ChartContainer from '../chart-container.svelte';
 	import MarkTooltip from './MarkTooltip.svelte';
-	import { act, hover } from './marks';
+	import { act, hover } from '../marks';
 
 	let {
 		card,

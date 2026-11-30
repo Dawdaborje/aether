@@ -4,7 +4,7 @@
 	import { clip, formatValue, niceScale, seriesColor } from '$lib/components/widgets/board/format';
 	import ChartContainer from '../chart-container.svelte';
 	import ChartTooltip from '../chart-tooltip.svelte';
-	import { act } from './marks';
+	import { act } from '../marks';
 
 	let {
 		card,

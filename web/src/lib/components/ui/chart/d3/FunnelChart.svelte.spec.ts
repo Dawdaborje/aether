@@ -33,7 +33,7 @@ describe('FunnelChart', () => {
 		view.unmount();
 	});
 
-	it("draws each stage as its share of the first, at least 4 %", async () => {
+	it('draws each stage as its share of the first, at least 4 %', async () => {
 		const { view } = await show(funnel([100, 20, 50, 0]));
 		const widths = marks().map((m) => shape(m).getBBox().width);
 		expect(widths[1] / widths[0]).toBeCloseTo(0.5, 2);

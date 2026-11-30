@@ -177,6 +177,12 @@ describe('map', () => {
 	it('clicking a country drills into it and lists what is not a country', async () => {
 		const { onsegment } = await show(map());
 		expect(marks()).toHaveLength(2);
+		// Same equirectangular frame as before: longitude −180…180 and latitude 84…−58 fill the chart.
+		const svg = document.querySelector('svg')!.getBoundingClientRect();
+		const se = mark('Sweden: 5').getBoundingClientRect();
+		expect(se.x + se.width / 2 - svg.x).toBeCloseTo(((18.6 + 180) / 360) * svg.width, 0);
+		expect(se.y + se.height / 2 - svg.y).toBeCloseTo(((84 - 60.1) / 142) * svg.height, 0);
+		expect(document.querySelectorAll('path.fill-muted')).toHaveLength(1);
 		click(mark('Sweden: 5'));
 		expect(onsegment).toHaveBeenCalledWith({ country: 'SE' }, 'Sweden');
 		expect(document.body.textContent).toContain(
