@@ -36,6 +36,34 @@
 	);
 
 	let query = $state('');
+	let searchInput = $state<HTMLInputElement | null>(null);
+
+	const firstName = $derived(
+		(authSession.me?.user.display_name || authSession.me?.user.username || '').split(/\s+/)[0]
+	);
+	const hour = new Date().getHours();
+	const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+	const today = new Date().toLocaleDateString(undefined, {
+		weekday: 'long',
+		month: 'long',
+		day: 'numeric'
+	});
+	// Apps with a live number take two columns, so the number reads as a figure, not a footnote.
+	const wide = (app: AppTileData) =>
+		app.tile && launcher?.variant !== 'list' ? 'sm:col-span-2' : '';
+
+	// `/` jumps to the search, unless the person is already typing somewhere.
+	function onKeydown(event: KeyboardEvent) {
+		const target = event.target as HTMLElement;
+		if (
+			event.key !== '/' ||
+			target.isContentEditable ||
+			/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+		)
+			return;
+		event.preventDefault();
+		searchInput?.focus();
+	}
 	let openFolderId = $state<string | null>(null);
 	let modalOpen = $state(false);
 
@@ -91,49 +119,66 @@
 	}
 </script>
 
-<div class="mx-auto flex w-full {widthClass} flex-1 flex-col gap-6 px-4 py-6 md:px-8">
-	<header class="flex flex-wrap items-center justify-center gap-3 sm:justify-between">
-		<div class="min-w-0 text-center sm:text-left">
-			<h1 class="text-xl font-semibold tracking-tight">Apps</h1>
-			<p class="text-sm text-muted-foreground">
-				Open an app. Related modules share a folder; small modules join the host sidebar. Plugins
-				outside a workspace stay standalone.
-			</p>
-		</div>
-		<div class="flex w-full items-center justify-between gap-2">
-			<div class="relative min-w-0 flex-1 sm:w-72 sm:flex-none">
-				<AppIcon
-					name="search"
-					class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground"
-				/>
-				<Input
-					bind:value={query}
-					type="search"
-					placeholder="Search apps…"
-					aria-label="Search apps"
-					class="pl-9"
-				/>
+<svelte:window onkeydown={onKeydown} />
+
+<div class="mx-auto flex w-full {widthClass} flex-1 flex-col gap-10 px-4 py-6 md:px-8">
+	<header class="flex flex-col gap-6 pt-2 sm:pt-6">
+		<div class="flex flex-wrap items-end justify-between gap-4">
+			<div class="min-w-0">
+				<p class="type-label text-muted-foreground">
+					{orgStore.currentName ? `${orgStore.currentName} · ` : ''}{today}
+				</p>
+				<h1 class="mt-2 text-4xl leading-tight font-light sm:text-[2.625rem]">
+					{greeting}{firstName ? `, ${firstName}` : ''}
+				</h1>
 			</div>
 			{#if authSession.isDeveloper}
-				<Button class="shrink-0" size="sm" variant="outline" href={resolve('/desk/apps')}
-					>Manage apps</Button
-				>
+				<Button class="shrink-0" size="sm" variant="ghost" href={resolve('/desk/apps')}>
+					Manage apps
+					<AppIcon name="arrow-right" data-icon="inline-end" />
+				</Button>
 			{/if}
+		</div>
+		<div class="relative w-full">
+			<AppIcon
+				name="search"
+				class="pointer-events-none absolute top-1/2 left-4 z-10 size-5 -translate-y-1/2 text-muted-foreground"
+			/>
+			<Input
+				bind:ref={searchInput}
+				bind:value={query}
+				type="search"
+				placeholder="Search {apps.length || ''} apps by name, purpose or folder"
+				aria-label="Search apps"
+				aria-keyshortcuts="/"
+				class="h-12 pr-12 pl-12 text-base"
+			/>
+			<kbd
+				class="pointer-events-none absolute top-1/2 right-4 hidden -translate-y-1/2 border border-border px-1.5 font-mono text-xs text-muted-foreground sm:block"
+				aria-hidden="true">/</kbd
+			>
 		</div>
 	</header>
 
 	{#if appsStore.setup.length > 0}
 		<section aria-label="Setup" class="flex flex-col gap-2">
-			<h2 class="text-sm font-medium">Finish setting up</h2>
-			<ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-				{#each appsStore.setup as step (step.href)}
+			<h2 class="type-heading">
+				Finish setting up
+				<span class="ml-2 type-label text-muted-foreground">
+					{appsStore.setup.length}
+					{appsStore.setup.length === 1 ? 'step' : 'steps'} left
+				</span>
+			</h2>
+			<ol class="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-3">
+				{#each appsStore.setup as step, i (step.href)}
 					<li>
 						{#if step.modal}
 							<button
 								type="button"
-								class="flex h-full w-full flex-col gap-1 border border-border bg-card p-4 text-left transition-colors hover:bg-accent"
+								class="group flex h-full w-full flex-col gap-1 bg-card p-4 text-left transition-colors hover:bg-layer-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 								onclick={() => (openStep = step.href)}
 							>
+								<span class="font-mono text-xs text-primary">{String(i + 1).padStart(2, '0')}</span>
 								<span class="text-sm font-medium">{step.title}</span>
 								{#if step.description}
 									<span class="text-xs text-muted-foreground">{step.description}</span>
@@ -150,8 +195,9 @@
 							<!-- eslint-disable svelte/no-navigation-without-resolve -- navHref() applies the app's base path -->
 							<a
 								href={navHref(step.href)}
-								class="flex h-full flex-col gap-1 border border-border bg-card p-4 transition-colors hover:bg-accent"
+								class="group flex h-full flex-col gap-1 bg-card p-4 transition-colors hover:bg-layer-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 							>
+								<span class="font-mono text-xs text-primary">{String(i + 1).padStart(2, '0')}</span>
 								<span class="text-sm font-medium">{step.title}</span>
 								{#if step.description}
 									<span class="text-xs text-muted-foreground">{step.description}</span>
@@ -161,7 +207,7 @@
 						{/if}
 					</li>
 				{/each}
-			</ul>
+			</ol>
 		</section>
 	{/if}
 
@@ -169,7 +215,7 @@
 		{#if appsStore.apps === null}
 			<ul data-part="apps.grid" class={gridClass}>
 				{#each Array(8) as _, i (i)}
-					<li><Skeleton class="h-36 w-full rounded-xl" /></li>
+					<li><Skeleton class="h-36 w-full rounded-tile" /></li>
 				{/each}
 			</ul>
 		{:else if appsStore.problem === 'failed'}
@@ -192,14 +238,14 @@
 			{:else}
 				<ul data-part="apps.grid" class={gridClass}>
 					{#each searchHits as app (app.plugin)}
-						<li><AppTile {app} /></li>
+						<li class={wide(app)}><AppTile {app} /></li>
 					{/each}
 				</ul>
 			{/if}
 		{:else}
 			<ul data-part="apps.grid" class={gridClass}>
 				{#each homeEntries as entry (entry.kind === 'app' ? entry.app.plugin : entry.id)}
-					<li>
+					<li class={entry.kind === 'app' ? wide(entry.app) : ''}>
 						{#if entry.kind === 'app'}
 							<AppTile app={entry.app} />
 						{:else}

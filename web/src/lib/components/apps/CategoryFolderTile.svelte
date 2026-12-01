@@ -3,6 +3,7 @@
 	import { iconRef } from '$lib/icons';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import type { AppCategory, AppTileData } from './types';
+	import { appAccent } from '$lib/apps/accent';
 
 	let {
 		category,
@@ -42,7 +43,7 @@
 	{onclick}
 >
 	<div
-		class="flex h-full gap-3 rounded-tile p-4 transition-colors group-hover:bg-accent group-focus-visible:ring-2 group-focus-visible:ring-ring {variant ===
+		class="flex h-full gap-3 rounded-tile p-4 transition-colors group-hover:bg-layer-hover group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-ring {variant ===
 		'list'
 			? 'flex-row items-center p-2 text-left'
 			: variant === 'cards'
@@ -50,7 +51,10 @@
 				: 'flex-col items-center text-center'}"
 	>
 		<span
-			class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-tile bg-primary/10 sm:size-16"
+			class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-tile sm:size-16"
+			style="background-color: color-mix(in oklab, {appAccent(
+				category.id
+			)} 14%, transparent); color: {appAccent(category.id)}"
 			aria-hidden="true"
 		>
 			{#if showLogo && category.logo_url}
@@ -61,13 +65,16 @@
 					onerror={() => (logoFailed = true)}
 				/>
 			{:else if Icon}
-				<AppIcon name={Icon} class="size-7 text-primary" />
+				<AppIcon name={Icon} class="size-7" />
 			{:else if previews.length > 0}
 				<span class="grid size-10 grid-cols-2 gap-0.5 sm:size-12 sm:gap-1">
 					{#each previews as app (app.plugin)}
 						{@const MemberIcon = iconRef(app.icon)}
 						<span
-							class="flex items-center justify-center overflow-hidden rounded bg-primary/10 text-primary"
+							class="flex items-center justify-center overflow-hidden rounded"
+							style="background-color: color-mix(in oklab, {appAccent(
+								app.plugin
+							)} 20%, transparent); color: {appAccent(app.plugin)}"
 						>
 							{#if app.logo_url}
 								<img src={app.logo_url} alt="" class="size-full object-contain p-0.5" />
@@ -78,7 +85,7 @@
 					{/each}
 				</span>
 			{:else}
-				<span class="text-xl font-semibold text-primary">
+				<span class="text-xl font-semibold">
 					{category.label.charAt(0).toUpperCase()}
 				</span>
 			{/if}

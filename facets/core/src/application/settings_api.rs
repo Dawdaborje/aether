@@ -90,9 +90,6 @@ pub async fn require_org_developer(
             Json(json!({ "error": "invalid session" })),
         ));
     }
-    if actor.is_developer {
-        return Ok(());
-    }
     let session = databases.fresh_session();
     match crate::org_admin::is_org_developer(
         &session,
@@ -211,9 +208,6 @@ async fn resolve_settings_org(
     }
 
     // session_only with an empty session org: same sole-membership rule as Apps /me.
-    if actor.is_developer {
-        return None;
-    }
     match membership_db_names(state, &actor.user_id).await {
         Ok(memberships) => match memberships.as_slice() {
             [only] => Some(org_ref_from_db(only)),
@@ -226,8 +220,9 @@ async fn resolve_settings_org(
     }
 }
 
-/// Developers always may. Org owner / `org_admin` may when an organization is selected
-/// (their writes become organization overrides, never global defaults).
+/// With no organization selected (the global defaults) only developers may. Within an organization
+/// only its owner / `org_admin` may (their writes become organization overrides); being a developer
+/// grants nothing there.
 async fn require_settings_access(
     databases: &Databases,
     actor: &SessionActor,
@@ -239,17 +234,17 @@ async fn require_settings_access(
             Json(json!({ "error": "invalid session" })),
         ));
     }
-    if actor.is_developer {
-        return Ok(());
-    }
     let Some(org) = org else {
+        if actor.is_developer {
+            return Ok(());
+        }
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "organization required" })),
         ));
     };
     let core = databases.fresh_session();
-    match can_manage_admin_role(&core, &databases.namespace(), &org.db_name, &actor.user_id, false).await
+    match can_manage_admin_role(&core, &databases.namespace(), &org.db_name, &actor.user_id).await
     {
         Ok(true) => Ok(()),
         Ok(false) => Err((

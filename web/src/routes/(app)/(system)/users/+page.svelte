@@ -8,10 +8,6 @@
 
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (authSession.isDeveloper) {
-			void goto(resolve('/desk/users'), { replaceState: true });
-			return;
-		}
 		if (!authSession.canManageUsers) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
@@ -21,7 +17,7 @@
 <ControlPanel crumbs={[{ label: 'Users' }]} />
 
 <div class="w-full space-y-4 px-4 py-4 md:px-6">
-	{#if authSession.isLoading || authSession.isDeveloper}
+	{#if authSession.isLoading}
 		<p class="text-sm text-muted-foreground">Opening users…</p>
 	{:else if !authSession.canManageUsers}
 		<p class="text-sm text-muted-foreground">You do not manage users in this organization.</p>

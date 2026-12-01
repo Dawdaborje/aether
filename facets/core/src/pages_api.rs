@@ -97,7 +97,7 @@ impl PageRow {
 pub(crate) struct PageAccess {
     /// The signed-in member, if any. `identify` has already downgraded users who do not belong to the organization.
     user: Option<String>,
-    /// Unrestricted developers open every page and screen.
+    /// Unrestricted developers open `Developer` screens; everything else needs roles like anyone.
     is_developer: bool,
     user_roles: Vec<String>,
     /// Every role defined in the organization (a page that names no roles needs one of its own plugin's).
@@ -113,7 +113,7 @@ impl PageAccess {
         if let Some(user) = &access.user {
             let (core, org) = tokio::try_join!(state.core(), state.org(&identity.org_db))
                 .map_err(|error| internal("databases for member permissions", error))?;
-            let flags = member_permissions(&state.cache, &core, &org, &identity.org_db, user, access.is_developer)
+            let flags = member_permissions(&state.cache, &core, &org, &identity.org_db, user)
                 .await
                 .map_err(|error| internal("member permissions", error))?;
             access.flags = Some(flags);
@@ -134,9 +134,7 @@ impl PageAccess {
             .map(|session| session.user.is_super_user)
             .unwrap_or(false);
         let mut access = Self { user, is_developer, user_roles: Vec::new(), org_roles: Vec::new(), flags: None };
-        if let Some(user_id) = &access.user
-            && !is_developer
-        {
+        if let Some(user_id) = &access.user {
             let org_db = state
                 .org(&identity.org_db)
                 .await
@@ -151,7 +149,7 @@ impl PageAccess {
         Ok(access)
     }
 
-    /// A public page: anyone. Otherwise a signed-in member who is a developer or holds the roles the page needs
+    /// A public page: anyone. Otherwise a signed-in member who holds the roles the page needs
     /// (a page that names no roles needs a role of its own plugin, when the plugin offers any).
     pub(crate) fn may_open(&self, page: &PageRow) -> bool {
         if page.is_public {
@@ -159,8 +157,7 @@ impl PageAccess {
         }
         let required = page.required_roles.as_deref().unwrap_or(&[]);
         self.user.is_some()
-            && (self.is_developer
-                || crate::roles::allows_in_plugin(&self.user_roles, required, &page.plugin_name, &self.org_roles))
+            && crate::roles::allows_in_plugin(&self.user_roles, required, &page.plugin_name, &self.org_roles)
     }
 
     /// A kernel screen; see [`crate::system_screens::SCREENS`].
@@ -168,7 +165,7 @@ impl PageAccess {
         if self.user.is_none() {
             return false;
         }
-        let has = |flag: fn(&MemberPermissions) -> bool| self.is_developer || self.flags.as_ref().is_some_and(flag);
+        let has = |flag: fn(&MemberPermissions) -> bool| self.flags.as_ref().is_some_and(flag);
         match gate {
             Gate::Member => true,
             Gate::ManageUsers => has(|p| p.can_manage_users),
@@ -361,13 +358,6 @@ async fn permitted_contributions(
     }) {
         return all;
     }
-    let is_developer = identity
-        .session
-        .as_ref()
-        .is_some_and(|session| session.user.is_super_user);
-    if is_developer {
-        return all;
-    }
     let Actor::User(user_id) = &identity.actor else {
         return Vec::new();
     };
@@ -427,19 +417,50 @@ fn merge_contributions(tree: &mut Value, mut contributions: Vec<PageRow>) {
     if contributions.is_empty() {
         return;
     }
-    let tabs: Vec<Value> = contributions
+    // One plugin's content, scoped to that plugin: a tab of its own, or a `scope` inside a shared tab.
+    let scoped = |page: &PageRow, kind: &str| {
+        let mut node = serde_json::Map::new();
+        node.insert("type".into(), json!(kind));
+        node.insert("plugin".into(), json!(page.plugin_name));
+        if let Some(params) = page.component_tree.get("params") {
+            node.insert("params".into(), params.clone());
+        }
+        if let Some(children) = page.component_tree.get("children") {
+            node.insert("children".into(), children.clone());
+        }
+        node
+    };
+    // Contributions with the same title share one tab, in the place of the first; each keeps its own plugin and
+    // shows under its `section` heading. A title only one plugin uses is a tab of its own, as before.
+    let mut groups: Vec<(String, Vec<PageRow>)> = Vec::new();
+    for page in contributions {
+        match groups.iter_mut().find(|(title, _)| *title == page.title) {
+            Some((_, members)) => members.push(page),
+            None => groups.push((page.title.clone(), vec![page])),
+        }
+    }
+    let tabs: Vec<Value> = groups
         .into_iter()
-        .map(|page| {
-            let mut tab = serde_json::Map::new();
-            tab.insert("type".into(), json!("page"));
-            tab.insert("title".into(), json!(page.title));
-            tab.insert("plugin".into(), json!(page.plugin_name));
-            if let Some(params) = page.component_tree.get("params") {
-                tab.insert("params".into(), params.clone());
-            }
-            if let Some(children) = page.component_tree.get("children") {
-                tab.insert("children".into(), children.clone());
-            }
+        .map(|(title, members)| {
+            let mut tab = if let [only] = members.as_slice() {
+                scoped(only, "page")
+            } else {
+                let sections = members
+                    .iter()
+                    .map(|page| {
+                        let mut section = scoped(page, "scope");
+                        if let Some(heading) = page.component_tree.get("section") {
+                            section.insert("title".into(), heading.clone());
+                        }
+                        Value::Object(section)
+                    })
+                    .collect::<Vec<_>>();
+                let mut tab = serde_json::Map::new();
+                tab.insert("type".into(), json!("page"));
+                tab.insert("children".into(), Value::Array(sections));
+                tab
+            };
+            tab.insert("title".into(), json!(title));
             Value::Object(tab)
         })
         .collect();
@@ -490,7 +511,7 @@ async fn page_model_info(state: &AppState, page: &PageRow) -> Result<Option<Mode
         .map(|(_, definition)| ModelInfo::from_definition(definition)))
 }
 
-/// The roles the caller holds, and whether they are a developer (who holds every role).
+/// The roles the caller holds, and whether they are a developer (for overlay conditions only).
 async fn caller_roles(state: &AppState, identity: &Identity) -> (Vec<String>, bool) {
     let developer = identity
         .session
@@ -1140,8 +1161,9 @@ mod tests {
         assert!(access(true, false, &["crm.sales"], &["crm.sales", "hr.clerk"], None).may_open(&plain));
         assert!(access(true, false, &["hr.clerk"], &["hr.clerk"], None).may_open(&plain), "a plugin without roles is open to members with a role");
         assert!(!access(true, false, &[], &["hr.clerk"], None).may_open(&plain), "a member with no roles sees nothing");
-        // Developers open everything.
-        assert!(access(true, true, &[], &["crm.sales"], None).may_open(&sales));
+        // Being a developer opens no plugin page: the roles decide.
+        assert!(!access(true, true, &[], &["crm.sales"], None).may_open(&sales));
+        assert!(access(true, true, &["crm.sales"], &["crm.sales"], None).may_open(&sales));
     }
 
     #[test]
@@ -1153,7 +1175,11 @@ mod tests {
         assert!(open(&access(false, false, &[], &[], None)).is_empty(), "no member, no screen");
         assert_eq!(open(&access(true, false, &[], &[], Some(MemberPermissions::default()))), [Gate::Member]);
         assert_eq!(open(&access(true, false, &[], &[], None)), [Gate::Member], "flags not loaded: nothing beyond members");
-        assert_eq!(open(&access(true, true, &[], &[], None)), all, "a developer opens every screen");
+        assert_eq!(
+            open(&access(true, true, &[], &[], Some(MemberPermissions::default()))),
+            [Gate::Member, Gate::Developer],
+            "a developer opens developer screens only; the rest needs roles"
+        );
         let flag = |f: fn(&mut MemberPermissions)| {
             let mut p = MemberPermissions::default();
             f(&mut p);
@@ -1194,6 +1220,34 @@ mod tests {
         assert_eq!(tabs[1]["title"], "Documents");
         assert_eq!(tabs[1]["plugin"], "hr_documents");
         assert_eq!(tabs[1]["params"], "employee={id}");
+    }
+
+    #[test]
+    fn contributions_with_one_title_share_a_tab() {
+        let mut tree = json!({ "type": "page", "children": [{ "type": "notebook", "children": [] }] });
+        let tab = |plugin: &str, title: &str, section: &str, sort: &str| {
+            let mut row = page(&format!("/x/_tab-{plugin}"), plugin);
+            row.title = title.into();
+            row.component_tree = json!({ "type": "page", "params": "employee={id}", "section": section, "sort": sort,
+                "children": [{ "type": "view", "source": plugin }] });
+            row
+        };
+        merge_contributions(&mut tree, vec![
+            tab("hr_attendance", "Time", "Attendance", "50"),
+            tab("hr_assets", "Assets", "", "45"),
+            tab("hr_leave", "Time", "Leave", "40"),
+        ]);
+        let tabs = tree["children"][0]["children"].as_array().unwrap();
+        assert_eq!(tabs.len(), 2);
+        // The shared tab sits where its first member sorts, members in sort order, each in its own plugin.
+        assert_eq!(tabs[0]["title"], "Time");
+        assert!(tabs[0].get("plugin").is_none());
+        let sections = tabs[0]["children"].as_array().unwrap();
+        assert_eq!((sections[0]["type"].as_str(), sections[0]["plugin"].as_str(), sections[0]["title"].as_str()), (Some("scope"), Some("hr_leave"), Some("Leave")));
+        assert_eq!((sections[1]["plugin"].as_str(), sections[1]["params"].as_str()), (Some("hr_attendance"), Some("employee={id}")));
+        assert_eq!(sections[1]["children"][0]["source"], "hr_attendance");
+        // A title of one plugin stays a tab of its own.
+        assert_eq!((tabs[1]["title"].as_str(), tabs[1]["plugin"].as_str()), (Some("Assets"), Some("hr_assets")));
     }
 
     #[test]

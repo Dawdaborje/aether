@@ -29,7 +29,7 @@ is ready to use. Then:
 - There is no way to create, disable, delete, switch or leave organizations. Handing the
   organization to another member (ownership transfer) works.
 - The web never shows the organization itself: no organization list, switcher or name in the
-  top bar. Its pages are links in the desk sidebar: **Company** (name, logo, description),
+  top bar. Its pages are links in the desk sidebar: **Organization** (name, logo, description),
   **Users**, **Roles**, **Plugins**, **Audit log** and **Plugin activity**.
 - The server refuses to start if the organization does not exist, and says to run
   `aether --init`. `mode = "multi"` is rejected with a message saying it is an Enterprise feature.
@@ -63,7 +63,7 @@ icon = "message-square"     # a lucide icon name (see below); the tile shows a l
 route = "/chat"             # a page of this plugin; what the tile opens
 description = "Team messaging"
 # folder = "Messaging"      # optional: create/join a named folder (same workspace)
-# nav = true                # a link beside Users / Settings, not a tile
+# nav = true                # a link beside Users / Settings, not a tile; its pages still get their app menu
 # standalone = true         # keep a tile even with a single sidebar menu
 # also_in_host = true       # keep the tile and also list its menu in the workspace host sidebar
 

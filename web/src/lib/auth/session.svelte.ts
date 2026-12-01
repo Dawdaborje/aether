@@ -72,34 +72,30 @@ class AuthSession {
 		return this.principal.status === 'user' && this.principal.me.user.is_developer;
 	}
 
-	/** May open the org Users page (owner, org_admin, user_manager, or developer). */
+	/** May open the org Users page (owner, org_admin, user_manager). Being a developer is not enough. */
 	get canManageUsers(): boolean {
 		return this.principal.status === 'user' && this.principal.me.can_manage_users === true;
 	}
 
-	/** May open the org Roles page and change roles (owner, a role with `roles.manage`, or developer). */
+	/** May open the org Roles page and change roles (owner, a role with `roles.manage`). */
 	get canManageRoles(): boolean {
-		return (
-			this.principal.status === 'user' &&
-			(this.principal.me.can_manage_roles === true || this.principal.me.user.is_developer)
-		);
+		return this.principal.status === 'user' && this.principal.me.can_manage_roles === true;
 	}
 
-	/** May edit the organization's theme and interface (`ui.customize`, owner, or developer). */
+	/** May edit the organization's theme and interface (`ui.customize` or owner). */
 	get canCustomize(): boolean {
 		if (this.principal.status !== 'user') return false;
-		const me = this.principal.me;
-		return me.user.is_developer || (me.permissions ?? []).includes('ui.customize');
+		return (this.principal.me.permissions ?? []).includes('ui.customize');
 	}
 
-	/** May open Settings for the current org (owner, org_admin, or developer). */
+	/** May open Settings for the current org (owner, org_admin). */
 	get canManageOrg(): boolean {
 		return this.principal.status === 'user' && this.principal.me.can_manage_org === true;
 	}
 
 	/**
-	 * Developer of the current organization: an unrestricted developer, or a member an
-	 * unrestricted developer made a developer of this organization. Opens Schedules.
+	 * Developer of the current organization: a member an unrestricted developer made a
+	 * developer of this organization. Opens Schedules.
 	 */
 	get isOrgDeveloper(): boolean {
 		return this.principal.status === 'user' && this.principal.me.is_org_developer === true;

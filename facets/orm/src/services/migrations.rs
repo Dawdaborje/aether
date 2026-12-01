@@ -102,6 +102,89 @@ pub async fn core_schema_status(
     })
 }
 
+/// Which set of migrations a database takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigrationSet {
+    Core,
+    Org,
+}
+
+/// One migration as a database has it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct MigrationRow {
+    pub version: String,
+    /// `applied`, `pending` (shipped, not applied), `changed` (applied, but its file differs now)
+    /// or `unknown` (applied, but this build does not ship it).
+    pub state: &'static str,
+    pub applied_at: Option<String>,
+}
+
+/// Every migration of `set` as the database at `namespace` / `database` has it, oldest first.
+/// Read-only: nothing is applied.
+pub async fn migration_report(
+    db: &Surreal<Client>,
+    namespace: &str,
+    database: &str,
+    set: MigrationSet,
+) -> Result<Vec<MigrationRow>, MigrationError> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Applied {
+        version: String,
+        checksum: Option<String>,
+        applied_at: Option<String>,
+    }
+    db.use_ns(namespace).await?;
+    db.use_db(database).await?;
+    let applied: Vec<Applied> = match db
+        .query("SELECT version, checksum, <string> applied_at AS applied_at FROM schema_migrations;")
+        .await
+        .and_then(|response| response.check())
+    {
+        Ok(mut response) => response.take(0)?,
+        // No tracking table: nothing applied yet.
+        Err(error) if error.is_not_found() => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let dir = match set {
+        MigrationSet::Core => &CORE_MIGRATIONS,
+        MigrationSet::Org => &ORG_MIGRATIONS,
+    };
+    let mut files: Vec<_> = dir
+        .files()
+        .filter(|file| file.path().extension().is_some_and(|ext| ext == "surql"))
+        .collect();
+    files.sort_by_key(|file| migration_number(file.path()));
+    let mut rows: Vec<MigrationRow> = files
+        .iter()
+        .filter_map(|file| {
+            let version = file.path().file_stem()?.to_str()?.to_string();
+            let found = applied.iter().find(|row| row.version == version);
+            let state = match found {
+                None => "pending",
+                Some(row) => match (&row.checksum, file.contents_utf8()) {
+                    (Some(stored), Some(text)) if *stored != sha256_hex(text) => "changed",
+                    _ => "applied",
+                },
+            };
+            Some(MigrationRow {
+                version,
+                state,
+                applied_at: found.and_then(|row| row.applied_at.clone()),
+            })
+        })
+        .collect();
+    for row in &applied {
+        if !rows.iter().any(|known| known.version == row.version) {
+            rows.push(MigrationRow {
+                version: row.version.clone(),
+                state: "unknown",
+                applied_at: row.applied_at.clone(),
+            });
+        }
+    }
+    Ok(rows)
+}
+
 /// Convenience: run core migrations against the default `aether` / `core` pair.
 pub async fn run_migrations(db: &Surreal<Client>) -> Result<Vec<String>, MigrationError> {
     migrate_core(db, "aether", "core").await

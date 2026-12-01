@@ -3,7 +3,7 @@
 	import { appsStore } from '$lib/apps/appsStore.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
 	import type { NavItem, ThemeNav } from '$lib/theme/types';
-	import { activeApp, activeInstalledApp } from '../nav';
+	import { activeApp, activeInstalledApp, appsWithNavLinks } from '../nav';
 	import AppNavSidebar from './AppNavSidebar.svelte';
 	import { groupAppMenus } from './groupAppMenus';
 	import Navbar from './Navbar.svelte';
@@ -16,7 +16,7 @@
 	);
 	const themeApp = $derived(activeApp(nav, page.url.pathname));
 	const installedApp = $derived(
-		themeApp ? null : activeInstalledApp(appsStore.apps, page.url.pathname, pagePlugin)
+		themeApp ? null : activeInstalledApp(appsWithNavLinks(appsStore.apps, appsStore.navLinks), page.url.pathname, pagePlugin)
 	);
 
 	/**

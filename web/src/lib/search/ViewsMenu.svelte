@@ -183,7 +183,7 @@
 	<Popover.Root bind:open>
 		<Popover.Trigger>
 			{#snippet child({ props })}
-				<Button variant="outline" {...props}>
+				<Button variant="ghost" {...props}>
 					<AppIcon name="star" data-icon="inline-start" />
 					Views
 				</Button>

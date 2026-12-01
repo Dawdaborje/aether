@@ -139,3 +139,8 @@ the question over to the plugin's `[media_guard]` function. A file uploaded with
 the plugin protects it, as before, so a plugin that keeps private files passes `guard` and no window is left. The web app's
 `<files guard="true">` widget does this ([Pages](../plugin/pages.md)). A guard does not change what an upload may be (see
 the upload limits above).
+
+**Files from visitors.** A public page's visitor (no account, only the `aether_visitor` cookie) may upload only with
+`guard=<plugin>`, and only when that plugin lists `media::protect` in `public_capabilities`. The file is readable by that
+visitor alone until the plugin, in one of its public functions, calls `media::protect` on the key. Any other upload without
+a session answers `401`.

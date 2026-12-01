@@ -28,7 +28,7 @@ use aether_core::org_admin::{
     OrganizationError, OrganizationUpdate,
     add_member, assign_user, can_manage_admin_role, has_permission, clear_logo as clear_org_logo,
     create_org_role, create_user, delete_org_role, get_profile,
-    grant_member_role, invite_member, is_owner_or_developer, list_members,
+    grant_member_role, invite_member, is_owner, list_members,
     list_ownership_transfers, list_platform_users, list_profiles, read_logo, revoke_member_role,
     set_logo, set_member_active, set_member_password, set_org_developer, soft_kick_member,
     transfer_ownership, update_org_role, update_profile,
@@ -378,7 +378,6 @@ async fn require_any_permission(
             &databases.namespace(),
             db_name,
             &actor.user_id,
-            actor.is_developer,
             permission,
         )
         .await
@@ -405,7 +404,6 @@ async fn actor_permissions(
             &databases.namespace(),
             db_name,
             &actor.user_id,
-            actor.is_developer,
             key,
         )
         .await
@@ -898,7 +896,6 @@ async fn kick_member(
         &db,
         &user_id,
         &actor.user_id,
-        actor.is_developer,
     )
     .await
     {
@@ -939,7 +936,6 @@ async fn set_password(
         &user_id,
         &body.password,
         &actor.user_id,
-        actor.is_developer,
     )
     .await
     {
@@ -958,12 +954,11 @@ async fn send_password_reset(
         Err(response) => return response,
     };
     let session = state.fresh_session();
-    match is_owner_or_developer(
+    match is_owner(
         &session,
         &state.namespace,
         &db,
         &actor.user_id,
-        actor.is_developer,
     )
     .await
     {
@@ -1674,7 +1669,6 @@ async fn grant_role(
         &state.namespace,
         &db,
         &actor.user_id,
-        actor.is_developer,
     )
     .await
     {
@@ -1755,7 +1749,6 @@ async fn revoke_role(
         &state.namespace,
         &db,
         &actor.user_id,
-        actor.is_developer,
     )
     .await
     {

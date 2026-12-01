@@ -324,7 +324,9 @@ A new system route `web/src/routes/(app)/(system)/manuals/`, open to every membe
 | `/manuals/glossary` | All visible terms A–Z with a letter index, filter box, app label on each, "Read more" to its manual, `see` links. |
 | `/manuals/[plugin]/[...slug]` | One manual: title, app, table of contents from `headings`, body via `ManualBody`, and "Applies to" links to its pages. |
 
-Tabs "Manuals | Glossary" at the top, using the stock `tabs` component. All UI strings are paraglide messages in
+A documentation-site layout: a left sidebar lists Manuals, Glossary and every app's manuals (the current one
+highlighted); a manual page has an "On this page" rail that follows the reader, and Previous / Next links in library
+order. Top-level numbered lists render as steps. All UI strings are paraglide messages in
 `web/messages/`. The Apps launcher and user menu get a "Manuals" entry *(call)*.
 
 ## Accessibility

@@ -4,7 +4,8 @@ pub mod sessions;
 pub mod users;
 
 pub use migrations::{
-    core_schema_status, migrate_core, migrate_org, run_migrations, MigrationError, SchemaStatus,
+    core_schema_status, migrate_core, migrate_org, migration_report, run_migrations, MigrationError,
+    MigrationRow, MigrationSet, SchemaStatus,
 };
 pub use plugins::{
     get_dependencies, get_dependents, resolve_install_order, sync_plugin_dependencies,

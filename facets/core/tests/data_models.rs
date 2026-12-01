@@ -1388,7 +1388,10 @@ mod rules_enforcement {
         let bob = as_user(&world, &model, "users:bob", &[]).await?;
         let cy = as_user(&world, &model, "users:cy", &[]).await?;
         let carol = as_user(&world, &model, "users:carol", &["desk.approver"]).await?;
-        let root = as_user(&world, &model, "users:root", &["org_admin"]).await?;
+        // The kernel, which rules do not limit; `org_admin` is held to them like any role.
+        let mut root = as_user(&world, &model, "users:root", &[]).await?;
+        root.bypass_rules = true;
+        let admin = as_user(&world, &model, "users:admin", &["org_admin"]).await?;
 
         async fn make(
             ctx: &PluginHostContext,
@@ -1415,7 +1418,7 @@ mod rules_enforcement {
             "the refused create left nothing"
         );
 
-        // Reading: your own; a lead also sees the team (the variable); an approver sees all; an admin all.
+        // Reading: your own; a lead also sees the team (the variable); an approver sees all; the kernel all.
         let all = json!({ "model": "ticket" });
         assert_eq!(
             titles(&kernel_command(&bob, "db::find", all.clone()).await?),
@@ -1432,6 +1435,10 @@ mod rules_enforcement {
         assert_eq!(
             titles(&kernel_command(&root, "db::find", all.clone()).await?).len(),
             3
+        );
+        assert!(
+            titles(&kernel_command(&admin, "db::find", all.clone()).await?).is_empty(),
+            "an admin with no rule of their own sees none"
         );
         assert_eq!(
             kernel_command(&bob, "db::count", all.clone()).await?["data"],
@@ -2202,7 +2209,8 @@ mod workflow_enforcement {
         world.apply(std::slice::from_ref(&model)).await?;
         let ann = as_user(&world, &model, "users:ann", &[]).await?;
         let carol = as_user(&world, &model, "users:carol", &["desk.approver"]).await?;
-        let root = as_user(&world, &model, "users:root", &["org_admin"]).await?;
+        let mut root = as_user(&world, &model, "users:root", &[]).await?;
+        root.bypass_rules = true;
 
         // A new record starts as `draft`, whatever the caller asks for.
         let refused = kernel_command(

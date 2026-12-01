@@ -73,7 +73,12 @@ describe('SeriesChart', () => {
 				categories: Array.from({ length: n }, (_, i) => `Day ${i + 1}`),
 				keys: Array.from({ length: n }, (_, i) => i + 1),
 				series: [
-					{ name: 'A', key: 'a', measure: 'amount', values: Array.from({ length: n }, (_, i) => i) },
+					{
+						name: 'A',
+						key: 'a',
+						measure: 'amount',
+						values: Array.from({ length: n }, (_, i) => i)
+					},
 					{ name: 'B', key: 'b', measure: 'amount', values: Array.from({ length: n }, () => 3) }
 				],
 				dimensions: ['day', 'stage']

@@ -67,6 +67,9 @@ Click **New** to create a contact. See [importing from CSV](importing/csv.md).
   broken one is an error. Links to other plugins' manuals are not supported.
 - **Images** must be in the plugin's `assets/` folder (`../assets/...`). Any other image is an error.
 - Web links (`https:`) open in a new tab.
+- A numbered list (`1.`, `2.`, ...) at the top level of a manual is shown as **steps**: numbered circles joined
+  by a line. When a step's first paragraph is followed by more text, that first paragraph is the step's title.
+  Nested numbered lists stay plain.
 - Raw HTML is shown as text. Everything is rendered and cleaned on the server.
 
 ## `glossary.toml`

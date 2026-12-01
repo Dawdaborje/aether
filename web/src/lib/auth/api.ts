@@ -56,15 +56,22 @@ export async function fetchAuthMethods(): Promise<AuthMethods> {
 }
 
 export async function loginLocal(username: string, password: string): Promise<MeResponse['user']> {
-	const res = await apiFetch('/api/auth/login', {
-		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username, password })
-	});
+	let res: Response;
+	try {
+		res = await apiFetch('/api/auth/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ username, password })
+		});
+	} catch {
+		throw new ServerUnavailableError();
+	}
 	const reason = await csrfReason(res);
 	if (reason) throw new CsrfError(reason === 'origin' ? 'origin' : 'token');
 	const body = await res.json().catch(() => ({}));
 	if (!res.ok) {
+		// A 5xx with no JSON error is the proxy/gateway, not the auth facet: the backend is down.
+		if (res.status >= 500 && typeof body.error !== 'string') throw new ServerUnavailableError();
 		throw new Error(body.error ?? 'Login failed');
 	}
 	return body.user;

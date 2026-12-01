@@ -53,7 +53,7 @@
 	<Popover.Root bind:open>
 		<Popover.Trigger>
 			{#snippet child({ props })}
-				<Button variant="outline" {...props}>
+				<Button variant="ghost" {...props}>
 					<AppIcon name="filter" data-icon="inline-start" />
 					Filters
 				</Button>

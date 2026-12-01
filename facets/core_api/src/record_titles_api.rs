@@ -168,29 +168,23 @@ async fn readable(
         return Ok(None);
     };
 
-    let is_developer = identity
-        .session
-        .as_ref()
-        .is_some_and(|session| session.user.is_super_user);
-    if !is_developer {
-        let roles =
-            aether_core::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
-                .await
-                .map_err(|e| e.to_string())?;
-        let layout = aether_core::app_dir::AppDir::new(&state.config.app_dir);
-        let revision = surface_revision(&core, &plugin, &version).await;
-        if !may_read_titles(
-            &layout,
-            &plugin,
-            revision.as_deref(),
-            &version,
-            &model_name,
-            &roles,
-        )
-        .await
-        {
-            return Ok(None);
-        }
+    let roles =
+        aether_core::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
+            .await
+            .map_err(|e| e.to_string())?;
+    let layout = aether_core::app_dir::AppDir::new(&state.config.app_dir);
+    let revision = surface_revision(&core, &plugin, &version).await;
+    if !may_read_titles(
+        &layout,
+        &plugin,
+        revision.as_deref(),
+        &version,
+        &model_name,
+        &roles,
+    )
+    .await
+    {
+        return Ok(None);
     }
     Ok(Some(Readable {
         org,
@@ -432,7 +426,7 @@ async fn may_read_titles(
                         let full = aether_core::data_model::rules::qualify(plugin, role);
                         roles
                             .iter()
-                            .any(|held| *held == full || held == "org_admin")
+                            .any(|held| *held == full)
                     }))
         });
     }

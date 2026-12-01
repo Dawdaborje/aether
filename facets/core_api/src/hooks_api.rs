@@ -97,7 +97,6 @@ async fn admin(
             &state.namespace,
             &identity.org_db,
             &user_id,
-            session.user.is_super_user,
             permission,
         )
         .await;

@@ -33,9 +33,9 @@
 		if (unanswered || status === 502 || status === 503 || status === 504)
 			return {
 				icon: 'cloud-off',
-				title: 'Server unreachable',
-				hint: 'Aether did not answer. It may be restarting; try again in a moment.',
-				tone: 'bg-destructive/10 text-destructive'
+				title: 'Can’t reach the server',
+				hint: 'It may be restarting. Try again in a moment.',
+				tone: 'bg-muted text-muted-foreground'
 			};
 		if (status === 401 || status === 403)
 			return {

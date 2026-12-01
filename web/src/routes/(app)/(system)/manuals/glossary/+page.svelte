@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import ManualBody from '$lib/manuals/ManualBody.svelte';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { glossary, manualPath, type GlossaryTerm } from '$lib/manuals/api';
 	import { navHref } from '$lib/components/layout/nav';
 	import { m } from '$lib/paraglide/messages';
@@ -44,20 +44,27 @@
 </script>
 
 <ControlPanel
-	crumbs={[
-		{ label: m.manuals_title(), href: resolve('/manuals') },
-		{ label: m.manuals_tab_glossary() }
-	]}
+	crumbs={[{ label: m.manuals_title(), href: '/manuals' }, { label: m.manuals_tab_glossary() }]}
 />
 
-<label class="sr-only" for="glossary-filter">{m.manuals_glossary_filter()}</label>
-<Input
-	id="glossary-filter"
-	type="search"
-	bind:value={filter}
-	placeholder={m.manuals_glossary_filter()}
-	class="mb-4"
-/>
+<header class="mb-8 border-b border-border pb-8">
+	<h1 class="text-3xl font-semibold tracking-tight">{m.manuals_tab_glossary()}</h1>
+	<p class="mt-2 text-muted-foreground">{m.manuals_glossary_intro()}</p>
+	<label class="sr-only" for="glossary-filter">{m.manuals_glossary_filter()}</label>
+	<div class="relative mt-6 max-w-xl">
+		<AppIcon
+			name="search"
+			class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+		/>
+		<Input
+			id="glossary-filter"
+			type="search"
+			bind:value={filter}
+			placeholder={m.manuals_glossary_filter()}
+			class="h-11 pl-9"
+		/>
+	</div>
+</header>
 
 {#if failed}
 	<p class="text-sm text-destructive">{m.manuals_load_failed()}</p>
@@ -66,42 +73,65 @@
 {:else if terms.length === 0}
 	<p class="text-sm text-muted-foreground">{m.manuals_glossary_empty()}</p>
 {:else}
-	<nav aria-label={m.manuals_glossary_letters()} class="mb-4 flex flex-wrap gap-1 text-sm">
+	<nav aria-label={m.manuals_glossary_letters()} class="mb-8 flex flex-wrap gap-1.5">
 		{#each byLetter as group (group.letter)}
-			<a href="#letter-{group.letter}" class="rounded px-2 py-0.5 hover:bg-accent">{group.letter}</a
+			<a
+				href="#letter-{group.letter}"
+				class="grid size-8 place-items-center rounded-md border border-border text-sm font-medium hover:border-primary hover:text-primary"
+				>{group.letter}</a
 			>
 		{/each}
 	</nav>
 	{#each byLetter as group (group.letter)}
-		<section id="letter-{group.letter}" class="mb-6">
-			<h2 class="mb-2 border-b border-border text-sm font-semibold">{group.letter}</h2>
-			<dl class="space-y-4">
+		<section
+			id="letter-{group.letter}"
+			class="mb-10 grid scroll-mt-6 gap-4 border-t border-border pt-6 md:grid-cols-[3rem_1fr]"
+		>
+			<h2 class="text-3xl leading-none font-semibold text-primary">{group.letter}</h2>
+			<dl class="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
 				{#each group.terms as term (`${term.plugin}/${term.id}`)}
-					<div id="{term.plugin}-{term.id}">
-						<dt class="flex items-baseline gap-2">
-							<span class="font-medium">{term.term}</span>
-							<span class="text-xs text-muted-foreground">{term.app}</span>
+					<div
+						id="{term.plugin}-{term.id}"
+						class="flex scroll-mt-6 flex-col rounded-lg border border-border bg-card p-4 target:border-primary"
+					>
+						<dt class="mb-2 flex items-start justify-between gap-3">
+							<span class="font-semibold">{term.term}</span>
+							<span
+								class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground"
+								>{term.app}</span
+							>
 						</dt>
-						<dd class="text-sm">
+						<dd class="flex flex-1 flex-col text-sm text-muted-foreground">
 							<ManualBody html={term.definition_html} termHref={(id) => `#${term.plugin}-${id}`} />
-							{#if term.see.length > 0}
-								<p class="text-xs text-muted-foreground">
-									{m.manuals_glossary_see()}:
-									{#each term.see as id, index (id)}
-										{index > 0 ? ', ' : ''}<a
-											href="#{term.plugin}-{id}"
-											class="text-primary hover:underline">{nameOf(term.plugin, id)}</a
-										>
-									{/each}
-								</p>
-							{/if}
-							{#if term.manual}
-								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- navHref() applies the base path -->
-								<a
-									href={navHref(manualPath(term.plugin, term.manual))}
-									class="text-xs font-medium text-primary hover:underline"
-									>{m.manuals_glossary_read_more()}</a
+							{#if term.see.length > 0 || term.manual}
+								<div
+									class="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs"
 								>
+									{#if term.see.length > 0}
+										<p>
+											{m.manuals_glossary_see()}:
+											{#each term.see as id, index (id)}
+												{index > 0 ? ', ' : ''}<a
+													href="#{term.plugin}-{id}"
+													class="text-primary hover:underline">{nameOf(term.plugin, id)}</a
+												>
+											{/each}
+										</p>
+									{:else}
+										<span></span>
+									{/if}
+									{#if term.manual}
+										<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- navHref() applies the base path -->
+										<a
+											href={navHref(manualPath(term.plugin, term.manual))}
+											class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+											>{m.manuals_glossary_read_more()}<AppIcon
+												name="arrow-right"
+												class="size-3"
+											/></a
+										>
+									{/if}
+								</div>
 							{/if}
 						</dd>
 					</div>

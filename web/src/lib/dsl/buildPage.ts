@@ -8,7 +8,9 @@ const knownTypes = new Set<string>([
 	'form',
 	'kanban',
 	'dashboard',
-	'calendar'
+	'calendar',
+	// One plugin's part of a tab several plugins share; the kernel makes it.
+	'scope'
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {

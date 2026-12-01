@@ -1167,26 +1167,21 @@ pub async fn can_manage_users(
     namespace: &str,
     db_name: &str,
     actor_user_id: &str,
-    is_developer: bool,
 ) -> Result<bool, OrganizationError> {
-    has_permission(db, namespace, db_name, actor_user_id, is_developer, crate::roles::permission::MEMBERS_MANAGE).await
+    has_permission(db, namespace, db_name, actor_user_id, crate::roles::permission::MEMBERS_MANAGE).await
 }
 
 /// Whether `actor_user_id` holds the kernel permission `permission` in `db_name`.
 ///
-/// Developers and the owner always do. Otherwise the actor must be an active member and one of their
-/// roles must carry the permission (see [`crate::roles::permissions_of`]).
+/// The owner always does. Otherwise the actor must be an active member and one of their roles must
+/// carry the permission (see [`crate::roles::permissions_of`]). Being a developer grants nothing here.
 pub async fn has_permission(
     db: &Surreal<Client>,
     namespace: &str,
     db_name: &str,
     actor_user_id: &str,
-    is_developer: bool,
     permission: &str,
 ) -> Result<bool, OrganizationError> {
-    if is_developer {
-        return Ok(true);
-    }
     let profile = get_profile(db, namespace, db_name).await?;
     if profile.owner_user_id.as_deref() == Some(actor_user_id) {
         return Ok(true);
@@ -1227,17 +1222,13 @@ pub async fn has_permission(
     Ok(held.iter().any(|key| key == permission))
 }
 
-/// True when the actor may grant or revoke `org_admin` (developer or org_admin / owner).
+/// True when the actor may grant or revoke `org_admin` (org_admin or owner).
 pub async fn can_manage_admin_role(
     db: &Surreal<Client>,
     namespace: &str,
     db_name: &str,
     actor_user_id: &str,
-    is_developer: bool,
 ) -> Result<bool, OrganizationError> {
-    if is_developer {
-        return Ok(true);
-    }
     let profile = get_profile(db, namespace, db_name).await?;
     if profile.owner_user_id.as_deref() == Some(actor_user_id) {
         return Ok(true);
@@ -1276,7 +1267,6 @@ pub async fn member_permissions(
     org: &Surreal<Client>,
     db_name: &str,
     actor_user_id: &str,
-    is_developer: bool,
 ) -> Result<MemberPermissions, OrganizationError> {
     let mut response = core
         .query(
@@ -1313,8 +1303,8 @@ pub async fn member_permissions(
     let is_active = active.first().copied().unwrap_or(false);
     crate::roles::ensure_system_roles(org).await?;
     let roles = crate::roles::roles_of_cached(cache, db_name, org, actor_user_id).await?;
-    let everything = is_developer || is_owner;
-    let permissions: Vec<String> = if everything {
+    // Only the owner holds everything; a developer gets an organization's rights from its roles.
+    let permissions: Vec<String> = if is_owner {
         crate::roles::permission::CATALOG.iter().map(|(key, _, _)| key.to_string()).collect()
     } else if !links.is_empty() && is_active {
         crate::roles::permissions_of(org, &roles).await?
@@ -1328,7 +1318,7 @@ pub async fn member_permissions(
         can_manage_users: holds(crate::roles::permission::MEMBERS_MANAGE),
         can_manage_org: holds(crate::roles::permission::ORG_SETTINGS),
         can_manage_roles: holds(crate::roles::permission::ROLES_MANAGE),
-        is_org_developer: is_developer || member_developer,
+        is_org_developer: member_developer,
         permissions,
         roles,
     })
@@ -1790,17 +1780,13 @@ pub async fn set_developer_by_login(
     }
 }
 
-/// True when the actor is a developer or the organization owner.
-pub async fn is_owner_or_developer(
+/// True when the actor is the organization owner.
+pub async fn is_owner(
     db: &Surreal<Client>,
     namespace: &str,
     db_name: &str,
     actor_user_id: &str,
-    is_developer: bool,
 ) -> Result<bool, OrganizationError> {
-    if is_developer {
-        return Ok(true);
-    }
     let profile = get_profile(db, namespace, db_name).await?;
     Ok(profile.owner_user_id.as_deref() == Some(actor_user_id))
 }
@@ -1826,9 +1812,8 @@ pub async fn soft_kick_member(
     db_name: &str,
     target_user_id: &str,
     actor_user_id: &str,
-    actor_is_developer: bool,
 ) -> Result<(), OrganizationError> {
-    if !is_owner_or_developer(db, namespace, db_name, actor_user_id, actor_is_developer).await? {
+    if !is_owner(db, namespace, db_name, actor_user_id).await? {
         return Err(OrganizationError::OwnerOrDeveloperRequired);
     }
     let profile = get_profile(db, namespace, db_name).await?;
@@ -1899,7 +1884,7 @@ pub async fn set_member_active(
     Ok(())
 }
 
-/// Set a member's core login password. Owner or developer only.
+/// Set a member's core login password. Owner only.
 pub async fn set_member_password(
     db: &Surreal<Client>,
     namespace: &str,
@@ -1907,17 +1892,15 @@ pub async fn set_member_password(
     target_user_id: &str,
     new_password: &str,
     actor_user_id: &str,
-    actor_is_developer: bool,
 ) -> Result<(), OrganizationError> {
-    if !is_owner_or_developer(db, namespace, db_name, actor_user_id, actor_is_developer).await? {
+    if !is_owner(db, namespace, db_name, actor_user_id).await? {
         return Err(OrganizationError::OwnerOrDeveloperRequired);
     }
     let profile = get_profile(db, namespace, db_name).await?;
     if target_user_id == actor_user_id {
         return Err(OrganizationError::CannotTargetSelf);
     }
-    // Owner may reset others; developer may reset anyone including another developer.
-    if !actor_is_developer && profile.owner_user_id.as_deref() == Some(target_user_id) {
+    if profile.owner_user_id.as_deref() == Some(target_user_id) {
         return Err(OrganizationError::CannotTargetOwner);
     }
     let organization_id = format!("organizations:{db_name}");

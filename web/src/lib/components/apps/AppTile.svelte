@@ -5,6 +5,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { navBadges } from '$lib/components/layout/composed/nav/navBadges.svelte';
 	import type { AppTileData } from './types';
+	import { appAccent } from '$lib/apps/accent';
 
 	let {
 		app,
@@ -27,6 +28,7 @@
 	let logoFailed = $state(false);
 	const showLogo = $derived(Boolean(app.logo_url) && !logoFailed);
 	const compact = $derived(size === 'compact');
+	const accent = $derived(appAccent(app.plugin));
 
 	// A live number on the full-size tile (`[app.tile]`), asked while the tile is on screen.
 	const tileFunction = $derived(compact ? null : (app.tile?.function ?? null));
@@ -47,18 +49,19 @@
 	<div
 		data-part="apps.tile"
 		data-variant={variant}
-		class="flex h-full rounded-tile transition-colors {variant === 'list'
+		class="relative flex h-full rounded-tile transition-colors {variant === 'list'
 			? 'flex-row items-center gap-3 p-2 text-left'
 			: variant === 'cards'
 				? 'flex-col items-start border border-border bg-card p-4 text-left'
 				: 'flex-col items-center text-center'} {compact ? 'gap-2 p-3' : 'gap-3 p-4'} {interactive
-			? 'group-hover:bg-accent group-focus-visible:ring-2 group-focus-visible:ring-ring'
+			? 'group-hover:bg-layer-hover group-focus-visible:outline-2 group-focus-visible:-outline-offset-2 group-focus-visible:outline-ring'
 			: ''}"
 	>
 		<span
-			class="flex shrink-0 items-center justify-center overflow-hidden bg-primary/10 text-primary {compact
+			class="flex shrink-0 items-center justify-center overflow-hidden {compact
 				? 'size-11 rounded-tile'
 				: 'size-14 rounded-tile sm:size-16'}"
+			style="background-color: color-mix(in oklab, {accent} 14%, transparent); color: {accent}"
 			aria-hidden="true"
 		>
 			{#if showLogo && app.logo_url}
@@ -88,7 +91,10 @@
 				</span>
 			{/if}
 			{#if tileNumber !== null && app.tile}
-				<p data-part="apps.tile-number" class="text-lg font-semibold text-foreground tabular-nums">
+				<p
+					data-part="apps.tile-number"
+					class="pt-1 text-3xl leading-none font-light text-foreground tabular-nums"
+				>
 					{tileNumber.toLocaleString()}{app.tile.unit ?? ''}
 					{#if app.tile.label}
 						<span class="block text-xs font-normal text-muted-foreground">{app.tile.label}</span>
@@ -101,6 +107,13 @@
 				</p>
 			{/if}
 		</div>
+		{#if interactive && !compact}
+			<!-- Carbon's clickable tile: an arrow at the corner says where the tile goes. -->
+			<AppIcon
+				name="arrow-right"
+				class="absolute right-3 bottom-3 size-4 text-primary opacity-0 transition-opacity duration-short group-hover:opacity-100 group-focus-visible:opacity-100"
+			/>
+		{/if}
 	</div>
 {/snippet}
 

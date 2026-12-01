@@ -5,7 +5,10 @@
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure, reportError } from '$lib/errors/report';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
-	import { Badge } from '$lib/components/ui/badge';
+	import * as Table from '$lib/components/ui/table';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
+	import { iconRef } from '$lib/icons';
+	import { appAccent } from '$lib/apps/accent';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Empty } from '$lib/components/ui/empty';
@@ -32,6 +35,8 @@
 		description: string | null;
 		is_app: boolean;
 		category: string | null;
+		icon: string | null;
+		logo_url: string | null;
 	};
 
 	const client = useQueryClient();
@@ -89,7 +94,9 @@
 					label: plugin?.label || row.name,
 					description: plugin?.description ?? null,
 					is_app: plugin?.is_app ?? false,
-					category: plugin?.category ?? null
+					category: plugin?.category ?? null,
+					icon: plugin?.icon ?? null,
+					logo_url: plugin?.logo_url ?? null
 				};
 			});
 			orphans = organization.orphans;
@@ -276,21 +283,43 @@
 	</ul>
 {/snippet}
 
-<div class="flex min-h-0 w-full flex-1 flex-col gap-3">
-	<p class="text-sm text-muted-foreground">
-		Plugins installed on this organization. Disable switches a plugin off and keeps everything;
-		uninstall keeps their data; uninstall and purge also drops the tables their models created.
+{#snippet chip(label: string, active: boolean, onclick: () => void)}
+	<button
+		type="button"
+		class="h-8 rounded-chip px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring {active
+			? 'bg-secondary text-secondary-foreground'
+			: 'bg-muted text-foreground hover:bg-layer-hover'}"
+		aria-pressed={active}
+		{onclick}>{label}</button
+	>
+{/snippet}
+
+{#snippet status(dot: string, text: string, title?: string)}
+	<!-- Carbon status indicator: a coloured dot and a word, never colour alone. -->
+	<span class="inline-flex items-center gap-2 whitespace-nowrap" {title}>
+		<span class="size-2 shrink-0 rounded-full {dot}"></span>{text}
+	</span>
+{/snippet}
+
+<div class="flex min-h-0 w-full flex-1 flex-col gap-6">
+	<p class="max-w-3xl text-sm text-muted-foreground">
+		Disable switches a plugin off and keeps everything. Uninstall keeps its data; uninstall and
+		purge also drops the tables its models created.
 	</p>
 	{#if notice}
-		<p class="text-sm text-muted-foreground" role="status">{notice}</p>
+		<!-- Carbon inline notifications: a coloured edge on the layer colour. -->
+		<p class="border-l-[3px] border-l-success bg-card px-4 py-3 text-sm" role="status">{notice}</p>
 	{/if}
 	{#if failed && plugins && plugins.length > 0}
-		<p class="text-sm text-destructive" role="alert">{failed}</p>
+		<p class="border-l-[3px] border-l-destructive bg-card px-4 py-3 text-sm" role="alert">
+			{failed}
+		</p>
 	{/if}
 	{#if plugins === null}
-		<div class="space-y-2">
-			{#each Array(4) as _, i (i)}
-				<Skeleton class="h-12 w-full rounded-lg" />
+		<div class="space-y-px">
+			<Skeleton class="h-12 w-full" />
+			{#each Array(5) as _, i (i)}
+				<Skeleton class="h-16 w-full" />
 			{/each}
 		</div>
 	{:else if failed && plugins.length === 0}
@@ -302,136 +331,239 @@
 			description="Install apps on this organization from the Apps page."
 		/>
 	{:else}
-		<div class="flex flex-wrap items-center gap-2">
-			<Input
-				type="search"
-				placeholder="Search plugins"
-				aria-label="Search plugins"
-				class="max-w-xs"
-				bind:value={query}
-			/>
+		<section aria-label="Installed plugins">
+			<header class="mb-4 flex flex-wrap items-baseline gap-3">
+				<h2 class="type-heading">Installed plugins</h2>
+				<span class="type-label text-muted-foreground tabular-nums" aria-live="polite">
+					{visible.length === plugins.length
+						? plugins.length
+						: `${visible.length} of ${plugins.length}`}
+				</span>
+			</header>
 			{#if categories.length > 0}
-				<button type="button" onclick={() => (category = null)}>
-					<Badge variant={category === null ? 'default' : 'outline'}>All</Badge>
-				</button>
-				{#each categories as name (name)}
-					<button type="button" onclick={() => (category = category === name ? null : name)}>
-						<Badge variant={category === name ? 'default' : 'outline'}>{name}</Badge>
-					</button>
-				{/each}
-				{#if hasUncategorized}
-					<button type="button" onclick={() => (category = category === '' ? null : '')}>
-						<Badge variant={category === '' ? 'default' : 'outline'}>Other</Badge>
-					</button>
-				{/if}
-			{/if}
-		</div>
-		<div class="flex flex-wrap items-center gap-3">
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" checked={allSelected} onchange={toggleAll} disabled={working} />
-				{selected.length > 0 ? `${selected.length} selected` : 'Select all'}
-			</label>
-			<div class="ml-auto flex gap-2">
-				<Button
-					size="sm"
-					variant="outline"
-					disabled={working || selected.length === 0}
-					onclick={() => askRemove(selected, false)}
-				>
-					Uninstall
-				</Button>
-				<Button
-					size="sm"
-					variant="destructive"
-					disabled={working || selected.length === 0}
-					onclick={() => askRemove(selected, true)}
-				>
-					Uninstall and purge
-				</Button>
-			</div>
-		</div>
-		<ul class="divide-y divide-border rounded-lg border border-border">
-			{#each visible as plugin (plugin.name)}
-				<li class="flex flex-wrap items-center gap-3 px-4 py-3">
-					<input
-						type="checkbox"
-						aria-label={`Select ${plugin.label}`}
-						checked={selected.includes(plugin.name)}
-						onchange={() => toggle(plugin.name)}
-						disabled={working}
-					/>
-					<div class="min-w-0 flex-1">
-						<p class="text-sm font-medium" class:text-muted-foreground={!plugin.is_enabled}>
-							{plugin.label}
-						</p>
-						<p class="font-mono text-xs text-muted-foreground">{plugin.name}</p>
-						{#if plugin.description}
-							<p class="mt-1 text-xs text-muted-foreground">{plugin.description}</p>
-						{/if}
-						{#if plugin.dependencies.length > 0 || plugin.dependents.length > 0}
-							<p class="mt-1 text-xs text-muted-foreground">
-								{#if plugin.dependencies.length > 0}
-									Needs {plugin.dependencies.map(labelOf).join(', ')}.
-								{/if}
-								{#if plugin.dependents.length > 0}
-									Needed by {plugin.dependents.map(labelOf).join(', ')}.
-								{/if}
-							</p>
-						{/if}
-					</div>
-					{#if plugin.load_failure}
-						<Badge variant="destructive" title={plugin.load_failure.message}>Load failed</Badge>
+				<div class="mb-4 flex flex-wrap gap-2" role="group" aria-label="Category">
+					{@render chip('All', category === null, () => (category = null))}
+					{#each categories as name (name)}
+						{@render chip(
+							name,
+							category === name,
+							() => (category = category === name ? null : name)
+						)}
+					{/each}
+					{#if hasUncategorized}
+						{@render chip('Other', category === '', () => (category = category === '' ? null : ''))}
 					{/if}
-					{#if !plugin.is_enabled}<Badge variant="outline">Disabled</Badge>{/if}
-					{#if plugin.category}<Badge variant="outline">{plugin.category}</Badge>{/if}
-					{#if plugin.is_app}<Badge variant="outline">App</Badge>{/if}
-					<Badge variant="secondary">v{plugin.version}</Badge>
-					<Switch
-						size="sm"
-						aria-label={`${plugin.is_enabled ? 'Disable' : 'Enable'} ${plugin.label}`}
-						bind:checked={() => plugin.is_enabled, (checked) => void flip(plugin, checked)}
-						disabled={working || toggling !== null}
-					/>
-				</li>
-			{/each}
-		</ul>
-		{#if visible.length === 0}
-			<p class="text-sm text-muted-foreground">No plugins match.</p>
-		{/if}
-		<p class="text-xs text-muted-foreground">
-			{visible.length === plugins.length
-				? `${plugins.length} installed`
-				: `${visible.length} of ${plugins.length} installed`}
-		</p>
+				</div>
+			{/if}
+			<!-- Carbon table toolbar; with rows selected it becomes the batch-action bar. -->
+			{#if selected.length > 0}
+				<div
+					class="flex h-12 items-center bg-primary text-primary-foreground"
+					role="toolbar"
+					aria-label="Selected plugins"
+				>
+					<span class="flex-1 px-4 text-sm">
+						{selected.length}
+						{selected.length === 1 ? 'plugin' : 'plugins'} selected
+					</span>
+					<button
+						type="button"
+						class="h-12 px-4 text-sm hover:bg-primary-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-foreground disabled:opacity-50"
+						disabled={working}
+						onclick={() => askRemove(selected, false)}>Uninstall</button
+					>
+					<button
+						type="button"
+						class="h-12 px-4 text-sm hover:bg-primary-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-foreground disabled:opacity-50"
+						disabled={working}
+						onclick={() => askRemove(selected, true)}>Uninstall and purge</button
+					>
+					<span class="h-6 w-px bg-primary-foreground/40" aria-hidden="true"></span>
+					<button
+						type="button"
+						class="h-12 px-4 text-sm hover:bg-primary-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-foreground"
+						onclick={() => (selected = [])}>Cancel</button
+					>
+				</div>
+			{:else}
+				<div class="flex h-12 items-center bg-card">
+					<div class="relative h-full flex-1">
+						<AppIcon
+							name="search"
+							class="pointer-events-none absolute top-1/2 left-4 z-10 size-4 -translate-y-1/2 text-muted-foreground"
+						/>
+						<Input
+							type="search"
+							placeholder="Search plugins"
+							aria-label="Search plugins"
+							class="h-12 border-b-0 bg-transparent pl-11"
+							bind:value={query}
+						/>
+					</div>
+				</div>
+			{/if}
+			<Table.Root>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head class="w-12">
+							<input
+								type="checkbox"
+								aria-label="Select all"
+								checked={allSelected}
+								onchange={toggleAll}
+								disabled={working || visible.length === 0}
+							/>
+						</Table.Head>
+						<Table.Head>Plugin</Table.Head>
+						<Table.Head class="hidden lg:table-cell">Category</Table.Head>
+						<Table.Head class="hidden md:table-cell">Version</Table.Head>
+						<Table.Head>Status</Table.Head>
+						<Table.Head class="w-24 text-right">Enabled</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each visible as plugin (plugin.name)}
+						{@const Icon = iconRef(plugin.icon)}
+						{@const accent = appAccent(plugin.name)}
+						<Table.Row data-state={selected.includes(plugin.name) ? 'selected' : undefined}>
+							<Table.Cell>
+								<input
+									type="checkbox"
+									aria-label={`Select ${plugin.label}`}
+									checked={selected.includes(plugin.name)}
+									onchange={() => toggle(plugin.name)}
+									disabled={working}
+								/>
+							</Table.Cell>
+							<Table.Cell class="h-auto py-3 whitespace-normal">
+								<div class="flex items-start gap-3" class:opacity-60={!plugin.is_enabled}>
+									<span
+										class="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-tile"
+										style="background-color: color-mix(in oklab, {accent} 14%, transparent); color: {accent}"
+										aria-hidden="true"
+									>
+										{#if plugin.logo_url}
+											<img src={plugin.logo_url} alt="" class="size-6 object-contain" />
+										{:else if Icon}
+											<AppIcon name={Icon} class="size-4" />
+										{:else}
+											<span class="text-xs font-semibold"
+												>{plugin.label.charAt(0).toUpperCase()}</span
+											>
+										{/if}
+									</span>
+									<div class="min-w-0">
+										<p class="font-semibold">
+											{plugin.label}
+											{#if plugin.is_app}
+												<span class="ml-1 rounded-chip bg-muted px-2 py-0.5 text-xs font-normal"
+													>App</span
+												>
+											{/if}
+										</p>
+										<p class="font-mono text-xs text-muted-foreground">{plugin.name}</p>
+										{#if plugin.description}
+											<p class="mt-1 max-w-prose text-xs text-muted-foreground">
+												{plugin.description}
+											</p>
+										{/if}
+										{#if plugin.dependencies.length > 0 || plugin.dependents.length > 0}
+											<p class="mt-1 text-xs text-muted-foreground">
+												{#if plugin.dependencies.length > 0}
+													Needs {plugin.dependencies.map(labelOf).join(', ')}.
+												{/if}
+												{#if plugin.dependents.length > 0}
+													Needed by {plugin.dependents.map(labelOf).join(', ')}.
+												{/if}
+											</p>
+										{/if}
+									</div>
+								</div>
+							</Table.Cell>
+							<Table.Cell class="hidden text-muted-foreground lg:table-cell">
+								{plugin.category ?? 'Other'}
+							</Table.Cell>
+							<Table.Cell class="hidden font-mono text-xs md:table-cell"
+								>v{plugin.version}</Table.Cell
+							>
+							<Table.Cell>
+								{#if plugin.load_failure}
+									{@render status('bg-destructive', 'Load failed', plugin.load_failure.message)}
+								{:else if plugin.is_enabled}
+									{@render status('bg-success', 'Enabled')}
+								{:else}
+									{@render status('bg-border-strong', 'Disabled')}
+								{/if}
+							</Table.Cell>
+							<Table.Cell class="text-right">
+								<Switch
+									size="sm"
+									aria-label={`${plugin.is_enabled ? 'Disable' : 'Enable'} ${plugin.label}`}
+									bind:checked={() => plugin.is_enabled, (checked) => void flip(plugin, checked)}
+									disabled={working || toggling !== null}
+								/>
+							</Table.Cell>
+						</Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+			{#if visible.length === 0}
+				<p class="bg-card px-4 py-6 text-center text-sm text-muted-foreground">
+					No plugins match.
+					<button
+						type="button"
+						class="text-primary hover:underline"
+						onclick={() => {
+							query = '';
+							category = null;
+						}}>Clear filters</button
+					>
+				</p>
+			{/if}
+		</section>
 	{/if}
 
 	{#if plugins !== null && orphans.length > 0}
-		<section class="space-y-2 pt-4">
-			<h2 class="text-sm font-medium">Orphaned data</h2>
-			<p class="text-sm text-muted-foreground">
+		<section aria-label="Orphaned data" class="pt-4">
+			<header class="mb-2 flex items-baseline gap-3">
+				<h2 class="type-heading">Orphaned data</h2>
+				<span class="type-label text-muted-foreground tabular-nums">{orphans.length}</span>
+			</header>
+			<p class="mb-4 max-w-3xl text-sm text-muted-foreground">
 				Data left by plugins uninstalled earlier. Installing a plugin again picks its data back up;
 				purging drops it for good (the records are backed up first).
 			</p>
-			<ul class="divide-y divide-border rounded-lg border border-border">
-				{#each orphans as data (data.plugin)}
-					<li class="flex flex-wrap items-center gap-3 px-4 py-3">
-						<div class="min-w-0 flex-1">
-							<p class="font-mono text-sm">{data.plugin}</p>
-							<p class="text-xs text-muted-foreground">
-								{data.tables.length} table(s), {data.records} record(s)
-							</p>
-						</div>
-						<Button
-							size="sm"
-							variant="destructive"
-							disabled={working}
-							onclick={() => askPurge(data)}
-						>
-							Purge
-						</Button>
-					</li>
-				{/each}
-			</ul>
+			<Table.Root>
+				<Table.Header>
+					<Table.Row>
+						<Table.Head>Plugin</Table.Head>
+						<Table.Head>Tables</Table.Head>
+						<Table.Head>Records</Table.Head>
+						<Table.Head class="w-32"><span class="sr-only">Actions</span></Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each orphans as data (data.plugin)}
+						<Table.Row>
+							<Table.Cell class="font-mono">{data.plugin}</Table.Cell>
+							<Table.Cell class="tabular-nums">{data.tables.length}</Table.Cell>
+							<Table.Cell class="tabular-nums">{data.records.toLocaleString()}</Table.Cell>
+							<Table.Cell class="text-right">
+								<Button
+									size="sm"
+									variant="ghost"
+									class="text-destructive hover:bg-destructive hover:text-white"
+									disabled={working}
+									onclick={() => askPurge(data)}
+								>
+									Purge
+									<AppIcon name="trash" data-icon="inline-end" />
+								</Button>
+							</Table.Cell>
+						</Table.Row>
+					{/each}
+				</Table.Body>
+			</Table.Root>
 		</section>
 	{/if}
 </div>

@@ -7,6 +7,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import { browser } from '$app/environment';
 	import { createQuery } from '@tanstack/svelte-query';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 
 	const libraryQuery = createQuery(() => ({
 		queryKey: ['manuals', 'library'],
@@ -42,26 +43,36 @@
 
 <ControlPanel crumbs={[{ label: m.manuals_title() }]} />
 
-<label class="sr-only" for="manual-search">{m.manuals_search_label()}</label>
-<Input
-	id="manual-search"
-	type="search"
-	bind:value={query}
-	placeholder={m.manuals_search_placeholder()}
-	class="mb-6"
-/>
+<header class="mb-8 border-b border-border pb-8">
+	<h1 class="text-3xl font-semibold tracking-tight">{m.manuals_title()}</h1>
+	<p class="mt-2 text-muted-foreground">{m.manuals_intro()}</p>
+	<label class="sr-only" for="manual-search">{m.manuals_search_label()}</label>
+	<div class="relative mt-6 max-w-xl">
+		<AppIcon
+			name="search"
+			class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+		/>
+		<Input
+			id="manual-search"
+			type="search"
+			bind:value={query}
+			placeholder={m.manuals_search_placeholder()}
+			class="h-11 pl-9"
+		/>
+	</div>
+</header>
 
 {#if hits}
 	{#if hits.length === 0}
 		<p class="text-sm text-muted-foreground">{m.manuals_search_none({ query: query.trim() })}</p>
 	{:else}
-		<ul class="space-y-2" data-testid="manual-hits">
+		<ul class="divide-y divide-border rounded-lg border border-border" data-testid="manual-hits">
 			{#each hits as hit, index (index)}
 				<li>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built with resolve() above -->
-					<a href={hitHref(hit)} class="block rounded-md p-2 hover:bg-accent">
+					<a href={hitHref(hit)} class="block px-4 py-3 hover:bg-accent">
 						<span class="text-sm font-medium">{hit.title}</span>
-						<span class="block text-xs text-muted-foreground">{hit.snippet}</span>
+						<span class="mt-0.5 block text-sm text-muted-foreground">{hit.snippet}</span>
 					</a>
 				</li>
 			{/each}
@@ -75,20 +86,25 @@
 	<p class="text-sm text-muted-foreground">{m.manuals_library_empty()}</p>
 {:else}
 	{#each apps as app (app.plugin)}
-		<section class="mb-6">
-			<h2 class="mb-2 text-sm font-semibold">{app.app}</h2>
-			<ul class="grid gap-2 sm:grid-cols-2">
+		<section class="mb-10">
+			<h2 class="mb-4 text-lg font-semibold">{app.app}</h2>
+			<ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
 				{#each app.manuals as item (item.slug)}
 					<li>
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- navHref() applies the base path -->
 						<a
 							href={navHref(manualPath(app.plugin, item.slug))}
-							class="block h-full rounded-md border border-border p-3 hover:bg-accent"
+							class="group flex h-full flex-col rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/50 hover:bg-accent/40"
 						>
-							<span class="text-sm font-medium">{item.title}</span>
-							{#if item.summary}<span class="block text-xs text-muted-foreground"
-									>{item.summary}</span
-								>{/if}
+							<span
+								class="mb-3 grid size-9 place-items-center rounded-md bg-primary/10 text-primary"
+							>
+								<AppIcon name="file-text" class="size-4" />
+							</span>
+							<span class="font-medium group-hover:text-primary">{item.title}</span>
+							{#if item.summary}
+								<span class="mt-1 text-sm text-muted-foreground">{item.summary}</span>
+							{/if}
 						</a>
 					</li>
 				{/each}

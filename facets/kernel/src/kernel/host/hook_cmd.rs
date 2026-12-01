@@ -32,16 +32,10 @@ async fn author(ctx: &PluginHostContext) -> Result<String, HostError> {
         .core
         .clone()
         .ok_or_else(|| HostError::Message("hooks are not available here".into()))?;
-    let mut response = core
-        .query("SELECT VALUE is_active = true AND is_super_user = true FROM type::record($user);")
-        .bind(("user", user.clone()))
-        .await?
-        .check()?;
-    let developer = response.take::<Vec<bool>>(0)?.first().copied().unwrap_or(false);
     // `has_permission` moves its session between databases: a session of its own.
     let session = surrealdb::Surreal::clone(&core);
     for permission in [UI_CUSTOMIZE, HOOK_MANAGE] {
-        let allowed = crate::org_admin::has_permission(&session, &ctx.namespace, &ctx.database, &user, developer, permission)
+        let allowed = crate::org_admin::has_permission(&session, &ctx.namespace, &ctx.database, &user, permission)
             .await
             .map_err(|error| HostError::Message(format!("permission check: {error}")))?;
         if !allowed {

@@ -77,7 +77,6 @@ pub async fn holds(state: &AppState, member: &Member, permission: &str) -> Resul
         &state.namespace,
         &member.org_db,
         &member.user_id,
-        member.is_developer,
         permission,
     )
     .await

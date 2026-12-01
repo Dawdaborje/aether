@@ -20,7 +20,7 @@
 	data-part="ui.menubar.sub-trigger"
 	data-inset={inset}
 	class={cn(
-		"flex cursor-default items-center gap-2 rounded-md px-3 py-2 text-xs font-medium outline-none select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-9.5 data-open:bg-accent data-open:text-accent-foreground [&_svg:not([class*='size-'])]:size-3.5",
+		"flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-xs font-medium outline-none select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-9.5 data-open:bg-accent data-open:text-accent-foreground [&_svg:not([class*='size-'])]:size-3.5",
 		className
 	)}
 	{...restProps}

@@ -7,6 +7,80 @@ order: 380
 ---
 # Running Aether
 
+## Installing a release
+
+Each tagged release (`v*`) publishes two things:
+
+- **A tarball** on the GitHub release page, `aether-<tag>-x86_64-linux-gnu.tar.gz`, with a `.sha256` next to it.
+  It holds the `aether` binary and the web app in `web/`. Point the server at the web app with
+  `AETHER_WEB_BUILD=<unpacked folder>/web`. The binary needs a glibc as new as the one on GitHub's `ubuntu-latest`.
+- **A container image**, `ghcr.io/<owner>/<repo>:<version>`. It reads its configuration from
+  `/etc/aether/aether.toml`, keeps its data in the `/var/lib/aether` volume (set `app_dir = "/var/lib/aether"`) and
+  listens on port 7890:
+
+  ```sh
+  docker run -p 7890:7890 \
+    -v ./aether.toml:/etc/aether/aether.toml:ro -v aether-data:/var/lib/aether \
+    ghcr.io/<owner>/<repo>:<version>
+  # first install only: the same image, with `-c /etc/aether/aether.toml --init` as the command
+  ```
+
+SurrealDB is not included in either one; run it separately and set it under `[database]`.
+
+## HTTPS: run it behind a reverse proxy
+
+Aether serves plain HTTP. Outside development mode it sends `Strict-Transport-Security` and marks session cookies
+`Secure`, so browsers must reach it over HTTPS: put a reverse proxy in front that terminates TLS. Caddy does it in two
+lines, certificates included, and passes WebSockets and event streams (SSE) through:
+
+```
+erp.example.com {
+    reverse_proxy 127.0.0.1:7890
+}
+```
+
+Then tell Aether which proxy to trust, so it reads the client address and the public host from the forwarded headers
+(see [Access](access.md)):
+
+```toml
+[server]
+host = "127.0.0.1"                 # only the proxy can reach it
+trusted_proxies = ["127.0.0.1"]    # the proxy's address as Aether sees it
+```
+
+With nginx or another proxy, forward `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and the WebSocket `Upgrade`
+headers, and turn off response buffering for `/api` so event streams arrive at once.
+
+## Health checks
+
+`GET /api/health` needs no sign-in. It answers `200 {"status":"ok"}` when the database answers a trivial query,
+and `503 {"status":"unavailable"}` when it fails or takes longer than 2 seconds. Point a load balancer or a
+Kubernetes readiness probe at it. The detailed report (scheduler, plugins, cache) is the Desk health page, behind a sign-in
+(`GET /api/desk/health`).
+
+## Backup and restore
+
+A backup has three parts. Without the second one, a restored installation cannot read its stored passwords and API keys.
+
+1. **The database.** Every database in Aether's namespace (`[database] namespace`, `aether` by default): `core`
+   and one per organization (`SELECT VALUE db_name FROM org_databases` in `core` lists them). Export each one:
+
+   ```sh
+   surreal export --endpoint http://127.0.0.1:8000 --user root --pass root \
+     --namespace aether --database core core.surql
+   # and the same with --database <org db> for every organization
+   ```
+
+2. **The secret key.** It encrypts the credentials stored in settings. It is `AETHER_SECRET_KEY`, or
+   `[security] secret_key`, or else `<app_dir>/conf/secret.key`. Keep it apart from the database exports: anyone who
+   has both can read the credentials.
+3. **`app_dir` and `aether.toml`.** `app_dir` holds uploaded files (`media/`, with the `local` media backend),
+   installed plugin versions (`plugins/`) and logs. With S3-compatible media, back that bucket up instead.
+
+To restore, stop Aether, import each database into an empty SurrealDB (`surreal import` with the same `--namespace` and
+`--database`), put back `app_dir`, the key and `aether.toml`, then start Aether. If the backup is from an older version,
+run `aether --migrate` first.
+
 ## Starting and stopping
 
 `aether --serve` needs an initialized database (`aether --init` once for a

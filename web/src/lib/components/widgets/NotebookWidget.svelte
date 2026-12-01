@@ -3,12 +3,20 @@
 	import PageRenderer from './PageRenderer.svelte';
 	import PluginScope from './PluginScope.svelte';
 	import * as Tabs from '$lib/components/ui/tabs';
+	import { page } from '$app/state';
+	import { syncFilters } from '$lib/url/syncFilters.svelte';
 
 	let { node }: { node: PageNode } = $props();
 
 	const tabs = $derived((node.children ?? []).filter((c) => c.type === 'page'));
 	/** Unique per tab: two plugins may add a tab with the same title. */
 	const keyOf = (tab: PageNode, i: number) => `${i}:${tab.plugin ?? ''}:${tab.title ?? ''}`;
+	/** The tab's name in the address (`?tab=documents-and-bank`), so a refresh reopens it. */
+	const slugOf = (tab: PageNode) =>
+		String(tab.title ?? '')
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-|-$/g, '');
 	let active = $state('');
 
 	$effect(() => {
@@ -17,8 +25,17 @@
 			return;
 		}
 		if (!tabs.some((tab, i) => keyOf(tab, i) === active)) {
-			active = tabs[0] ? keyOf(tabs[0], 0) : '';
+			const wanted = page.url.searchParams.get('tab');
+			const at = wanted ? tabs.findIndex((tab) => slugOf(tab) === wanted) : -1;
+			active = keyOf(tabs[Math.max(at, 0)]!, Math.max(at, 0));
 		}
+	});
+
+	// shortcut: one `tab` parameter per page, so two notebooks on one page share it; key it by notebook if that happens.
+	syncFilters(() => {
+		const at = tabs.findIndex((tab, i) => keyOf(tab, i) === active);
+		if (at < 0) return {};
+		return { tab: at === 0 ? null : slugOf(tabs[at]!) };
 	});
 </script>
 
@@ -34,7 +51,7 @@
 
 {#if tabs.length > 0}
 	<Tabs.Root bind:value={active} class="w-full gap-4">
-		<Tabs.List variant="line" data-part="notebook.tabs" class="h-auto min-h-12 flex-wrap">
+		<Tabs.List data-part="notebook.tabs" class="h-auto min-h-12 flex-wrap">
 			{#each tabs as tab, i (keyOf(tab, i))}
 				{@const key = keyOf(tab, i)}
 				<Tabs.Trigger value={key} class="h-12 min-w-0">

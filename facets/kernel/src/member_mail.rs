@@ -10,17 +10,9 @@ pub struct MailResult {
     pub email_error: Option<String>,
 }
 
-fn multipart_bodies(subject_line: &str, plain: &str, html_inner: &str) -> (String, String) {
-    let html = format!(
-        r#"<!DOCTYPE html>
-<html><body style="font-family:system-ui,sans-serif;line-height:1.5;color:#111;background:#f6f6f4;padding:24px;">
-<div style="max-width:480px;margin:0 auto;background:#fff;padding:28px 24px;border:1px solid #e5e5e0;">
-<h1 style="font-size:1.25rem;margin:0 0 12px;">{subject_line}</h1>
-{html_inner}
-</div>
-</body></html>"#
-    );
-    (plain.to_string(), html)
+/// The HTML is a fragment: the kernel puts it in the company email frame when it sends it.
+fn multipart_bodies(_subject_line: &str, plain: &str, html_inner: &str) -> (String, String) {
+    (plain.to_string(), html_inner.to_string())
 }
 
 pub fn invite_bodies(
@@ -39,11 +31,11 @@ pub fn invite_bodies(
     );
     let inner = format!(
         r#"<p>You have been invited to <strong>{org}</strong>.</p>
-<p style="margin:16px 0;padding:12px;background:#f4f4f0;font-family:ui-monospace,monospace;font-size:0.9rem;">
+<p style="font-family:'Courier New',Courier,monospace;font-size:14px;">
 Username: {user}<br>Temporary password: {pass}
 </p>
-<p><a href="{url}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;text-decoration:none;">Sign in</a></p>
-<p style="font-size:0.875rem;color:#555;">Change your password after your first login.</p>"#,
+<p><a href="{url}" class="button">Sign in</a></p>
+<p style="font-size:13px;color:#555555;">Change your password after your first login.</p>"#,
         org = html_escape(org_name),
         user = html_escape(username),
         pass = html_escape(password),
@@ -66,9 +58,9 @@ pub fn reset_bodies(
     );
     let inner = format!(
         r#"<p>Reset your password for <strong>{org}</strong>.</p>
-<p style="font-size:0.875rem;color:#555;">{note}</p>
-<p><a href="{url}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;text-decoration:none;">Choose a new password</a></p>
-<p style="font-size:0.875rem;color:#555;">If you did not expect this, you can ignore the message.</p>"#,
+<p style="font-size:13px;color:#555555;">{note}</p>
+<p><a href="{url}" class="button">Choose a new password</a></p>
+<p style="font-size:13px;color:#555555;">If you did not expect this, you can ignore the message.</p>"#,
         org = html_escape(org_name),
         note = html_escape(expires_note),
         url = html_escape(reset_url),
@@ -90,9 +82,9 @@ pub fn account_invite_bodies(
     );
     let inner = format!(
         r#"<p>Create your account for <strong>{org}</strong>.</p>
-<p style="font-size:0.875rem;color:#555;">{note}</p>
-<p><a href="{url}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;text-decoration:none;">Choose a password</a></p>
-<p style="font-size:0.875rem;color:#555;">If you did not expect this, you can ignore the message.</p>"#,
+<p style="font-size:13px;color:#555555;">{note}</p>
+<p><a href="{url}" class="button">Choose a password</a></p>
+<p style="font-size:13px;color:#555555;">If you did not expect this, you can ignore the message.</p>"#,
         org = html_escape(org_name),
         note = html_escape(expires_note),
         url = html_escape(invite_url),
@@ -109,8 +101,8 @@ pub fn joined_bodies(org_name: &str, login_url: &str) -> (String, String, String
     );
     let inner = format!(
         r#"<p>You have been added to <strong>{org}</strong>.</p>
-<p><a href="{url}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;text-decoration:none;">Sign in</a></p>
-<p style="font-size:0.875rem;color:#555;">Use the password you already have.</p>"#,
+<p><a href="{url}" class="button">Sign in</a></p>
+<p style="font-size:13px;color:#555555;">Use the password you already have.</p>"#,
         org = html_escape(org_name),
         url = html_escape(login_url),
     );

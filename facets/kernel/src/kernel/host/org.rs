@@ -24,8 +24,7 @@ struct MemberRow {
 }
 
 /// The role names whose holders `org::members` may list for `plugin`: the plugin's own role
-/// (`hr_payroll.payroll_approver`) and `org_admin`, whose holders count as holding every plugin
-/// role. A plugin cannot ask about another plugin's roles or the kernel's, so the filter reveals
+/// (`hr_payroll.payroll_approver`) only; `org_admin` does not stand in for plugin roles. A plugin cannot ask about another plugin's roles or the kernel's, so the filter reveals
 /// only who may do what the asking plugin itself guards.
 fn holders_of(plugin: &str, role: &str) -> Result<Vec<String>, HostError> {
     let own = role
@@ -36,7 +35,7 @@ fn holders_of(plugin: &str, role: &str) -> Result<Vec<String>, HostError> {
             "`role` must be one of this plugin's own roles (`{plugin}.<name>`), not `{role}`"
         )));
     }
-    Ok(vec![role.to_string(), crate::roles::ORG_ADMIN.to_string()])
+    Ok(vec![role.to_string()])
 }
 
 /// Active members of the caller's organization. Each row is `{ id, display_name }` where `id`
@@ -465,7 +464,7 @@ mod tests {
     #[test]
     fn a_plugin_may_list_holders_of_its_own_roles_only() {
         let names = holders_of("hr_payroll", "hr_payroll.payroll_approver").unwrap();
-        assert_eq!(names, ["hr_payroll.payroll_approver", "org_admin"], "admins hold every plugin role");
+        assert_eq!(names, ["hr_payroll.payroll_approver"], "admins do not stand in for plugin roles");
         for refused in [
             "hr.hr_manager",
             "org_admin",

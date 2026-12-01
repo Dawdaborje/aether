@@ -8,17 +8,6 @@
 
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (authSession.isDeveloper) {
-			const org = orgStore.current;
-			if (org) {
-				void goto(resolve(`/desk/organizations/${encodeURIComponent(org)}/roles`), {
-					replaceState: true
-				});
-			} else {
-				void goto(resolve('/desk/organizations'), { replaceState: true });
-			}
-			return;
-		}
 		if (!authSession.canManageUsers) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
@@ -28,7 +17,7 @@
 <ControlPanel crumbs={[{ label: 'Roles' }]} />
 
 <div class="w-full space-y-4 px-4 py-4 md:px-6">
-	{#if authSession.isLoading || authSession.isDeveloper}
+	{#if authSession.isLoading}
 		<p class="text-sm text-muted-foreground">Opening roles…</p>
 	{:else if !authSession.canManageUsers}
 		<p class="text-sm text-muted-foreground">You do not manage roles in this organization.</p>

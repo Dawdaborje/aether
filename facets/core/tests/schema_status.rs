@@ -1,6 +1,6 @@
 //! `core_schema_status` against a real SurrealDB (see `host_db_audit.rs` for how to run).
 
-use aether_orm::{SchemaStatus, core_schema_status, migrate_core};
+use aether_orm::{MigrationSet, SchemaStatus, core_schema_status, migrate_core, migration_report};
 use surrealdb::{
     Surreal,
     engine::remote::ws::{Client, Ws},
@@ -34,8 +34,16 @@ async fn reports_uninitialized_pending_and_current() -> Result<(), Box<dyn std::
         core_schema_status(&db, NAMESPACE, &database).await?,
         SchemaStatus::Uninitialized
     );
+    let before = migration_report(&db, NAMESPACE, &database, MigrationSet::Core).await?;
+    assert!(!before.is_empty() && before.iter().all(|row| row.state == "pending"), "nothing applied yet");
 
     migrate_core(&db, NAMESPACE, &database).await?;
+    let after = migration_report(&db, NAMESPACE, &database, MigrationSet::Core).await?;
+    assert_eq!(after.len(), before.len());
+    assert!(
+        after.iter().all(|row| row.state == "applied" && row.applied_at.is_some()),
+        "all applied, each with its time"
+    );
     assert_eq!(
         core_schema_status(&db, NAMESPACE, &database).await?,
         SchemaStatus::UpToDate

@@ -251,8 +251,8 @@ pub fn allows_in_plugin(
     if offered.is_empty() {
         return !user_roles.is_empty();
     }
-    user_roles.iter().any(|role| role == ORG_ADMIN)
-        || user_roles.iter().any(|role| offered.contains(&role))
+    // `org_admin` manages the organization, not plugin data: it needs the plugin's roles too.
+    user_roles.iter().any(|role| offered.contains(&role))
 }
 
 /// The names of every role defined in the organization `db` is on.
@@ -262,13 +262,10 @@ pub async fn all_names(db: &Surreal<Client>) -> Result<Vec<String>, surrealdb::E
     Ok(names)
 }
 
-/// True when the page/app has no required roles, the caller is `org_admin`, or
-/// they hold at least one of the required roles.
+/// True when the page/app has no required roles or the caller holds at least one of them
+/// (`org_admin` included: it is not a stand-in for plugin roles).
 pub fn allows(user_roles: &[String], required: &[String]) -> bool {
     if required.is_empty() {
-        return true;
-    }
-    if user_roles.iter().any(|role| role == ORG_ADMIN) {
         return true;
     }
     if required.iter().any(|need| need == MEMBER) {
@@ -315,8 +312,8 @@ mod tests {
         assert!(!allows_in_plugin(&["hr.hr_user".to_string()], &[], "erp_inventory", &org));
         // Holding one of the plugin's roles opens it.
         assert!(allows_in_plugin(&["erp_inventory.stock_reader".to_string()], &[], "erp_inventory", &org));
-        // org_admin holds every role.
-        assert!(allows_in_plugin(&[ORG_ADMIN.to_string()], &[], "erp_inventory", &org));
+        // org_admin does not stand in for a plugin's roles.
+        assert!(!allows_in_plugin(&[ORG_ADMIN.to_string()], &[], "erp_inventory", &org));
         // A plugin with no roles of its own is open to anyone who holds some role, but not to a member with none.
         assert!(allows_in_plugin(&["hr.hr_user".to_string()], &[], "party", &org));
         assert!(!allows_in_plugin(&none, &[], "party", &org));
@@ -332,7 +329,7 @@ mod tests {
         assert!(allows(&[], &[]));
         assert!(allows(&["hr.hr_user".into()], &[]));
         assert!(allows(&["hr.hr_user".into()], &["hr.hr_user".into()]));
-        assert!(allows(&[ORG_ADMIN.into()], &["hr.hr_user".into()]));
+        assert!(!allows(&[ORG_ADMIN.into()], &["hr.hr_user".into()]), "org_admin needs the plugin's role");
         assert!(!allows(
             &["hr.hr_user".into()],
             &["hr_leave.leave_admin".into()]

@@ -327,6 +327,7 @@ the page to extend, written as that page declares it) instead of `route`:
 | `params` | Renames route values for this plugin's functions: `employee={id}` sends the host's `id` as `employee` (`name=literal` sends a fixed value). A value the host page does not have is left out, so on `/hr/me` the plugin sees no `employee` and uses the caller. The host's own values are still sent. |
 | `sort` | Tab order (lower first, then by plugin name). |
 | `roles` | Who sees the tab (OR). Short names are qualified with the contributing plugin. |
+| `section` | A heading for this plugin's part when the tab is shared (see below). |
 
 When the target page is served, every enabled plugin's contributions for it are appended to its
 first `<notebook>` (one is added to the first view if there is none). Put the body in a [component](components.md) (as above) so the same panel can be reused on other
@@ -335,6 +336,11 @@ against the **contributing** plugin, not the page's. If the contributing plugin 
 or enabled, the tab is simply absent. Text (`%key%`) and field types in a tab come from the contributing plugin, and several plugins may
 contribute a tab with the same title. Declare the target's plugin in `dependencies` so it is
 installed first.
+
+**Sharing a tab.** Contributions with the same `title` from different plugins become one tab, placed where the first
+of them sorts. Each plugin's part keeps its own functions and `params`, sits under its `section` heading, and follows the
+others in `sort` order. Several plugins can so gather related panels under one tab (Leave and Attendance under
+"Time off & attendance") instead of adding a tab each. A title only one plugin uses is a tab of its own.
 
 ### Changing another plugin's page: `<xpath>`
 
@@ -624,6 +630,23 @@ with its children (buttons) on the right. `source` is a function called with the
 
 `{me}` is a page value like a route value: the key of the signed-in person. It is useful in per-person topics
 (`topic="inbox.{me}"`).
+
+## A record's header: `<profile>`
+
+`<profile source="employee_profile"/>` draws the top of a record's page the way a person or company is shown: a picture
+(or initials), the name as the page's heading, a line under it, badges, and a row of facts. `source` is called with the
+page's values and answers:
+
+```json
+{ "title": "Ada Lovelace", "subtitle": "Engineer · R&D", "image": { "key": "media/…", "name": "ada.jpg", "mime": "image/jpeg", "size": 48213 },
+  "badges": [{ "label": "Active", "tone": "default" }],
+  "items": [{ "label": "Email", "value": "ada@example.com", "icon": "mail", "href": "mailto:ada@example.com" }] }
+```
+
+`image` is an uploaded file (what an `image` field holds) or an image address. `tone` is `default`, `secondary`,
+`destructive` or `outline`. Facts with no value are left out. It loads again after a
+save on the page and, with `topic`, when something is published there. It only shows: put the fields that edit the same
+values in the form's tabs.
 
 ## A checklist: `<checklist>`
 

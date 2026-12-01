@@ -238,8 +238,8 @@
 		data-slot="date-picker"
 		data-part="ui.date-picker"
 		class={cn(
-			'flex h-10 w-full min-w-0 items-center border-0 border-b border-border-strong bg-field text-sm text-foreground transition-[background-color,border-color] focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring hover:bg-field-hover aria-invalid:outline-2 aria-invalid:-outline-offset-2 aria-invalid:outline-destructive',
-			disabled && 'pointer-events-none cursor-not-allowed opacity-50',
+			'flex h-10 w-full min-w-0 items-center rounded-field border-0 border-b border-border-strong bg-field text-sm text-foreground transition-[background-color,border-color] focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring hover:bg-field-hover aria-invalid:outline-2 aria-invalid:-outline-offset-2 aria-invalid:outline-destructive',
+			disabled && 'pointer-events-none cursor-not-allowed border-transparent opacity-50',
 			className
 		)}
 	>
@@ -407,8 +407,8 @@
 							type="button"
 							disabled={monthBlocked(cursor.y, index + 1)}
 							class={cn(
-								'h-9 rounded-md text-sm font-normal transition-colors outline-none hover:bg-accent hover:text-accent-foreground',
-								'focus-visible:ring-2 focus-visible:ring-ring/30',
+								'h-9 rounded-md text-sm font-normal transition-colors outline-hidden hover:bg-accent hover:text-accent-foreground',
+								'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
 								'disabled:pointer-events-none disabled:opacity-30',
 								today.y === cursor.y && today.m === index + 1 && 'bg-accent text-accent-foreground',
 								cursor.m === index + 1 &&
@@ -431,8 +431,8 @@
 							type="button"
 							disabled={yearBlocked(year)}
 							class={cn(
-								'h-9 rounded-md text-sm font-normal transition-colors outline-none hover:bg-accent hover:text-accent-foreground',
-								'focus-visible:ring-2 focus-visible:ring-ring/30',
+								'h-9 rounded-md text-sm font-normal transition-colors outline-hidden hover:bg-accent hover:text-accent-foreground',
+								'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
 								'disabled:pointer-events-none disabled:opacity-30',
 								today.y === year && 'bg-accent text-accent-foreground',
 								cursor.y === year &&

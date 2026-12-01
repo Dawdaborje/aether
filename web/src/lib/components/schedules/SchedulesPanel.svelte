@@ -17,6 +17,7 @@
 	import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
 	import { SearchPicker, type SearchPickerItem } from '$lib/components/ui/search-picker';
 	import { Skeleton } from '$lib/components/ui/skeleton';
+	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import {
 		fetchScheduleJobs,
 		fetchScheduleTasks,
@@ -76,6 +77,10 @@
 	let jobOrigin = $state<'all' | 'scheduled' | 'oneoff'>(
 		choiceParam(urlParams, 'origin', ['all', 'scheduled', 'oneoff'], 'all')
 	);
+	/** Which list is on screen: the schedules or the jobs they (and plugins) enqueue. */
+	let view = $state<'schedules' | 'jobs'>(
+		choiceParam(urlParams, 'view', ['schedules', 'jobs'], 'schedules')
+	);
 	let jobOpen = $state(false);
 	let jobId = $state<string | null>(null);
 
@@ -131,9 +136,18 @@
 			state: lastState,
 			within: ranWithin,
 			kind: jobKind,
-			origin: jobOrigin
+			origin: jobOrigin,
+			view
 		}),
-		{ source: 'all', status: 'all', state: 'all', within: 0, kind: 'all', origin: 'all' }
+		{
+			source: 'all',
+			status: 'all',
+			state: 'all',
+			within: 0,
+			kind: 'all',
+			origin: 'all',
+			view: 'schedules'
+		}
 	);
 
 	const jobsQuery = createQuery(() => ({
@@ -211,6 +225,39 @@
 		}
 		return counts;
 	});
+	/** The summary tiles: counts for the plugin picked, each one a shortcut to its filter. */
+	const summary = $derived.by(() => {
+		const inPlugin = (tasks ?? []).filter((task) => !pluginFilter || task.plugin === pluginFilter);
+		const enabled = inPlugin.filter((task) => task.enabled).length;
+		return [
+			{
+				label: 'Schedules',
+				count: inPlugin.length,
+				active: enabledFilter === 'all' && lastState === 'all',
+				apply: () => ((enabledFilter = 'all'), (lastState = 'all'))
+			},
+			{
+				label: 'Enabled',
+				count: enabled,
+				active: enabledFilter === 'enabled',
+				apply: () => (enabledFilter = 'enabled')
+			},
+			{
+				label: 'Stopped',
+				count: inPlugin.length - enabled,
+				active: enabledFilter === 'stopped',
+				apply: () => (enabledFilter = 'stopped')
+			},
+			{
+				label: 'Failed last run',
+				count: stateCounts.failed ?? 0,
+				active: lastState === 'failed',
+				apply: () => (lastState = 'failed'),
+				alert: true
+			}
+		];
+	});
+	const hasKind = (kind: ScheduleTask['kind']) => (tasks ?? []).some((task) => task.kind === kind);
 	const stateOptions = [
 		['all', 'All'],
 		['succeeded', 'Succeeded'],
@@ -384,6 +431,31 @@
 </script>
 
 <div class="flex min-h-0 w-full flex-1 flex-col gap-4">
+	{#if tasks && tasks.length > 0}
+		<div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Summary">
+			{#each summary as tile (tile.label)}
+				<button
+					type="button"
+					class="rounded-md border px-3 py-2 text-left transition-colors hover:bg-muted/60 {tile.active
+						? 'border-primary bg-muted/60'
+						: 'border-border'}"
+					aria-pressed={tile.active}
+					onclick={() => {
+						tile.apply();
+						view = 'schedules';
+					}}
+				>
+					<span class="block text-xs text-muted-foreground">{tile.label}</span>
+					<span
+						class="block text-xl font-semibold tabular-nums {tile.alert && tile.count > 0
+							? 'text-destructive'
+							: ''}">{tile.count}</span
+					>
+				</button>
+			{/each}
+		</div>
+	{/if}
+
 	<div class="flex flex-wrap items-center gap-2">
 		<div class="relative max-w-xs min-w-[12rem] flex-1">
 			<AppIcon
@@ -455,49 +527,6 @@
 		<p class="text-sm whitespace-pre-line text-destructive" role="alert">{rowError}</p>
 	{/if}
 
-	{#if tasks && tasks.length > 0}
-		<div
-			class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
-			role="status"
-		>
-			<span class="text-muted-foreground">
-				{selectedKeys.size} selected{filtered.length !== tasks.length
-					? ` · ${filtered.length} match the filter`
-					: ''}
-			</span>
-			<Button
-				size="sm"
-				variant="outline"
-				disabled={allFilteredSelected || filtered.length === 0}
-				onclick={selectAllFiltered}
-			>
-				Select all {filtered.length}
-			</Button>
-			{#if selectedKeys.size > 0}
-				<Button size="sm" variant="ghost" onclick={() => (selectedKeys = new Set())}>Clear</Button>
-				<div class="ml-auto flex flex-wrap gap-2">
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={bulkWorking}
-						onclick={() => bulk(stopSchedule, 'Could not stop.')}>Stop</Button
-					>
-					<Button
-						size="sm"
-						variant="outline"
-						disabled={bulkWorking}
-						onclick={() => bulk(restartSchedule, 'Could not restart.')}>Restart</Button
-					>
-					<Button
-						size="sm"
-						disabled={bulkWorking}
-						onclick={() => bulk(runScheduleNow, 'Could not run.')}>Run now</Button
-					>
-				</div>
-			{/if}
-		</div>
-	{/if}
-
 	{#if tasks === null}
 		<div class="space-y-2">
 			<Skeleton class="h-8 w-40" />
@@ -508,89 +537,137 @@
 	{:else if failed}
 		<LoadFailed message={failed} onRetry={load} />
 	{:else}
-		{#if tasks.length === 0}
-			<Empty
-				icon="clock"
-				title="No schedules"
-				description="Installed plugins for this organization have not registered any recurring tasks yet."
-			/>
-		{/if}
-		<section class="space-y-2">
-			<h2 class="text-sm font-medium tracking-wide text-muted-foreground uppercase">
-				Cron ({cronTasks.length})
-			</h2>
-			<ScheduleTaskTable
-				rows={cronTasks}
-				emptyLabel={emptyMessage('cron')}
-				{rowWorking}
-				{selectedKeys}
-				onSelect={(keys) => (selectedKeys = keys)}
-				onOpen={openTask}
-				{onStop}
-				{onRestart}
-				{onRunNow}
-			/>
-		</section>
-		<section class="space-y-2">
-			<h2 class="text-sm font-medium tracking-wide text-muted-foreground uppercase">
-				Interval ({intervalTasks.length})
-			</h2>
-			<ScheduleTaskTable
-				rows={intervalTasks}
-				emptyLabel={emptyMessage('interval')}
-				{rowWorking}
-				{selectedKeys}
-				onSelect={(keys) => (selectedKeys = keys)}
-				onOpen={openTask}
-				{onStop}
-				{onRestart}
-				{onRunNow}
-			/>
-		</section>
-		<section class="space-y-2">
-			<h2 class="text-sm font-medium tracking-wide text-muted-foreground uppercase">
-				Jobs ({jobsTotal})
-			</h2>
-			<div class="flex flex-wrap items-center gap-2">
-				<NativeSelect
-					class="w-44"
-					aria-label="Job type"
-					value={jobKind}
-					onchange={(event) => (jobKind = event.currentTarget.value as typeof jobKind)}
-				>
-					<NativeSelectOption value="all">Any job type</NativeSelectOption>
-					<NativeSelectOption value="plugin">Plugin function</NativeSelectOption>
-					<NativeSelectOption value="communication">Email / SMS</NativeSelectOption>
-				</NativeSelect>
-				<NativeSelect
-					class="w-44"
-					aria-label="Job origin"
-					value={jobOrigin}
-					onchange={(event) => (jobOrigin = event.currentTarget.value as typeof jobOrigin)}
-				>
-					<NativeSelectOption value="all">Any origin</NativeSelectOption>
-					<NativeSelectOption value="scheduled">From a schedule</NativeSelectOption>
-					<NativeSelectOption value="oneoff">One-off</NativeSelectOption>
-				</NativeSelect>
-				<span class="text-xs text-muted-foreground">
-					Also uses the plugin, text, result and “ran within” filters above.
-				</span>
-			</div>
-			{#if jobsFailed}
-				<LoadFailed message={jobsFailed} onRetry={loadJobs} />
-			{:else}
-				<ScheduleJobTable
-					rows={jobs}
-					total={jobsTotal}
-					offset={jobsOffset}
-					pageSize={JOBS_PAGE}
-					loading={jobsLoading}
-					emptyLabel={jobsEmptyMessage}
-					onOpen={openJob}
-					onPage={goToJobsPage}
-				/>
-			{/if}
-		</section>
+		<Tabs.Root bind:value={view} class="flex w-full flex-col gap-4">
+			<Tabs.List variant="line">
+				<Tabs.Trigger value="schedules">Schedules ({filtered.length})</Tabs.Trigger>
+				<Tabs.Trigger value="jobs">Jobs ({jobsTotal})</Tabs.Trigger>
+			</Tabs.List>
+
+			<Tabs.Content value="schedules" class="space-y-4">
+				{#if tasks.length === 0}
+					<Empty
+						icon="clock"
+						title="No schedules"
+						description="A plugin adds one with a [[schedule]] entry in its plugin.toml, or while it runs with scheduler::register."
+					/>
+				{:else}
+					{#if selectedKeys.size > 0}
+						<div
+							class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
+							role="status"
+						>
+							<span class="text-muted-foreground">{selectedKeys.size} selected</span>
+							{#if !allFilteredSelected && filtered.length > 0}
+								<Button size="sm" variant="outline" onclick={selectAllFiltered}>
+									Select all {filtered.length}
+								</Button>
+							{/if}
+							<Button size="sm" variant="ghost" onclick={() => (selectedKeys = new Set())}>
+								Clear
+							</Button>
+							<div class="ml-auto flex flex-wrap gap-2">
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={bulkWorking}
+									onclick={() => bulk(stopSchedule, 'Could not stop.')}>Stop</Button
+								>
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={bulkWorking}
+									onclick={() => bulk(restartSchedule, 'Could not restart.')}>Restart</Button
+								>
+								<Button
+									size="sm"
+									disabled={bulkWorking}
+									onclick={() => bulk(runScheduleNow, 'Could not run.')}>Run now</Button
+								>
+							</div>
+						</div>
+					{/if}
+					<!-- A kind no plugin uses is left out instead of shown as an empty table. -->
+					{#if hasKind('cron')}
+						<section class="space-y-2">
+							<h2 class="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+								Cron ({cronTasks.length})
+							</h2>
+							<ScheduleTaskTable
+								rows={cronTasks}
+								emptyLabel={emptyMessage('cron')}
+								{rowWorking}
+								{selectedKeys}
+								onSelect={(keys) => (selectedKeys = keys)}
+								onOpen={openTask}
+								{onStop}
+								{onRestart}
+								{onRunNow}
+							/>
+						</section>
+					{/if}
+					{#if hasKind('interval')}
+						<section class="space-y-2">
+							<h2 class="text-sm font-medium tracking-wide text-muted-foreground uppercase">
+								Interval ({intervalTasks.length})
+							</h2>
+							<ScheduleTaskTable
+								rows={intervalTasks}
+								emptyLabel={emptyMessage('interval')}
+								{rowWorking}
+								{selectedKeys}
+								onSelect={(keys) => (selectedKeys = keys)}
+								onOpen={openTask}
+								{onStop}
+								{onRestart}
+								{onRunNow}
+							/>
+						</section>
+					{/if}
+				{/if}
+			</Tabs.Content>
+
+			<Tabs.Content value="jobs" class="space-y-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<NativeSelect
+						class="w-44"
+						aria-label="Job type"
+						value={jobKind}
+						onchange={(event) => (jobKind = event.currentTarget.value as typeof jobKind)}
+					>
+						<NativeSelectOption value="all">Any job type</NativeSelectOption>
+						<NativeSelectOption value="plugin">Plugin function</NativeSelectOption>
+						<NativeSelectOption value="communication">Email / SMS</NativeSelectOption>
+					</NativeSelect>
+					<NativeSelect
+						class="w-44"
+						aria-label="Job origin"
+						value={jobOrigin}
+						onchange={(event) => (jobOrigin = event.currentTarget.value as typeof jobOrigin)}
+					>
+						<NativeSelectOption value="all">Any origin</NativeSelectOption>
+						<NativeSelectOption value="scheduled">From a schedule</NativeSelectOption>
+						<NativeSelectOption value="oneoff">One-off</NativeSelectOption>
+					</NativeSelect>
+					<span class="text-xs text-muted-foreground">
+						Also uses the plugin, text, result and “ran within” filters above.
+					</span>
+				</div>
+				{#if jobsFailed}
+					<LoadFailed message={jobsFailed} onRetry={loadJobs} />
+				{:else}
+					<ScheduleJobTable
+						rows={jobs}
+						total={jobsTotal}
+						offset={jobsOffset}
+						pageSize={JOBS_PAGE}
+						loading={jobsLoading}
+						emptyLabel={jobsEmptyMessage}
+						onOpen={openJob}
+						onPage={goToJobsPage}
+					/>
+				{/if}
+			</Tabs.Content>
+		</Tabs.Root>
 	{/if}
 </div>
 

@@ -211,7 +211,7 @@ Not covered by this design. Each is marked so it is decided on purpose rather th
 
 | # | Gap | Note |
 |---|---|---|
-| G1 | **Tutorials for plugin authors** (planned in [Plugin author tutorial](plugin_tutorial.md)). Tours teach the *end user* of a plugin. Nothing teaches a person how to *write* a plugin: there is no step-by-step tutorial, and `get_started.md` and `docs/plugin/` are reference pages. | Separate from tours. Needs its own plan: a worked, build-it-yourself path in `docs/plugin/` (manifest, a model, a page, a rule), checked against `aether --load-plugins --dry-run` so it cannot rot. |
+| G1 | **Tutorials for plugin authors.** Tours teach the *end user* of a plugin, not how to *write* one. | Built separately: the [plugin author tutorial](../plugin/tutorial/README.md). |
 | G2 | **Tour authoring docs.** Build step 6 promises one page in `docs/plugin/` and one example, but no author-facing guide for writing good tours (length, wording, when to use `manual`). | Part of step 6; widen it from a reference page to a short guide. |
 | G3 | **Scaffolding.** `scaffold_plugin` and the CLI generators do not create a `tours/` folder or a starter tour. | Add a `tours/` stub to the scaffold once step 1 lands. |
 | G4 | **One route per tour.** `page` binds a tour to a single route, so a flow that crosses pages (list, then form, then detail) needs several tours chained by hand. | Revisit after step 4; a `next-tour` hand-off is the likely answer. |

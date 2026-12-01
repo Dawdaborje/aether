@@ -9,8 +9,8 @@
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { loadFailure } from '$lib/errors/report';
 	import { Empty } from '$lib/components/ui/empty';
-	import { Badge } from '$lib/components/ui/badge';
 	import { iconRef } from '$lib/icons';
+	import { appAccent } from '$lib/apps/accent';
 	import InstallAppsModal from '$lib/components/apps/InstallAppsModal.svelte';
 	import UpgradeAppsModal from '$lib/components/apps/UpgradeAppsModal.svelte';
 	import PluginDetailModal from '$lib/components/apps/PluginDetailModal.svelte';
@@ -242,19 +242,40 @@
 
 <div class="flex min-h-0 w-full flex-1 flex-col">
 	<header
-		class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b border-border px-4 py-4 md:px-6"
+		class="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-border px-4 pt-6 md:px-8"
 	>
 		<div class="min-w-0 flex-1 basis-72">
-			<h1 class="text-lg font-semibold tracking-tight">Apps</h1>
-			<p class="text-sm text-muted-foreground">
-				{#if catalog === null}
-					Loading the catalog…
-				{:else}
-					{groups.length} plugin{groups.length === 1 ? '' : 's'} in the catalog.
-				{/if}
+			<p class="type-label text-muted-foreground">Plugin catalog</p>
+			<h1 class="mt-1 text-3xl leading-tight font-light">Apps</h1>
+			<p class="mt-1 text-sm text-muted-foreground">
 				Members open installed apps from
-				<a class="underline underline-offset-2" href={resolve('/apps')}>the app launcher</a>.
+				<a class="text-primary hover:underline" href={resolve('/apps')}>the app launcher</a>.
 			</p>
+			<!-- The status filter, as Carbon line tabs that carry their counts. -->
+			<div class="mt-6 flex gap-8" role="group" aria-label="Show">
+				{#each [['all', 'All plugins', groups.length], ['installed', 'Installed', installedCount], ['available', 'Not installed', groups.length - installedCount]] as const as [value, label, count] (value)}
+					<button
+						type="button"
+						class="-mb-px flex flex-col items-start border-b-2 pb-3 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring {status ===
+						value
+							? 'border-primary text-foreground'
+							: 'border-transparent text-muted-foreground hover:border-border-strong hover:text-foreground'}"
+						aria-pressed={status === value}
+						onclick={() => (status = value)}
+					>
+						<span class="text-2xl leading-8 font-light tabular-nums"
+							>{catalog === null ? '–' : count}</span
+						>
+						<span class="type-label {status === value ? 'font-semibold' : ''}">{label}</span>
+					</button>
+				{/each}
+				{#if plugins.length !== groups.length}
+					<span class="flex flex-col pb-3 text-muted-foreground">
+						<span class="text-2xl leading-8 font-light tabular-nums">{plugins.length}</span>
+						<span class="type-label">Revisions</span>
+					</span>
+				{/if}
+			</div>
 		</div>
 		<input
 			bind:this={zipInput}
@@ -263,11 +284,11 @@
 			class="sr-only"
 			onchange={onZipChosen}
 		/>
-		<div class="flex flex-wrap items-center gap-2">
+		<div class="flex flex-wrap items-center gap-2 pb-6">
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger>
 					{#snippet child({ props })}
-						<Button {...props} size="sm" variant="outline" disabled={reloading || uploading}>
+						<Button {...props} size="sm" variant="ghost" disabled={reloading || uploading}>
 							{reloading ? 'Reloading…' : uploading ? 'Uploading…' : 'Update catalog'}
 							<AppIcon name="chevron-down" class="size-4" data-icon="inline-end" />
 						</Button>
@@ -304,20 +325,18 @@
 					</DropdownMenu.Item>
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
-			<Button size="sm" variant="outline" onclick={() => (upgrading = true)}>Upgrade apps</Button>
+			<Button size="sm" variant="secondary" onclick={() => (upgrading = true)}>Upgrade apps</Button>
 			<Button size="sm" onclick={() => startInstall()}>Install apps</Button>
 		</div>
 	</header>
 
 	<div class="flex min-h-0 flex-1">
 		<aside
-			class="hidden w-64 shrink-0 flex-col border-r border-border bg-muted/20 md:flex"
+			class="hidden w-64 shrink-0 flex-col border-r border-border md:flex"
 			aria-label="Categories"
 		>
-			<div class="flex items-center justify-between gap-2 px-4 py-3">
-				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-					Categories
-				</h2>
+			<div class="flex items-center justify-between gap-2 px-4 pt-6 pb-2">
+				<h2 class="text-sm font-semibold">Categories</h2>
 				{#if selectedCategories.length > 0}
 					<button
 						type="button"
@@ -328,11 +347,17 @@
 					</button>
 				{/if}
 			</div>
-			<ul class="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4">
+			<ul class="flex-1 overflow-y-auto pb-4">
 				{#each categories as category (category.label)}
-					<li class="group flex items-center gap-1 rounded-md hover:bg-accent">
+					<li
+						class="group flex items-center gap-1 border-l-[3px] hover:bg-layer-hover {selectedCategories.includes(
+							category.label
+						)
+							? 'border-l-primary bg-layer-hover'
+							: 'border-l-transparent'}"
+					>
 						<label
-							class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 py-1.5 text-sm"
+							class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 pr-2 pl-[calc(1rem-3px)] text-sm"
 						>
 							<input
 								type="checkbox"
@@ -347,7 +372,7 @@
 						</label>
 						<button
 							type="button"
-							class="mr-1 shrink-0 rounded px-1.5 py-0.5 text-xs font-medium text-primary opacity-0 group-hover:opacity-100 hover:bg-primary/10 focus-visible:opacity-100"
+							class="mr-2 shrink-0 px-1.5 py-0.5 text-xs text-primary opacity-0 group-hover:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
 							title={`Install all ${category.label} plugins`}
 							onclick={() => startInstallWorkspaces([category.label])}
 						>
@@ -356,20 +381,20 @@
 					</li>
 				{/each}
 				{#if categories.length === 0 && catalog !== null}
-					<li class="px-2 py-1.5 text-xs text-muted-foreground">No categories yet.</li>
+					<li class="px-4 py-2 text-xs text-muted-foreground">No categories yet.</li>
 				{/if}
 			</ul>
 		</aside>
 
-		<div class="min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
+		<div class="min-w-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
 			<!-- Mobile category filters -->
 			<div class="mb-4 flex flex-wrap gap-2 md:hidden">
 				{#each categories as category (category.label)}
 					<label
-						class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs {selectedCategories.includes(
+						class="inline-flex cursor-pointer items-center gap-1.5 rounded-chip border border-border px-3 py-1 text-xs {selectedCategories.includes(
 							category.label
 						)
-							? 'bg-accent'
+							? 'border-primary bg-layer-hover'
 							: ''}"
 					>
 						<input
@@ -384,8 +409,8 @@
 				{/each}
 			</div>
 
-			<div class="mb-4 flex flex-wrap items-center gap-2">
-				<div class="relative w-full max-w-sm">
+			<div class="mb-8 flex flex-wrap items-center gap-2">
+				<div class="relative w-full max-w-md">
 					<AppIcon
 						name="search"
 						class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground"
@@ -398,37 +423,19 @@
 						class="pl-9"
 					/>
 				</div>
-				<div
-					class="inline-flex rounded-md border border-border p-0.5 text-xs"
-					role="group"
-					aria-label="Show"
-				>
-					{#each [['all', 'All', groups.length], ['installed', 'Installed', installedCount], ['available', 'Not installed', groups.length - installedCount]] as const as [value, label, count] (value)}
-						<button
-							type="button"
-							class="rounded-[5px] px-2.5 py-1 transition-colors {status === value
-								? 'bg-primary text-primary-foreground'
-								: 'text-muted-foreground hover:text-foreground'}"
-							aria-pressed={status === value}
-							onclick={() => (status = value)}
-						>
-							{label}
-							<span class="ml-0.5 tabular-nums opacity-75">{catalog === null ? '' : count}</span>
-						</button>
-					{/each}
-				</div>
 				{#each selectedCategories as label (label)}
 					<button
 						type="button"
-						class="inline-flex items-center gap-1.5 rounded-sm border border-border bg-accent px-2 py-1 text-xs"
+						class="inline-flex items-center gap-1.5 rounded-chip bg-secondary py-1 pr-2 pl-3 text-xs text-secondary-foreground hover:bg-secondary-hover"
 						aria-label={`Remove the ${label} filter`}
 						onclick={() => toggleCategory(label)}
 					>
-						{label} <span aria-hidden="true">×</span>
+						{label}
+						<AppIcon name="close" class="size-3.5" />
 					</button>
 				{/each}
 				{#if selectedCategories.length > 0}
-					<Button size="sm" variant="outline" onclick={() => startInstallWorkspaces()}>
+					<Button size="sm" variant="ghost" onclick={() => startInstallWorkspaces()}>
 						Install {selectedCategories.length === 1
 							? `all ${selectedCategories[0]}`
 							: `${selectedCategories.length} workspaces`}
@@ -439,15 +446,14 @@
 						{visible.length === groups.length
 							? `${groups.length} plugin${groups.length === 1 ? '' : 's'}`
 							: `${visible.length} of ${groups.length} plugins`}
-						{#if plugins.length !== groups.length}· {plugins.length} revisions{/if}
 					</span>
 				{/if}
 			</div>
 
 			{#if catalog === null}
-				<div class="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-3">
+				<div class="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-4">
 					{#each Array(12) as _, i (i)}
-						<Skeleton class="h-32 w-full" />
+						<Skeleton class="h-44 w-full rounded-card" />
 					{/each}
 				</div>
 			{:else if loadError}
@@ -479,12 +485,12 @@
 					</button>
 				</p>
 			{:else}
-				<div class="space-y-8">
+				<div class="space-y-10">
 					{#each sections as section (section.label)}
 						<section aria-label={section.label}>
-							<header class="mb-3 flex items-baseline gap-3">
-								<h2 class="text-sm font-semibold">{section.label}</h2>
-								<span class="text-xs text-muted-foreground tabular-nums">
+							<header class="mb-4 flex items-baseline gap-3 border-b border-border pb-2">
+								<h2 class="type-heading">{section.label}</h2>
+								<span class="type-label text-muted-foreground tabular-nums">
 									{section.list.length} plugin{section.list.length === 1 ? '' : 's'}
 								</span>
 								<span class="flex-1"></span>
@@ -492,52 +498,54 @@
 									<Button
 										variant="ghost"
 										size="sm"
-										class="h-7 text-xs"
+										class="h-8 text-primary"
 										onclick={() => startInstallWorkspaces([section.label])}
 									>
 										Install all
+										<AppIcon name="arrow-right" data-icon="inline-end" />
 									</Button>
 								{/if}
 							</header>
-							<ul class="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-3">
+							<ul class="grid grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-4">
 								{#each section.list as group (group.name)}
 									{@const plugin = group.latest}
 									{@const Icon = iconRef(plugin.icon)}
 									{@const installed = isInstalled(group)}
 									{@const problem = groupLoadProblem(group)}
+									{@const accent = appAccent(plugin.name)}
 									<li
-										class="flex flex-col rounded-lg border border-border bg-card transition-colors hover:border-foreground/25"
+										class="relative flex flex-col rounded-card bg-card transition-colors hover:bg-layer-hover"
 									>
+										<!-- Carbon's clickable tile: the whole tile opens the details. -->
 										<button
 											type="button"
-											class="flex flex-1 items-start gap-3 rounded-t-lg p-3 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+											class="flex flex-1 flex-col items-start gap-4 p-4 pb-2 text-left after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
 											aria-label={`Details of ${plugin.label}`}
 											onclick={() => openDetail(group)}
 										>
 											<span
-												class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-primary/10 text-primary"
+												class="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-tile"
+												style="background-color: color-mix(in oklab, {accent} 14%, transparent); color: {accent}"
 												aria-hidden="true"
 											>
 												{#if plugin.logo_url}
-													<img src={plugin.logo_url} alt="" class="size-10 object-contain" />
+													<img src={plugin.logo_url} alt="" class="size-9 object-contain" />
 												{:else if Icon}
-													<AppIcon name={Icon} class="size-5" />
+													<AppIcon name={Icon} class="size-6" />
 												{:else}
-													<span class="text-sm font-semibold"
+													<span class="text-lg font-semibold"
 														>{plugin.label.charAt(0).toUpperCase()}</span
 													>
 												{/if}
 											</span>
-											<span class="min-w-0 flex-1">
-												<span class="block truncate text-sm font-medium">{plugin.label}</span>
-												<span class="line-clamp-2 text-xs text-muted-foreground">
+											<span class="min-w-0 self-stretch">
+												<span class="block truncate text-base font-semibold">{plugin.label}</span>
+												<span class="mt-1 line-clamp-2 text-sm text-muted-foreground">
 													{plugin.description ?? plugin.app_description ?? plugin.name}
 												</span>
 											</span>
 										</button>
-										<div
-											class="flex items-center gap-2 border-t border-border/60 px-3 py-2 text-xs"
-										>
+										<div class="flex h-12 items-center gap-2 px-4 text-xs">
 											<span class="font-mono text-muted-foreground" title={plugin.version}
 												>v{shownVersion(group)}</span
 											>
@@ -547,18 +555,25 @@
 											{/if}
 											<span class="flex-1"></span>
 											{#if problem}
-												<Badge variant="destructive" title={problem}>Load failed</Badge>
+												<!-- Carbon status indicator: a coloured dot and a word, never colour alone. -->
+												<span class="flex items-center gap-1.5 text-destructive" title={problem}>
+													<span class="size-2 rounded-full bg-destructive"></span>Load failed
+												</span>
+											{:else if installed}
+												<span class="flex items-center gap-1.5 text-foreground">
+													<span class="size-2 rounded-full bg-success"></span>Installed
+												</span>
 											{/if}
-											{#if installed}
-												<Badge variant="secondary">Installed</Badge>
-											{:else}
+											{#if !installed}
+												<!-- Above the tile's full-size button, so it installs instead of opening details. -->
 												<Button
 													size="sm"
-													variant="outline"
-													class="h-6 px-2 text-xs"
+													variant="ghost"
+													class="relative z-10 -mr-2 h-8 text-primary"
 													onclick={() => startInstall(plugin)}
 												>
 													Install
+													<AppIcon name="plus" data-icon="inline-end" />
 												</Button>
 											{/if}
 										</div>

@@ -24,38 +24,34 @@
 	}
 </script>
 
+{#snippet pulse()}
+	<span class="relative flex size-2 shrink-0" aria-hidden="true">
+		{#if retrying}
+			<span class="absolute inline-flex size-full animate-ping rounded-full bg-warning/60"></span>
+		{/if}
+		<span
+			class="relative inline-flex size-2 rounded-full {retrying
+				? 'bg-warning'
+				: 'bg-muted-foreground'}"
+		></span>
+	</span>
+{/snippet}
+
 {#if variant === 'banner'}
 	<div
-		class="sticky top-0 z-50 border-b border-border bg-card px-4 py-3 text-card-foreground shadow-sm"
+		class="sticky top-0 z-50 border-b border-border bg-card/95 text-card-foreground backdrop-blur"
 		role="alert"
 		aria-live="polite"
 	>
-		<div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
-			<div class="flex min-w-0 items-start gap-3">
-				<div
-					class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md bg-destructive/10 text-destructive"
-					aria-hidden="true"
-				>
-					<AppIcon name="cloud-off" class="size-4" />
-				</div>
-				<div class="min-w-0 space-y-0.5">
-					<p class="text-sm font-semibold tracking-tight">Server unreachable</p>
-					<p class="text-sm text-muted-foreground">
-						{#if retrying}
-							Connection lost. Reconnecting
-							{#if attempt > 0}
-								<span class="tabular-nums">(attempt {attempt})</span>
-							{/if}…
-						{:else}
-							The API did not answer. Check that Aether is running, then try again.
-						{/if}
-					</p>
-				</div>
-			</div>
-			<Button size="sm" variant="outline" onclick={retry}>
-				<AppIcon name="refresh" class="size-3.5" data-icon="inline-start" />
-				Try again
-			</Button>
+		<div class="mx-auto flex h-11 max-w-5xl items-center justify-center gap-3 px-4 text-sm">
+			{@render pulse()}
+			<span class="min-w-0 truncate">
+				<span class="font-medium">Connection lost.</span>
+				<span class="text-muted-foreground">
+					{retrying ? 'Reconnecting…' : 'Waiting for the server.'}
+				</span>
+			</span>
+			<Button size="sm" variant="ghost" class="shrink-0" onclick={retry}>Retry now</Button>
 		</div>
 	</div>
 {:else}
@@ -65,60 +61,42 @@
 		aria-live="polite"
 		aria-busy={retrying}
 	>
-		<div class="w-full max-w-md space-y-8">
-			<div class="space-y-4">
-				<div
-					class="flex size-14 items-center justify-center rounded-2xl border border-border bg-card text-destructive shadow-sm"
-					aria-hidden="true"
-				>
-					<AppIcon name="cloud-off" class="size-7" />
-				</div>
-				<div class="space-y-2">
-					<p class="text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
-						Connection
-					</p>
-					<h1 class="text-3xl font-semibold tracking-tight">Server unreachable</h1>
-					<p class="text-sm leading-relaxed text-muted-foreground">
-						Aether’s API did not answer. The process may be stopped, the proxy may be misconfigured,
-						or the database may be down.
-					</p>
-				</div>
+		<div class="flex w-full max-w-sm flex-col items-center text-center">
+			<div
+				class="flex size-16 items-center justify-center rounded-full bg-muted text-muted-foreground ring-8 ring-muted/40"
+				aria-hidden="true"
+			>
+				<AppIcon name="cloud-off" class="size-7" />
 			</div>
 
+			<h1 class="mt-8 text-2xl font-semibold tracking-tight">We'll be right back</h1>
+			<p class="mt-3 text-sm leading-relaxed text-muted-foreground">
+				We can't reach the server at the moment.
+				{retrying
+					? 'You don’t need to do anything: this page reconnects on its own as soon as it’s back.'
+					: 'Try again in a moment.'}
+			</p>
+
 			<div
-				class="space-y-3 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-sm"
+				class="mt-8 inline-flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-1.5 text-xs text-muted-foreground"
 			>
+				{@render pulse()}
 				{#if retrying}
-					<div class="flex items-center gap-3">
-						<span class="relative flex size-2.5 shrink-0" aria-hidden="true">
-							<span class="absolute inline-flex size-full animate-ping rounded-full bg-warning/60"
-							></span>
-							<span class="relative inline-flex size-2.5 rounded-full bg-warning"></span>
-						</span>
-						<div class="min-w-0 text-sm">
-							<p class="font-medium">Reconnecting automatically</p>
-							<p class="text-muted-foreground">
-								{#if attempt > 0}
-									Attempt {attempt} · trying again every few seconds
-								{:else}
-									Trying again every few seconds
-								{/if}
-							</p>
-						</div>
-					</div>
+					Reconnecting{#if attempt > 0}<span class="tabular-nums">&nbsp;· attempt {attempt}</span
+						>{/if}
 				{:else}
-					<p class="text-sm text-muted-foreground">
-						Automatic reconnect is paused. Start the server, then try again.
-					</p>
+					Not connected
 				{/if}
 			</div>
 
-			<div class="flex flex-wrap gap-2">
-				<Button onclick={retry}>
-					<AppIcon name="refresh" class="size-4" data-icon="inline-start" />
-					Try again
-				</Button>
-			</div>
+			<Button class="mt-8" onclick={retry}>
+				<AppIcon name="refresh" class="size-4" data-icon="inline-start" />
+				Try again
+			</Button>
+
+			<p class="mt-10 text-xs text-muted-foreground">
+				If this keeps happening, contact your administrator.
+			</p>
 		</div>
 	</div>
 {/if}
