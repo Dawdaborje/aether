@@ -316,8 +316,11 @@ export default defineConfig({
 	]),
 	// Pre-bundling layerchart gives it a second Svelte runtime, and its charts then fail with
 	// `effect_orphan`.
-	// d3-* listed so a cold test run does not discover them mid-run and reload.
-	optimizeDeps: { exclude: ['layerchart'], include: ['d3-geo', 'd3-hierarchy'] },
+	// d3-* and Carbon listed so a cold test run does not discover them mid-run and reload.
+	optimizeDeps: {
+		exclude: ['layerchart'],
+		include: ['d3-geo', 'd3-hierarchy', '@carbon/charts-svelte']
+	},
 	server: {
 		proxy: {
 			'/api': {
