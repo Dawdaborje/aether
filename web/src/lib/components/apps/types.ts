@@ -34,6 +34,8 @@ export interface AppNavLink {
 	label: string;
 	icon: string | null;
 	href: string;
+	/** The plugin's main pages: its app menu while one of them is open. */
+	menus?: AppMenuItem[];
 }
 
 /** One tile of the Apps launcher, as `GET /api/ui/apps` returns it. */

@@ -81,7 +81,7 @@
 
 <div
 	data-part="list.table"
-	class={cn('overflow-x-auto rounded-card border border-border', className)}
+	class={cn('overflow-x-auto rounded-card bg-card', className)}
 >
 	<Table.Root>
 		<Table.Header>

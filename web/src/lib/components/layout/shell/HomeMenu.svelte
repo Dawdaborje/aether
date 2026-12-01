@@ -193,7 +193,8 @@
 					>
 					<a
 						href={navHref('/manuals')}
-						class="px-3 py-2 text-sm font-medium text-primary hover:bg-accent">{m.manuals_title()}</a
+						class="px-3 py-2 text-sm font-medium text-primary hover:bg-accent"
+						>{m.manuals_title()}</a
 					>
 					{#if variant === 'drawer'}
 						{#each manageItems as item (item.href ?? item.label)}

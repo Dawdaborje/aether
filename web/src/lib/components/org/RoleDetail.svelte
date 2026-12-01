@@ -74,9 +74,7 @@
 	let grantSelected = new SvelteSet<string>();
 
 	const canManageAdmin = $derived(
-		authSession.isDeveloper ||
-			authSession.isOwner ||
-			(authSession.roles?.includes('org_admin') ?? false)
+		authSession.isOwner || (authSession.roles?.includes('org_admin') ?? false)
 	);
 	const kind = $derived(role ? roleKind(role.name, role.is_system) : 'system');
 	const isCustom = $derived(kind === 'custom');

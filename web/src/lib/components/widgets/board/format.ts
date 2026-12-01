@@ -74,11 +74,9 @@ export function niceScale(
 	return { min: start, max: end, ticks: out };
 }
 
-/** The colour of the i-th series: the theme's five, then lighter mixes of them. */
+/** The colour of the i-th series: cycles the theme's eight chart colours. */
 export function seriesColor(index: number): string {
-	const base = `var(--chart-${(index % 5) + 1})`;
-	if (index < 5) return base;
-	return `color-mix(in oklab, ${base} 60%, var(--background))`;
+	return `var(--chart-${(index % 8) + 1})`;
 }
 
 /** An SVG path for a pie slice or a donut segment from angle `start` to `end` (radians, 0 at the top). */

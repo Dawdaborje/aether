@@ -9,12 +9,10 @@
 
 	const peak = $derived(Math.max(0, ...card.matrix.flat()));
 	const hasColumns = $derived(Boolean(card.dimensions[1]));
-	/** A heatmap shades every cell by its size and leaves the totals out. */
-	const heat = $derived(card.kind === 'heatmap');
 
 	function shade(value: number): string {
 		if (!peak || value <= 0) return '';
-		const pct = Math.round(heat ? 6 + (value / peak) * 80 : 8 + (value / peak) * 42);
+		const pct = Math.round(8 + (value / peak) * 42);
 		return `background: color-mix(in oklab, var(--chart-1) ${pct}%, transparent)`;
 	}
 	function pick(r: number, c: number | null) {
@@ -37,7 +35,7 @@
 				{#each card.columns as name (name)}
 					<th class="px-3 py-2 text-right font-medium">{name}</th>
 				{/each}
-				{#if hasColumns && !heat}
+				{#if hasColumns}
 					<th class="px-3 py-2 text-right font-medium">Total</th>
 				{/if}
 			</tr>
@@ -54,9 +52,7 @@
 						<td class="p-0 text-right tabular-nums">
 							<button
 								type="button"
-								class="block w-full px-3 py-1.5 hover:ring-1 hover:ring-ring {heat
-									? 'text-center'
-									: 'text-right'}"
+								class="block w-full px-3 py-1.5 text-right hover:ring-1 hover:ring-ring"
 								style={shade(value)}
 								onclick={() => pick(r, hasColumns ? c : null)}
 							>
@@ -64,7 +60,7 @@
 							</button>
 						</td>
 					{/each}
-					{#if hasColumns && !heat}
+					{#if hasColumns}
 						<td class="px-3 py-1.5 text-right font-medium tabular-nums"
 							>{fmt(card.row_totals[r])}</td
 						>
@@ -78,7 +74,7 @@
 				</tr>
 			{/each}
 		</tbody>
-		{#if hasColumns && !heat && card.rows.length > 0}
+		{#if hasColumns && card.rows.length > 0}
 			<tfoot class="border-t border-border bg-muted/30 font-medium">
 				<tr>
 					<td class="px-3 py-1.5">Total</td>

@@ -10,10 +10,12 @@
 
 	// `/apps` is the home launcher for every logged-in member.
 	// `/profile` is self-service account settings for every signed-in user.
-	// `/users` and `/roles` are for org owner / org_admin / user_manager (and developers, who are redirected to desk).
-	// `/schedules` is for developers of the current org (unrestricted ones are redirected to desk).
-	// `/desk/settings` is for org owner / org_admin (and developers).
-	// Everything else under `/desk` is for developers only.
+	// `/users` and `/roles` are for org owner / org_admin / user_manager.
+	// `/schedules` is for developers of the current org.
+	// `/desk/settings` is for org owner / org_admin.
+	// Being a developer opens none of those: they go by the roles held, like anyone's.
+	// The rest of `/desk` (Apps, Organizations, Schedules, Mantle, Health, Bridges, Studio) is for
+	// developers only; `/desk/users` is for nobody.
 	// Legacy desk URLs (`/organizations`, …) stay reachable so they can 308 to `/desk/…`.
 	const onApps = $derived(routeId.startsWith('/(app)/(system)/apps'));
 	// `/manuals` is the end-user help, for every signed-in member; the server decides what each one sees.
@@ -40,6 +42,13 @@
 			routeId.startsWith('/(app)/(system)/desk/settings/')
 	);
 	const onDesk = $derived(routeId.startsWith('/(app)/(system)/desk'));
+	const under = (prefix: string) => routeId === prefix || routeId.startsWith(`${prefix}/`);
+	const onClosedDesk = $derived(under('/(app)/(system)/desk/users'));
+	// An organization's people, roles and schedules in the desk: the same permissions as `/users`, …
+	const onOrgMembers = $derived(under('/(app)/(system)/desk/organizations/[db]/members'));
+	const onOrgRoles = $derived(under('/(app)/(system)/desk/organizations/[db]/roles'));
+	const onOrgSchedules = $derived(under('/(app)/(system)/desk/organizations/[db]/schedules'));
+	const onOrgManagement = $derived(onOrgMembers || onOrgRoles || onOrgSchedules);
 	const onLegacyDesk = $derived(
 		[
 			'/(app)/(system)/organizations',
@@ -53,11 +62,18 @@
 			onAssistant ||
 			onManuals ||
 			onProfile ||
-			(onUsers && (authSession.canManageUsers || authSession.isDeveloper)) ||
-			(onRoles && (authSession.canManageRoles || authSession.isDeveloper)) ||
-			(onSchedules && (authSession.isOrgDeveloper || authSession.isDeveloper)) ||
-			(onDeskSettings && (authSession.canManageOrg || authSession.isDeveloper)) ||
-			(authSession.isDeveloper && (onDesk || onLegacyDesk))
+			(onUsers && authSession.canManageUsers) ||
+			(onRoles && authSession.canManageRoles) ||
+			(onSchedules && authSession.isOrgDeveloper) ||
+			(onDeskSettings && authSession.canManageOrg) ||
+			(onOrgMembers && authSession.isDeveloper && authSession.canManageUsers) ||
+			(onOrgRoles && authSession.isDeveloper && authSession.canManageRoles) ||
+			(onOrgSchedules && authSession.isDeveloper && authSession.isOrgDeveloper) ||
+			(authSession.isDeveloper &&
+				!onDeskSettings &&
+				!onClosedDesk &&
+				!onOrgManagement &&
+				(onDesk || onLegacyDesk))
 	);
 
 	$effect(() => {

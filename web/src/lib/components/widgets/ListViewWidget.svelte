@@ -250,11 +250,19 @@
 			.filter((def) => def.field !== '')
 	);
 
+	/** Columns worth grouping by when the page declares no `<groupby>`: a status, a yes/no or a link. */
+	const GROUPABLE_KINDS = ['badge', 'selection', 'boolean', 'many2one', 'link'];
 	const groupByOptions = $derived.by((): GroupByOption[] =>
-		groupByNodes.map((row) => ({
-			field: text(row.field)!,
-			label: text(row.label) ?? text(row.field)!
-		}))
+		groupByNodes.length > 0
+			? groupByNodes.map((row) => ({
+					field: text(row.field)!,
+					label: text(row.label) ?? text(row.field)!
+				}))
+			: declared.length > 0
+				? columns
+						.filter((column) => GROUPABLE_KINDS.includes(column.kind) || column.target)
+						.map((column) => ({ field: column.field, label: column.label }))
+				: []
 	);
 
 	// Register control-panel chrome (New + faceted search) with PageShell.

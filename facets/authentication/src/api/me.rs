@@ -32,12 +32,13 @@ pub async fn me(
     let is_developer = session.user.is_super_user;
 
     let mut roles: Vec<String> = Vec::new();
-    let mut can_manage = is_developer;
-    let mut can_manage_org = is_developer;
-    let mut can_manage_roles = is_developer;
+    // A developer manages an organization only through the roles they hold in it.
+    let mut can_manage = false;
+    let mut can_manage_org = false;
+    let mut can_manage_roles = false;
     let mut kernel_permissions: Vec<String> = Vec::new();
-    // Developer of the current organization: unrestricted, or made one of this organization.
-    let mut is_org_dev = is_developer;
+    // Developer of the current organization: made one of it (being a developer elsewhere is not enough).
+    let mut is_org_dev = false;
     let mut is_owner = false;
 
     // Prefer the stored session org; fall back to the sole membership (Apps already does).
@@ -59,7 +60,7 @@ pub async fn me(
         // The pooled sessions are already on the right databases; a fresh one costs a sign-in.
         let permissions = match tokio::try_join!(state.core(), state.org(org_db)) {
             Ok((core, org)) => {
-                member_permissions(&state.cache, &core, &org, org_db, &user_id, is_developer).await
+                member_permissions(&state.cache, &core, &org, org_db, &user_id).await
             }
             Err(error) => Err(error.into()),
         };

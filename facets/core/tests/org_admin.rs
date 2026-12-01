@@ -274,23 +274,19 @@ async fn owner_and_user_manager_may_manage_members_but_manager_cannot_grant_admi
     let bob_id = bob.into_iter().next().ok_or("bob missing")?;
 
     assert!(
-        can_manage_users(&world.db, &world.namespace, &db_name, &ada_id, false).await?,
+        can_manage_users(&world.db, &world.namespace, &db_name, &ada_id).await?,
         "owner can manage"
     );
     assert!(
-        !can_manage_users(&world.db, &world.namespace, &db_name, &bob_id, false).await?,
+        !can_manage_users(&world.db, &world.namespace, &db_name, &bob_id).await?,
         "plain member cannot"
-    );
-    assert!(
-        can_manage_users(&world.db, &world.namespace, &db_name, &bob_id, true).await?,
-        "developer can"
     );
 
     world.db.use_db(&db_name).await?;
     roles::ensure_system_roles(&world.db).await?;
     roles::grant_by_id(&world.db, &bob_id, roles::USER_MANAGER).await?;
     assert!(
-        can_manage_users(&world.db, &world.namespace, &db_name, &bob_id, false).await?,
+        can_manage_users(&world.db, &world.namespace, &db_name, &bob_id).await?,
         "user_manager can manage"
     );
 
@@ -393,7 +389,6 @@ async fn invite_deactivate_and_soft_kick_leave_rows() -> TestResult {
         &db_name,
         &cara.user_id,
         &ada_id,
-        false,
     )
     .await?;
     let members = list_members(&world.db, &world.namespace, &db_name).await?;
@@ -585,7 +580,7 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
     );
 
     let ada = user_id(&world, "ada").await?;
-    soft_kick_member(&world.db, ns, &acme, &dev, &ada, false).await?;
+    soft_kick_member(&world.db, ns, &acme, &dev, &ada).await?;
     assert!(
         !is_org_developer(&world.db, ns, &acme, &dev, false).await?,
         "leaving ends it"

@@ -31,6 +31,8 @@ import QuestionnaireWidget from '$lib/components/widgets/QuestionnaireWidget.sve
 import LoginWidget from '$lib/components/widgets/LoginWidget.svelte';
 import FilesWidget from '$lib/components/widgets/FilesWidget.svelte';
 import HeadingWidget from '$lib/components/widgets/HeadingWidget.svelte';
+import ProfileWidget from '$lib/components/widgets/ProfileWidget.svelte';
+import ScopeWidget from '$lib/components/widgets/ScopeWidget.svelte';
 import PresenceWidget from '$lib/components/widgets/PresenceWidget.svelte';
 import OrgChartWidget from '$lib/components/widgets/OrgChartWidget.svelte';
 import RailWidget from '$lib/components/widgets/RailWidget.svelte';
@@ -66,6 +68,9 @@ export const widgetRegistry: Record<string, WidgetComponent> = {
 	orgchart: OrgChartWidget as WidgetComponent,
 	presence: PresenceWidget as WidgetComponent,
 	heading: HeadingWidget as WidgetComponent,
+	profile: ProfileWidget as WidgetComponent,
+	// One plugin's part of a tab several plugins share; made by the kernel, not written in pages.
+	scope: ScopeWidget as WidgetComponent,
 	tiles: TilesWidget as WidgetComponent,
 	tile: ChildrenPassthrough as WidgetComponent,
 	files: FilesWidget as WidgetComponent,

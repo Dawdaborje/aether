@@ -19,13 +19,13 @@ export function blockVisible(block: LayoutBlock, viewer: Viewer): boolean {
 			if (!viewer.isDeveloper) return false;
 			break;
 		case 'manager':
-			if (!viewer.canManageUsers && !viewer.isDeveloper) return false;
+			if (!viewer.canManageUsers) return false;
 			break;
 		case 'admin':
-			if (!viewer.canManageOrg && !viewer.isDeveloper) return false;
+			if (!viewer.canManageOrg) return false;
 			break;
 	}
-	if (block.roles?.length && !viewer.isDeveloper) {
+	if (block.roles?.length) {
 		return block.roles.some((role) => viewer.roles.includes(role));
 	}
 	return true;

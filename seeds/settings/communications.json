@@ -31,6 +31,64 @@
           "description": "The name shown beside the address."
         },
         {
+          "id": "communications_email_company_name",
+          "label": "Email company name",
+          "s_key": "communications.email.company_name",
+          "s_value": "",
+          "description": "The company name shown at the top and bottom of every email. Leave blank to use the organization's name."
+        },
+        {
+          "id": "communications_email_signature",
+          "label": "Email signature",
+          "s_key": "communications.email.signature",
+          "s_value": "",
+          "description": "The sign-off under every email, one line per row, such as \"Kind regards,\" then the team and company.",
+          "long_description": "Leave blank to sign off with \"Kind regards\" and the company name. An organization can set its own."
+        },
+        {
+          "id": "communications_email_logo_url",
+          "label": "Email logo",
+          "s_key": "communications.email.logo_url",
+          "s_value": "",
+          "description": "Public image address (https://…) shown at the top of every email instead of the company name.",
+          "long_description": "Email clients load it from the web, so it must be reachable without signing in. Leave blank for no logo. An organization can set its own."
+        },
+        {
+          "id": "communications_email_accent_color",
+          "label": "Email accent colour",
+          "s_key": "communications.email.accent_color",
+          "s_value": "#1f2937",
+          "description": "Colour of the company name and the line under the letterhead, as #rrggbb."
+        },
+        {
+          "id": "communications_email_background_color",
+          "label": "Email background colour",
+          "s_key": "communications.email.background_color",
+          "s_value": "#f3f4f6",
+          "description": "Colour around the message card, as #rrggbb."
+        },
+        {
+          "id": "communications_email_button_color",
+          "label": "Email button colour",
+          "s_key": "communications.email.button_color",
+          "s_value": "#1f2937",
+          "description": "Background of buttons in emails, as #rrggbb."
+        },
+        {
+          "id": "communications_email_button_text_color",
+          "label": "Email button text colour",
+          "s_key": "communications.email.button_text_color",
+          "s_value": "#ffffff",
+          "description": "Text colour of buttons in emails, as #rrggbb."
+        },
+        {
+          "id": "communications_email_footer",
+          "label": "Email footer",
+          "s_key": "communications.email.footer",
+          "s_value": "",
+          "description": "Small print at the bottom of every email: address, registration number, confidentiality notice. One line per row."
+        },
+        {
           "id": "bridge_smtp_host",
           "label": "SMTP server",
           "s_key": "bridge.smtp.host",

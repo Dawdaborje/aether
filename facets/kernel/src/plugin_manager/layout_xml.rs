@@ -16,7 +16,7 @@
 //!
 //! A region is an element named after it; its attributes are the region's keys and its
 //! children are the blocks. A block is an element named after its type; `id`, `when`,
-//! `hide_below` and `roles` (comma separated) are the block's own keys, every other
+//! `hide_below`, `show_below` and `roles` (comma separated) are the block's own keys, every other
 //! attribute is a prop, and the text of a `<text>` block is its `text` prop.
 
 use std::path::Path;
@@ -130,7 +130,7 @@ fn block(node: Node) -> Result<Value, String> {
     let mut props = Map::new();
     for (key, value) in &node.attributes {
         match key.as_str() {
-            "id" | "when" | "hide_below" => {
+            "id" | "when" | "hide_below" | "show_below" => {
                 block.insert(key.clone(), Value::String(value.clone()));
             }
             "roles" => {
@@ -208,6 +208,20 @@ mod tests {
         ] {
             assert!(layout_from_xml(bad, Path::new("n.xml")).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn breakpoints_are_block_keys_not_props() {
+        let xml = r#"<layout name="b"><topbar>
+            <sidebar-toggle show_below="lg"/>
+            <search hide_below="md"/>
+        </topbar></layout>"#;
+        let value = layout_from_xml(xml, Path::new("b.xml")).unwrap();
+        let blocks = &value["regions"]["topbar"]["blocks"];
+        assert_eq!(blocks[0]["show_below"], "lg");
+        assert!(blocks[0].get("props").is_none());
+        assert_eq!(blocks[1]["hide_below"], "md");
+        assert_eq!(super::super::layout_blocks::validate_regions(&value["regions"]), Ok(()));
     }
 
     #[test]

@@ -54,10 +54,10 @@ describe('niceScale', () => {
 });
 
 describe('seriesColor', () => {
-	it('uses the theme palette, then lighter mixes', () => {
+	it('cycles the eight theme colours', () => {
 		expect(seriesColor(0)).toBe('var(--chart-1)');
-		expect(seriesColor(4)).toBe('var(--chart-5)');
-		expect(seriesColor(5)).toContain('color-mix');
+		expect(seriesColor(7)).toBe('var(--chart-8)');
+		expect(seriesColor(8)).toBe(seriesColor(0));
 	});
 });
 

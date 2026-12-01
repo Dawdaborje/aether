@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { authSession } from '$lib/auth/session.svelte';
@@ -13,58 +14,80 @@
 		}
 	});
 
-	const tools = [
+	type Tool = { name: string; description: string; href: string; icon: string };
+	const groups: { title: string; tools: Tool[] }[] = [
 		{
-			name: 'Models',
-			description: 'Define the records of each plugin: fields, types and rules. Renaming a field keeps its data.',
-			href: '/desk/studio/models'
+			title: 'Build',
+			tools: [
+				{
+					name: 'Models',
+					description:
+						'Define the records of each plugin: fields, types and rules. Renaming a field keeps its data.',
+					href: '/desk/studio/models',
+					icon: 'layers'
+				},
+				{
+					name: 'Demo data',
+					description:
+						'Generate sample records for the models a plugin opts in with demo_model: pick a plugin, a model and how many.',
+					href: '/desk/studio/demo',
+					icon: 'sparkles'
+				}
+			]
 		},
 		{
-			name: 'Demo data',
-			description:
-				'Generate sample records for models a plugin opts into with demo_model — pick org, plugin, model and count.',
-			href: '/desk/studio/demo'
-		},
-		{ name: 'Plugins', description: 'Browse the catalog, versions and what each organization has installed.' },
-		{ name: 'Audit trail', description: 'Who visited which page and every record they touched.' },
-		{ name: 'Schema', description: 'Inspect organization databases and applied migrations.' },
-		{ name: 'API explorer', description: 'Try plugin functions and kernel commands against an organization.' }
+			title: 'Inspect',
+			tools: [
+				{
+					name: 'Schema',
+					description:
+						'The core and organization databases: every migration (applied, pending or changed) and their tables.',
+					href: '/desk/studio/schema',
+					icon: 'database'
+				},
+				{
+					name: 'API explorer',
+					description:
+						'Call an installed plugin’s functions with a JSON payload and see the answer, status and time.',
+					href: '/desk/studio/api',
+					icon: 'send'
+				}
+			]
+		}
 	];
 </script>
 
 {#if authSession.isDeveloper}
 	<ControlPanel crumbs={[{ label: 'Developer tools' }]} />
-	<div class="w-full space-y-4 px-4 py-4 md:px-6">
-		<p class="text-sm text-muted-foreground">
-			Tools for building and inspecting the system. Models and Demo data are ready; the rest are
-			being built.
-		</p>
+	<div class="w-full max-w-6xl space-y-8 px-4 py-6 md:px-6">
+		<header class="space-y-1">
+			<h1 class="text-2xl font-normal tracking-tight md:text-3xl">Developer tools</h1>
+			<p class="text-sm text-muted-foreground">Build plugins and look inside the running system.</p>
+		</header>
 
-		<ul class="grid gap-4 sm:grid-cols-2">
-			{#each tools as tool (tool.name)}
-				{#if tool.href}
-					<li>
-						<a
-							href={resolve(tool.href as '/')}
-							class="block rounded-md border border-border bg-card p-5 transition hover:border-primary/50 hover:shadow-sm"
-						>
-							<h2 class="text-sm font-semibold">{tool.name}</h2>
-							<p class="mt-2 text-sm text-muted-foreground">{tool.description}</p>
-						</a>
-					</li>
-				{:else}
-					<li class="rounded-md border border-dashed border-border bg-card p-5">
-						<div class="flex items-center justify-between">
-							<h2 class="text-sm font-semibold">{tool.name}</h2>
-							<span
-								class="rounded-sm bg-muted px-2 py-0.5 text-xs font-semibold tracking-widest text-muted-foreground uppercase"
-								>Soon</span
+		{#each groups as group (group.title)}
+			<section class="space-y-3" aria-labelledby="studio-{group.title}">
+				<h2 id="studio-{group.title}" class="text-sm font-semibold">{group.title}</h2>
+				<!-- Carbon clickable tiles: flat on the layer, a hover shade, an arrow at the bottom. -->
+				<ul class="grid gap-px sm:grid-cols-2 xl:grid-cols-4">
+					{#each group.tools as tool (tool.href)}
+						<li>
+							<a
+								href={resolve(tool.href as '/')}
+								class="group flex h-full min-h-44 flex-col gap-3 bg-card p-4 transition-colors hover:bg-layer-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
 							>
-						</div>
-						<p class="mt-2 text-sm text-muted-foreground">{tool.description}</p>
-					</li>
-				{/if}
-			{/each}
-		</ul>
+								<AppIcon name={tool.icon} class="size-6 text-primary" />
+								<span class="text-base">{tool.name}</span>
+								<span class="text-sm text-muted-foreground">{tool.description}</span>
+								<AppIcon
+									name="arrow-right"
+									class="mt-auto size-5 self-end text-primary transition-transform group-hover:translate-x-0.5"
+								/>
+							</a>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/each}
 	</div>
 {/if}

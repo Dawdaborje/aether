@@ -108,7 +108,6 @@ async fn editor(
         &state.namespace,
         &identity.org_db,
         &user_id,
-        session.user.is_super_user,
         UI_CUSTOMIZE,
     )
     .await;

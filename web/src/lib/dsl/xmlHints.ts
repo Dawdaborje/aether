@@ -72,6 +72,7 @@ export const xmlTagMap = {
 	orgchart: 'orgchart',
 	presence: 'presence',
 	heading: 'heading',
+	profile: 'profile',
 	tiles: 'tiles',
 	tile: 'tile',
 	files: 'files',

@@ -25,7 +25,7 @@ use crate::application::settings::{Scope, get_setting_plain_in};
 use crate::state::AppState;
 use crate::tenancy::OrgRef;
 
-pub use aether_core_base::messaging::{MAX_RECIPIENTS, Message, MessageError, TYPES, message};
+pub use aether_core_base::messaging::{MAX_RECIPIENTS, Message, MessageError, TYPES, layout, message};
 
 /// The bridges that can send email.
 pub const EMAIL_BRIDGES: &[&Spec] = &[&smtp::SPEC, &resend::SPEC];
@@ -221,6 +221,37 @@ fn names(specs: &[&Spec]) -> String {
         .join(", ")
 }
 
+/// The organization's own name, for emails when no company name is set.
+async fn org_name(state: &AppState, org: &OrgRef) -> Result<Option<String>, SendError> {
+    let core = state.core().await.map_err(unreadable)?;
+    let mut response = core
+        .query("SELECT VALUE name FROM organizations WHERE db_name = $org LIMIT 1;")
+        .bind(("org", org.db_name.clone()))
+        .await
+        .map_err(unreadable)?
+        .check()
+        .map_err(unreadable)?;
+    Ok(text(response.take::<Option<Value>>(0).map_err(unreadable)?))
+}
+
+/// The email branding for an organization: its own values, else the global ones.
+async fn brand(state: &AppState, org: &OrgRef) -> Result<layout::Brand, SendError> {
+    let company_name = match setting(state, org, layout::COMPANY_NAME).await? {
+        Some(name) => Some(name),
+        None => org_name(state, org).await?,
+    };
+    Ok(layout::Brand {
+        company_name,
+        signature: setting(state, org, layout::SIGNATURE).await?,
+        logo_url: setting(state, org, layout::LOGO_URL).await?,
+        accent_color: setting(state, org, layout::ACCENT_COLOR).await?,
+        background_color: setting(state, org, layout::BACKGROUND_COLOR).await?,
+        button_color: setting(state, org, layout::BUTTON_COLOR).await?,
+        button_text_color: setting(state, org, layout::BUTTON_TEXT_COLOR).await?,
+        footer: setting(state, org, layout::FOOTER).await?,
+    })
+}
+
 /// Deliver a queued message through the configured bridge. The error says whether trying again
 /// can help.
 pub async fn deliver(state: &AppState, org_db: &str, payload: &Value) -> Result<(), SendError> {
@@ -257,8 +288,10 @@ pub async fn deliver(state: &AppState, org_db: &str, payload: &Value) -> Result<
                     )
                 })?;
             let from_name = setting(state, &org, "communications.email.from_name").await?;
-            let email = message::email_for_bridge(&message, from_address, from_name)
+            let mut email = message::email_for_bridge(&message, from_address, from_name)
                 .ok_or_else(|| SendError::permanent("not an email"))?;
+            let brand = brand(state, &org).await?;
+            email.html = layout::render(&brand, email.text.as_deref(), email.html.as_deref());
             build_email(spec.key, &values)?.send(&email).await
         }
         Message::Sms { .. } => {
@@ -328,6 +361,14 @@ mod tests {
             "communications.email.from_address",
             "communications.email.from_name",
             "communications.sms.sender",
+            layout::COMPANY_NAME,
+            layout::SIGNATURE,
+            layout::LOGO_URL,
+            layout::ACCENT_COLOR,
+            layout::BACKGROUND_COLOR,
+            layout::BUTTON_COLOR,
+            layout::BUTTON_TEXT_COLOR,
+            layout::FOOTER,
         ] {
             assert!(keys.contains_key(key), "{key}");
         }

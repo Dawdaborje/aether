@@ -1,23 +1,28 @@
 ---
-title: "Aether Database design"
-description: "As I am deciding to make aether database driven archietecture and try as much as possible to store the entire application state in the database."
+title: "Database"
+description: "Aether keeps the whole application state in SurrealDB: kernel tables in the core database, the organization's records in its own database."
 section: architecture
 status: stable
 order: 130
 ---
-# Aether Database design
-As I am deciding to make aether database driven archietecture and try as much as possible to store the entire application state in the database.
-The database in choice here is **surrealdb**, and the reason why is that surrealdb has 3 types of database baked into 1, and it makes it easy to keep kernel data and the organization's data in separate databases.
+# Database
 
-## Core Table Design
-These are the core tables that store the application state. They are always in the main (core) database rather than the organization's database.
+Aether stores its whole application state in **SurrealDB**. One SurrealDB server holds several databases,
+which keeps kernel data and the organization's data apart.
 
-### Organization Table
-This table stores the details of the installation's organization. (Several organizations in one installation are part of Aether Enterprise.)
+## Core tables
 
-### Settings Tables
-This setting is to store settings values for configuration and it is designed to be flexible to add new settings.
-The settings is divided into 2:
+These tables hold the application state. They always live in the core database, never in the organization's
+database.
 
-- Global Settings : Settings for the whole installation, which the organization can override. (table name: gl_settings)
-- Organization Settings : This is a settings that is specific to an organization. (table name: settings)
+### Organization
+
+The details of the installation's organization. (Several organizations in one installation are part of Aether
+Enterprise.)
+
+### Settings
+
+Settings are stored as values, so new settings need no schema change. There are two tables:
+
+- **Global settings** (`gl_settings`): settings for the whole installation, which the organization can override.
+- **Organization settings** (`settings`): settings for the organization only.

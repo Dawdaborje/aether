@@ -44,6 +44,8 @@ export interface CardBase {
 	lower_is_better?: boolean;
 	/** A line over a bar, line or area chart, worked out in the browser from its first series. */
 	guide?: 'average' | 'median' | 'trend' | null;
+	/** Draw with this library instead of the kind's default, where the registry allows it. */
+	renderer?: 'layerchart' | 'carbon' | null;
 	meta?: {
 		source?: string;
 		applied?: string[];
@@ -51,8 +53,9 @@ export interface CardBase {
 	};
 }
 
+/** `gauge`, `meter` and `bullet` take this shape too: the first reading against `target`. */
 export interface NumberCard extends CardBase {
-	kind: 'number';
+	kind: 'number' | 'gauge' | 'meter' | 'bullet';
 	readings: Reading[];
 	target?: number | null;
 	progress?: number | null;
@@ -67,10 +70,25 @@ export interface Series {
 	key?: unknown;
 	measure: string;
 	values: number[];
+	/** On a `combo` card: drawn as bars or a line (default: the first series bars, the rest lines). */
+	mark?: 'bar' | 'line';
 }
 
 export interface SeriesCard extends CardBase {
-	kind: 'bar' | 'stacked_bar' | 'row' | 'line' | 'area' | 'pie' | 'donut' | 'funnel' | 'map';
+	kind:
+		| 'bar'
+		| 'stacked_bar'
+		| 'row'
+		| 'line'
+		| 'area'
+		| 'pie'
+		| 'donut'
+		| 'funnel'
+		| 'map'
+		| 'radar'
+		| 'lollipop'
+		| 'wordcloud'
+		| 'combo';
 	categories: string[];
 	keys: unknown[];
 	series: Series[];
@@ -107,9 +125,14 @@ export interface PivotCard extends CardBase {
 	dimensions: (string | null)[];
 }
 
-/** One bubble per group: `x` and `y` place it, `size` (when there is a third measure) scales it. */
+/** One tile per category, sized by the first series; with a second dimension, one tile per series inside it. */
+export interface TreemapCard extends Omit<SeriesCard, 'kind'> {
+	kind: 'treemap';
+}
+
+/** One bubble per group: `x` and `y` place it, `size` (when there is a third measure) scales it; scatter ignores `size`. */
 export interface BubbleCard extends CardBase {
-	kind: 'bubble';
+	kind: 'bubble' | 'scatter';
 	points: { label: string; key: unknown; x: number; y: number; size: number | null }[];
 	axes: { x: string; y: string; size: string | null };
 	dimensions: (string | null)[];
@@ -118,11 +141,20 @@ export interface BubbleCard extends CardBase {
 
 /** Flows between the values of consecutive group-by fields; `source` and `target` index `nodes`. */
 export interface SankeyCard extends CardBase {
-	kind: 'sankey';
+	kind: 'sankey' | 'alluvial';
 	nodes: { level: number; field: string; key: unknown; name: string; value: number }[];
 	links: { source: number; target: number; value: number }[];
 	measure: string;
 	dimensions: string[];
+	truncated?: boolean;
+}
+
+/** Raw values of one measure: one group for a histogram, one box per group for a box plot. */
+export interface DistributionCard extends CardBase {
+	kind: 'histogram' | 'boxplot';
+	groups: { name: string; key: unknown; values: number[] }[];
+	measure: string;
+	dimensions: (string | null)[];
 	truncated?: boolean;
 }
 
@@ -133,7 +165,15 @@ export interface TextCard extends CardBase {
 }
 
 export type Card =
-	NumberCard | SeriesCard | TableCard | PivotCard | BubbleCard | SankeyCard | TextCard;
+	| NumberCard
+	| SeriesCard
+	| TreemapCard
+	| TableCard
+	| PivotCard
+	| BubbleCard
+	| SankeyCard
+	| DistributionCard
+	| TextCard;
 
 export interface BoardItem {
 	id: string;

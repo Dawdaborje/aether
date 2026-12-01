@@ -27,7 +27,30 @@ static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 pub fn routes() -> Router<AppState> {
     LazyLock::force(&STARTED);
-    Router::new().route("/api/desk/health", get(health))
+    Router::new()
+        .route("/api/desk/health", get(health))
+        .route("/api/health", get(probe))
+}
+
+/// How long the public probe waits for the database before it answers 503.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// `GET /api/health`: for load balancers and orchestrators, so no sign-in and no details.
+/// 200 when the core database answers a trivial query, 503 when it fails or is slower than [`PROBE_TIMEOUT`].
+async fn probe(State(state): State<AppState>) -> Response {
+    let answered = tokio::time::timeout(PROBE_TIMEOUT, async {
+        let core = state.databases().core().await.ok()?;
+        core.query("RETURN 1;").await.and_then(|r| r.check()).ok()
+    })
+    .await;
+    match answered {
+        Ok(Some(_)) => Json(json!({ "status": "ok" })).into_response(),
+        _ => (
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "unavailable" })),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

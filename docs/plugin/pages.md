@@ -327,6 +327,7 @@ the page to extend, written as that page declares it) instead of `route`:
 | `params` | Renames route values for this plugin's functions: `employee={id}` sends the host's `id` as `employee` (`name=literal` sends a fixed value). A value the host page does not have is left out, so on `/hr/me` the plugin sees no `employee` and uses the caller. The host's own values are still sent. |
 | `sort` | Tab order (lower first, then by plugin name). |
 | `roles` | Who sees the tab (OR). Short names are qualified with the contributing plugin. |
+| `section` | A heading for this plugin's part when the tab is shared (see below). |
 
 When the target page is served, every enabled plugin's contributions for it are appended to its
 first `<notebook>` (one is added to the first view if there is none). Put the body in a [component](components.md) (as above) so the same panel can be reused on other
@@ -335,6 +336,11 @@ against the **contributing** plugin, not the page's. If the contributing plugin 
 or enabled, the tab is simply absent. Text (`%key%`) and field types in a tab come from the contributing plugin, and several plugins may
 contribute a tab with the same title. Declare the target's plugin in `dependencies` so it is
 installed first.
+
+**Sharing a tab.** Contributions with the same `title` from different plugins become one tab, placed where the first
+of them sorts. Each plugin's part keeps its own functions and `params`, sits under its `section` heading, and follows the
+others in `sort` order. Several plugins can so gather related panels under one tab (Leave and Attendance under
+"Time off & attendance") instead of adding a tab each. A title only one plugin uses is a tab of its own.
 
 ### Changing another plugin's page: `<xpath>`
 
@@ -512,9 +518,25 @@ A board is `{ title?, description?, refresh_secs?, filters: [], items: [] }`.
   dashed line on a bar, row, line or area chart. Every card may carry
   `title`, `description`, `info` (definitions, behind an info mark), `format` (`number`, `compact`, `currency`,
   `percent`, `days`) and `currency`. `meta.skipped` lists filters that did not fit the card.
+* **More chart kinds**, in the shapes above: `scatter` (a `bubble` card without `size`), `treemap` (like a bar:
+  one tile per category sized by the first series; with a second dimension, one tile per series inside it),
+  `radar`, `lollipop`, `wordcloud` (the first series, one word per category) and `combo` (series shape; each
+  series may set `mark: "bar"` or `"line"`, and by default the first is bars and the rest lines); `gauge` and
+  `meter` (number shape: the first reading as a share of the goal, `progress` (0–1) when present, else
+  `value / target`; without either the card asks for a goal), `bullet` (number shape: each reading against
+  `target`, with bands at half, four fifths and all of it); `alluvial` (sankey shape); `histogram` and
+  `boxplot` (`groups: [{name, key, values}]` of raw values, `measure`, `dimensions`, `truncated?`; one group for
+  a histogram, one box per group).
+* **Renderers.** The browser picks the chart library per kind: LayerChart for `bar` `stacked_bar` `row` `line`
+  `area` `pie` `donut` `scatter` `bubble` `heatmap` `sankey` `treemap` `map`, Carbon Charts for `radar` `gauge`
+  `meter` `bullet` `boxplot` `histogram` `lollipop` `wordcloud` `alluvial` `combo`, and d3 for `funnel`. A card may
+  set `renderer: "carbon"` (or `"layerchart"`) to draw `bar`, `stacked_bar`, `line`, `area`, `pie`, `donut`,
+  `scatter`, `bubble`, `heatmap`, `treemap` or `sankey` (as alluvial) with the other library; other kinds ignore it.
+  Carbon loads only on pages that show a Carbon chart. Every kind shows "No data for this selection" when its
+  values are empty or all zero, and drills with the same `segment` whichever library draws it.
 
-Colours come from the theme's `--chart-1` … `--chart-5`. The board refreshes when data changes on the page, and
-every `refresh_secs` when the source asks for it.
+Colours come from the theme's `--chart-1` … `--chart-8`, in order, starting again after the eighth series. The
+board refreshes when data changes on the page, and every `refresh_secs` when the source asks for it.
 
 ## Chart builder: `<view type="chart_builder">`
 
@@ -608,6 +630,23 @@ with its children (buttons) on the right. `source` is a function called with the
 
 `{me}` is a page value like a route value: the key of the signed-in person. It is useful in per-person topics
 (`topic="inbox.{me}"`).
+
+## A record's header: `<profile>`
+
+`<profile source="employee_profile"/>` draws the top of a record's page the way a person or company is shown: a picture
+(or initials), the name as the page's heading, a line under it, badges, and a row of facts. `source` is called with the
+page's values and answers:
+
+```json
+{ "title": "Ada Lovelace", "subtitle": "Engineer · R&D", "image": { "key": "media/…", "name": "ada.jpg", "mime": "image/jpeg", "size": 48213 },
+  "badges": [{ "label": "Active", "tone": "default" }],
+  "items": [{ "label": "Email", "value": "ada@example.com", "icon": "mail", "href": "mailto:ada@example.com" }] }
+```
+
+`image` is an uploaded file (what an `image` field holds) or an image address. `tone` is `default`, `secondary`,
+`destructive` or `outline`. Facts with no value are left out. It loads again after a
+save on the page and, with `topic`, when something is published there. It only shows: put the fields that edit the same
+values in the form's tabs.
 
 ## A checklist: `<checklist>`
 

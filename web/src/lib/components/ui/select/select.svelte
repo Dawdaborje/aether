@@ -79,7 +79,7 @@
 					<SelectPrimitive.Item
 						value={NONE}
 						label={clearLabel}
-						class="relative flex h-10 w-full cursor-default items-center pr-10 pl-4 text-sm text-muted-foreground outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
+						class="relative flex h-10 w-full cursor-pointer items-center pr-10 pl-4 text-sm text-muted-foreground outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
 					>
 						{clearLabel}
 					</SelectPrimitive.Item>
@@ -89,7 +89,7 @@
 						value={option.value}
 						label={option.label}
 						disabled={option.disabled}
-						class="relative flex h-10 w-full cursor-default items-center gap-2 pr-10 pl-4 text-sm outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[selected]:bg-layer-hover"
+						class="relative flex h-10 w-full cursor-pointer items-center gap-2 pr-10 pl-4 text-sm outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[selected]:bg-layer-hover"
 					>
 						{#snippet children({ selected })}
 							<span class="truncate">{option.label}</span>

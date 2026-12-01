@@ -41,6 +41,11 @@ class OrgStore {
 		return this.organizations.find((org) => org.db_name === this.current)?.name ?? null;
 	}
 
+	/** The current organization's uploaded logo, if it has one. */
+	get currentLogo(): string | null {
+		return this.organizations.find((org) => org.db_name === this.current)?.logo_url ?? null;
+	}
+
 	/** Learn the installation's organization. */
 	async load(): Promise<void> {
 		const overview = await queryClient.fetchQuery({

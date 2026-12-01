@@ -6,10 +6,11 @@ import type { NavItem, ThemeNav } from '$lib/theme/types';
  * Role-gated management links for the home menu's Navigate section (and the
  * fallback theme nav when the organization theme does not supply one).
  *
- * - Developers: desk tools (organizations, users, apps, settings, …).
+ * - Developers: the platform desk tools (organizations, apps, schedules, Mantle, health, bridges), plus
+ *   whatever their roles open below; being a developer opens no organization page by itself.
  * - Org admins (owner / org_admin): Users + Roles + Settings for the current org.
  * - User managers: Users + Roles for the current org. Users needs `members.manage`, Roles needs `roles.manage`.
- * - Org-scoped developers: Schedules for the current org (with whatever else they may manage).
+ * - Org-scoped developers: Schedules for the current org (developers get the desk's Schedules instead).
  * - Plain members: nothing — Navigate stays hidden.
  */
 export function builtInNav(
@@ -64,19 +65,17 @@ function baseManageItems(
 	isOrgDeveloper: boolean,
 	canManageRoles: boolean
 ): NavItem[] {
-	if (isDeveloper) {
-		return [
-			{ label: 'Organizations', href: '/desk/organizations', icon: 'building-2' },
-			{ label: 'Users', href: '/desk/users', icon: 'users' },
-			{ label: 'Apps', href: '/desk/apps', icon: 'layout-grid' },
-			{ label: 'Settings', href: '/desk/settings', icon: 'settings' },
-			{ label: 'Schedules', href: '/desk/schedules', icon: 'clock' },
-			{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
-			{ label: 'System health', href: '/desk/health', icon: 'heart-pulse' },
-			{ label: 'Bridges', href: '/desk/bridges', icon: 'plug' }
-		];
-	}
-	const items: NavItem[] = [];
+	const items: NavItem[] = isDeveloper
+		? [
+				{ label: 'Desk', href: '/desk', icon: 'wrench' },
+				{ label: 'Organizations', href: '/desk/organizations', icon: 'building-2' },
+				{ label: 'Apps', href: '/desk/apps', icon: 'layout-grid' },
+				{ label: 'Schedules', href: '/desk/schedules', icon: 'clock' },
+				{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
+				{ label: 'System health', href: '/desk/health', icon: 'heart-pulse' },
+				{ label: 'Bridges', href: '/desk/bridges', icon: 'plug' }
+			]
+		: [];
 	if (canManageUsers) {
 		items.push({ label: 'Users', href: '/users', icon: 'users' });
 	}
@@ -86,7 +85,8 @@ function baseManageItems(
 	if (canManageOrg) {
 		items.push({ label: 'Settings', href: '/desk/settings', icon: 'settings' });
 	}
-	if (isOrgDeveloper) {
+	// A developer already has the desk's Schedules, which covers every organization.
+	if (isOrgDeveloper && !isDeveloper) {
 		items.push({ label: 'Schedules', href: '/schedules', icon: 'clock' });
 	}
 	return items;
@@ -106,8 +106,6 @@ export const deskNav: ThemeNav = {
 		{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
 		{ label: 'System health', href: '/desk/health', icon: 'heart-pulse' },
 		{ label: 'Organizations', href: '/desk/organizations', icon: 'building-2' },
-		{ label: 'Users', href: '/desk/users', icon: 'users' },
-		{ label: 'Settings', href: '/desk/settings', icon: 'settings' },
 		{ label: 'Developer tools', href: '/desk/studio', icon: 'wrench' }
 	]
 };
@@ -128,6 +126,27 @@ export function activeApp(nav: ThemeNav, pathname: string): NavItem | null {
  * still exists. Thin workspace apps are often folded into a host tile — then we
  * resolve by path so the host's merged menus still drive the sidebar.
  */
+/**
+ * The installed apps plus the `[app] nav = true` ones that have pages, as tiles, so a page of a nav
+ * app (HR Configuration) gets its own app menu instead of a parent app's that covers the same path.
+ */
+export function appsWithNavLinks(
+	apps: AppTileData[] | null | undefined,
+	links: AppNavLink[] | null | undefined
+): AppTileData[] | null {
+	const extra: AppTileData[] = (links ?? [])
+		.filter((link) => (link.menus?.length ?? 0) > 0)
+		.map((link) => ({
+			plugin: link.plugin,
+			label: link.label,
+			icon: link.icon,
+			route: link.href,
+			description: null,
+			menus: link.menus
+		}));
+	return extra.length ? [...(apps ?? []), ...extra] : (apps ?? null);
+}
+
 export function activeInstalledApp(
 	apps: AppTileData[] | null | undefined,
 	pathname: string,
@@ -199,40 +218,36 @@ export function isMenuCurrent(item: NavItem, pathname: string, siblings: NavItem
 
 /**
  * On a single-organization installation a developer gets one "Desk" link instead of the whole list of
- * desk tools (Organizations, Apps, Settings, …): the desk has its own navigation. Users is kept beside it
- * (it is in the desk too); other links (plugin links, Roles) stay where they are.
+ * desk tools (Organizations, Apps, …): the desk has its own navigation. Other links (Users, Roles,
+ * Settings from the roles held, plugin links) stay where they are.
  */
 export function collapseDeskLinks(items: NavItem[]): NavItem[] {
-	const isDesk = (item: NavItem) => item.href?.startsWith('/desk/') ?? false;
+	const isDesk = (item: NavItem) =>
+		item.href === '/desk' || (item.href?.startsWith('/desk/') ?? false);
 	const first = items.findIndex(isDesk);
 	if (first < 0) return items;
-	const rest = items.filter((item) => !isDesk(item));
-	// Users stays in the list as well (it is also in the desk), for managing the organization's people.
-	const users = items.filter((item) => item.href === '/desk/users');
-	rest.splice(first, 0, { label: 'Desk', href: '/desk/apps', icon: 'wrench' }, ...users);
+	// Settings is an organization page and Schedules is used daily: both stay as direct links.
+	const keep = ['/desk/settings', '/desk/schedules'];
+	const rest = items.filter((item) => !isDesk(item) || keep.includes(item.href ?? ''));
+	rest.splice(first, 0, { label: 'Desk', href: '/desk', icon: 'wrench' });
 	return rest;
 }
 
 /**
  * On a single-organization installation the organization itself is never shown: the Organizations
- * entry becomes direct links to its pages (Company, Plugins, Audit log, Plugin activity). The
- * developer's Users entry gets a Roles entry beside it, since the roles are the one organization's.
+ * entry becomes direct links to its pages (Company, Plugins, Audit log, Plugin activity).
  */
 export function singleOrgNav(items: NavItem[], orgDb: string | null): NavItem[] {
-	const hasRoles = items.some((item) => item.href === '/roles');
 	const org = orgDb ? `/desk/organizations/${encodeURIComponent(orgDb)}` : null;
 	return items.flatMap((item) => {
 		if (item.href === '/desk/organizations') {
 			if (!org) return [];
 			return [
-				{ label: 'Company', href: `${org}/overview`, icon: 'building-2' },
+				{ label: 'Organization', href: `${org}/overview`, icon: 'building-2' },
 				{ label: 'Plugins', href: `${org}/plugins`, icon: 'puzzle' },
 				{ label: 'Audit log', href: `${org}/audit`, icon: 'clipboard-list' },
 				{ label: 'Plugin activity', href: `${org}/plugin-activity`, icon: 'history' }
 			];
-		}
-		if (item.href === '/desk/users' && org && !hasRoles) {
-			return [item, { label: 'Roles', href: `${org}/roles`, icon: 'shield' }];
 		}
 		return [item];
 	});

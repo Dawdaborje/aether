@@ -25,13 +25,16 @@ describe('blockVisible', () => {
 		expect(blockVisible({ type: 'link', when: 'admin' }, { ...member, canManageOrg: true })).toBe(
 			true
 		);
-		expect(blockVisible({ type: 'link', when: 'manager' }, developer)).toBe(true);
+		expect(blockVisible({ type: 'link', when: 'manager' }, developer)).toBe(false);
+		expect(
+			blockVisible({ type: 'link', when: 'manager' }, { ...developer, canManageUsers: true })
+		).toBe(true);
 	});
 
-	it('needs one of `roles`, except for developers', () => {
+	it('needs one of `roles`, developers included', () => {
 		expect(blockVisible({ type: 'link', roles: ['sales', 'hr'] }, member)).toBe(true);
 		expect(blockVisible({ type: 'link', roles: ['hr'] }, member)).toBe(false);
-		expect(blockVisible({ type: 'link', roles: ['hr'] }, developer)).toBe(true);
+		expect(blockVisible({ type: 'link', roles: ['hr'] }, developer)).toBe(false);
 	});
 });
 

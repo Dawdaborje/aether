@@ -5,6 +5,10 @@ repeated. Exits 1 when a check fails."""
 import json
 from e2e_lib import *
 
+# --- the public health probe answers without a sign-in
+code, body = machine("GET", "/api/health", None)
+check("the health probe answers without a sign-in", code == 200 and body == {"status": "ok"}, (code, body))
+
 # --- a person signs in and makes tokens
 b = Browser()
 b.call("GET", "/api/auth/methods")

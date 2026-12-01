@@ -132,7 +132,6 @@ async fn editor(
         &state.namespace,
         &identity.org_db,
         &user_id,
-        session.user.is_super_user,
         UI_CUSTOMIZE,
     )
     .await;
@@ -1285,34 +1284,14 @@ struct PluginOverlays {
 }
 
 impl PluginOverlays {
-    /// Whether `user` (`users:…`) is an active developer, from the core user record.
-    async fn is_developer(&self, user: &str) -> Result<bool, String> {
-        let failed = |error: surrealdb::Error| {
-            log::error!("overlay command developer check: {error}");
-            "database error".to_string()
-        };
-        let core = self.state.core().await.map_err(failed)?;
-        let mut response = core
-            .query("SELECT VALUE is_active = true AND is_super_user = true FROM type::record($user);")
-            .bind(("user", user.to_string()))
-            .await
-            .and_then(|response| response.check())
-            .map_err(failed)?;
-        let flags: Vec<bool> = response.take(0).map_err(failed)?;
-        Ok(flags.first().copied().unwrap_or(false))
-    }
-
     async fn editor(&self, org: &str, actor: &Actor, request_id: &str) -> Result<Editor, String> {
         let (user_id, for_kernel) = match actor {
             Actor::User(id) => {
-                // A developer may customize, as in the editor (their session says so there).
-                let is_developer = self.is_developer(id).await?;
                 let allowed = has_permission(
                     &self.state.fresh_session(),
                     &self.state.namespace,
                     org,
                     id,
-                    is_developer,
                     UI_CUSTOMIZE,
                 )
                 .await

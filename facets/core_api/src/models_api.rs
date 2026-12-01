@@ -3,6 +3,7 @@
 //! * `GET  /api/ui/models`: every plugin's models, as they are in its newest version.
 //! * `POST /api/ui/models/{plugin}/plan`: what saving an edit would do to organizations.
 //! * `PUT  /api/ui/models/{plugin}`: save an edit.
+//! * `GET  /api/ui/schema`: the core and organization databases: their migrations and tables.
 //!
 //! A save makes a new version of the plugin (see `plugin_manager::model_edit`) and, unless
 //! `write_file` is off, also writes the model into the plugin's JSON file in the folder it was
@@ -41,6 +42,7 @@ use aether_core::state::{AppState, Databases};
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/ui/models", get(list_models))
+        .route("/api/ui/schema", get(schema))
         .route("/api/ui/models/{plugin}/plan", post(plan_edit))
         .route("/api/ui/models/{plugin}", axum::routing::put(save_edit))
 }
@@ -554,4 +556,47 @@ async fn write_model_file(folder: &Path, model: &ModelDef) -> Value {
             json!({ "written": false, "reason": error.to_string() })
         }
     }
+}
+
+/// The core and organization databases as they are: each migration shipped with this build
+/// (applied, pending or changed) and the tables. Read-only.
+async fn schema(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err((status, body)) = require_session(&state, &headers).await {
+        return (status, body).into_response();
+    }
+    let org_db = state.config.tenancy.single_org_db_name.clone();
+    let mut databases = Vec::new();
+    for (label, database, set) in [
+        ("Core", "core".to_string(), aether_orm::MigrationSet::Core),
+        ("Organization", org_db, aether_orm::MigrationSet::Org),
+    ] {
+        // `migration_report` moves its session between databases: a session of its own.
+        let session = state.fresh_session();
+        let migrations =
+            match aether_orm::migration_report(&session, &state.namespace, &database, set).await {
+                Ok(rows) => rows,
+                Err(error) => return database_error("migrations", error),
+            };
+        let tables = match session.query("INFO FOR DB;").await.and_then(|r| r.check()) {
+            Ok(mut response) => {
+                let info: Option<Value> = response.take(0).unwrap_or_default();
+                let mut names: Vec<String> = info
+                    .as_ref()
+                    .and_then(|info| info.get("tables"))
+                    .and_then(Value::as_object)
+                    .map(|tables| tables.keys().cloned().collect())
+                    .unwrap_or_default();
+                names.sort();
+                names
+            }
+            Err(error) => return database_error("tables", error),
+        };
+        databases.push(json!({
+            "label": label,
+            "database": database,
+            "migrations": migrations,
+            "tables": tables,
+        }));
+    }
+    Json(json!({ "namespace": state.namespace, "databases": databases })).into_response()
 }

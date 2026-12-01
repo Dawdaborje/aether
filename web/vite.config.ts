@@ -236,9 +236,14 @@ export default defineConfig({
 						{
 							patterns: [
 								{
-									group: ['carbon-icons-svelte', 'carbon-icons-svelte/*'],
+									group: ['carbon-icons-svelte', 'carbon-icons-svelte/**'],
 									message:
 										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
+								},
+								{
+									group: ['layerchart', 'layerchart/**', '@carbon/charts*', 'd3-*'],
+									message:
+										'Draw charts with <ChartView card={…} /> from $lib/components/ui/chart; add new kinds to its registry.'
 								}
 							]
 						}
@@ -252,6 +257,24 @@ export default defineConfig({
 					$bindable: 'readonly',
 					$inspect: 'readonly',
 					$host: 'readonly'
+				}
+			},
+			{
+				// The chart renderers are the only place allowed to import chart libraries.
+				files: ['src/lib/components/ui/chart/**'],
+				rules: {
+					'no-restricted-imports': [
+						'error',
+						{
+							patterns: [
+								{
+									group: ['carbon-icons-svelte', 'carbon-icons-svelte/**'],
+									message:
+										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
+								}
+							]
+						}
+					]
 				}
 			}
 		],
@@ -291,6 +314,13 @@ export default defineConfig({
 		sveltekit(),
 		paraglideVitePlugin({ project: './project.inlang', outdir: './src/lib/paraglide' })
 	]),
+	// Pre-bundling layerchart gives it a second Svelte runtime, and its charts then fail with
+	// `effect_orphan`.
+	// d3-* and Carbon listed so a cold test run does not discover them mid-run and reload.
+	optimizeDeps: {
+		exclude: ['layerchart'],
+		include: ['d3-geo', 'd3-hierarchy', '@carbon/charts-svelte']
+	},
 	server: {
 		proxy: {
 			'/api': {

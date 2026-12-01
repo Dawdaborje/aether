@@ -6,7 +6,7 @@
 //! from that plugin's main pages for the sidebar when the theme has no nav match.
 //!
 //! An `[app] nav = true` plugin is not a tile: it comes back in `nav_links`, shown
-//! beside Users and Settings.
+//! beside Users and Settings, with its `menus` so its pages still get the app menu.
 //!
 //! Workspace `launcher = "folder"` (default) groups remaining tiles under the
 //! workspace label; `launcher = "flat"` (Base) lists each member as its own
@@ -227,6 +227,9 @@ struct NavLink {
     label: String,
     icon: Option<String>,
     href: String,
+    /// The plugin's main pages: the app menu while one of them is open.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    menus: Vec<AppMenuItem>,
 }
 
 /// One workspace group on the Apps launcher (a folder of related apps).
@@ -367,7 +370,6 @@ async fn setup_steps(
     state: &AppState,
     identity: &Identity,
     installed_pairs: &[(String, String)],
-    is_developer: bool,
     user_roles: &[String],
     org_roles: &[String],
 ) -> Vec<Value> {
@@ -402,8 +404,7 @@ async fn setup_steps(
             continue;
         }
         // Only people who may open the page are told to.
-        if !is_developer
-            && !roles::allows_in_plugin(
+        if !roles::allows_in_plugin(
                 user_roles,
                 row.required_roles.as_deref().unwrap_or(&[]),
                 &row.plugin_name,
@@ -632,30 +633,23 @@ async fn list_apps(
             return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
         }
     };
-    let user_roles = if is_developer {
-        Vec::new()
-    } else {
-        match roles::roles_of_cached(&state.cache, &identity.org_db, &org_db, user_id).await {
-            Ok(names) => names,
-            Err(error) => {
-                log::error!(
-                    "apps: roles of `{user_id}` in `{}`: {error}",
-                    identity.org_db
-                );
-                return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
-            }
+    // Developers see the apps their roles open, like anyone else.
+    let user_roles = match roles::roles_of_cached(&state.cache, &identity.org_db, &org_db, user_id).await {
+        Ok(names) => names,
+        Err(error) => {
+            log::error!(
+                "apps: roles of `{user_id}` in `{}`: {error}",
+                identity.org_db
+            );
+            return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
         }
     };
     // Every role defined here: a page or app that names no roles is gated on its own plugin's roles.
-    let org_roles = if is_developer {
-        Vec::new()
-    } else {
-        match roles::all_names(&org_db).await {
-            Ok(names) => names,
-            Err(error) => {
-                log::error!("apps: roles of `{}`: {error}", identity.org_db);
-                return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
-            }
+    let org_roles = match roles::all_names(&org_db).await {
+        Ok(names) => names,
+        Err(error) => {
+            log::error!("apps: roles of `{}`: {error}", identity.org_db);
+            return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
         }
     };
     log::debug!(
@@ -698,8 +692,7 @@ async fn list_apps(
         // The answer of each `menu_when` function, asked once per request.
         let mut applies: HashMap<(String, String), bool> = HashMap::new();
         for row in catalog.menus {
-            if !is_developer
-                && !roles::allows_in_plugin(
+            if !roles::allows_in_plugin(
                     &user_roles,
                     row.required_roles.as_deref().unwrap_or(&[]),
                     &row.plugin_name,
@@ -829,8 +822,7 @@ async fn list_apps(
             }
         };
         let app_roles = row.app.roles.clone().unwrap_or_default();
-        if !is_developer && !roles::allows_in_plugin(&user_roles, &app_roles, &row.name, &org_roles)
-        {
+        if !roles::allows_in_plugin(&user_roles, &app_roles, &row.name, &org_roles) {
             // Drop menus so they are not folded into a host the caller cannot open.
             menus_by_plugin.remove(&(row.name.clone(), row.version.clone()));
             continue;
@@ -844,8 +836,7 @@ async fn list_apps(
                 continue;
             };
             // An entry without roles goes to whoever sees the app (checked above).
-            if !is_developer
-                && !entry.roles.is_empty()
+            if !entry.roles.is_empty()
                 && !roles::allows_in_plugin(&user_roles, &entry.roles, &row.name, &org_roles)
             {
                 continue;
@@ -869,6 +860,7 @@ async fn list_apps(
                 label: row.app.label,
                 icon: row.app.icon,
                 href: row.app.route,
+                menus,
             });
             continue;
         }
@@ -1061,7 +1053,6 @@ async fn list_apps(
         &state,
         &identity,
         &installed_pairs,
-        is_developer,
         &user_roles,
         &org_roles,
     )

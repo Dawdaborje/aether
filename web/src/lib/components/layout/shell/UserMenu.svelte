@@ -46,7 +46,7 @@
 				</button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="w-64">
+		<DropdownMenu.Content align="end" class="h-(--account-menu-height) w-64">
 			<DropdownMenu.Label class="space-y-0.5 font-normal">
 				<p class="text-sm font-medium">{name}</p>
 				{#if user.email}<p class="text-xs text-muted-foreground">{user.email}</p>{/if}
@@ -59,9 +59,10 @@
 				<AppIcon name="user" /> Profile
 			</DropdownMenu.Item>
 			<DropdownMenu.Item onclick={() => goto(resolve('/manuals'))}>
-				<AppIcon name="book" /> {m.manuals_title()}
+				<AppIcon name="book" />
+				{m.manuals_title()}
 			</DropdownMenu.Item>
-			{#if authSession.canManageUsers && !authSession.isDeveloper}
+			{#if authSession.canManageUsers}
 				<DropdownMenu.Item onclick={() => goto(resolve('/users'))}>
 					<AppIcon name="users" /> Users
 				</DropdownMenu.Item>
@@ -69,14 +70,32 @@
 					<AppIcon name="shield" /> Roles
 				</DropdownMenu.Item>
 			{/if}
-			{#if authSession.canManageOrg || authSession.isDeveloper}
+			{#if authSession.canManageOrg}
 				<DropdownMenu.Item onclick={() => goto(resolve('/desk/settings'))}>
 					<AppIcon name="settings" /> Settings
 				</DropdownMenu.Item>
 			{/if}
 			{#if authSession.isDeveloper}
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk'))}>
+					<AppIcon name="wrench" /> Desk
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk/organizations'))}>
+					<AppIcon name="building-2" /> Organizations
+				</DropdownMenu.Item>
 				<DropdownMenu.Item onclick={() => goto(resolve('/desk/apps'))}>
 					<AppIcon name="layout-grid" /> Apps
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk/schedules'))}>
+					<AppIcon name="clock" /> Schedules
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk/mantle'))}>
+					<AppIcon name="flame" /> Mantle
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk/bridges'))}>
+					<AppIcon name="plug" /> Bridges
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk/health'))}>
+					<AppIcon name="heart-pulse" /> System health
 				</DropdownMenu.Item>
 			{/if}
 			{#each appsStore.navLinks as link (link.plugin)}

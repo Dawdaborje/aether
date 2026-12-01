@@ -62,6 +62,9 @@
 	--chart-3: #005d5d;
 	--chart-4: #9f1853;
 	--chart-5: #fa4d56;
+	--chart-6: #198038;
+	--chart-7: #002d9c;
+	--chart-8: #ee538b;
 	--radius: 0;
 	--font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
 	--font-mono: 'IBM Plex Mono', Menlo, 'Courier New', monospace;
@@ -115,12 +118,20 @@
 	--chart-3: #007d79;
 	--chart-4: #ff7eb6;
 	--chart-5: #fa4d56;
+	--chart-6: #6fdc8c;
+	--chart-7: #4589ff;
+	--chart-8: #d12771;
 }
 
 /*
  * Theme `density`: Tailwind derives every padding, gap and height from `--spacing`, so
  * one value tightens or loosens the whole app. `comfortable` is Tailwind's own 0.25rem.
  */
+/* The account (avatar) menu's height; a theme sets `account-menu-height` in `light`/`dark` to change it. */
+:root {
+	--account-menu-height: 24rem;
+}
+
 /* The corner-radius scale and roles (see "Shape" in docs/architecture/themes.md). The scale
    follows the theme's `radius`; each role uses a step. A theme's `shape` overrides any of
    them. With the default `radius` of 0 everything is square except chips and avatars. */
@@ -178,7 +189,7 @@
 	--type-title-size: var(--text-base);
 	--type-title-leading: 1.5rem;
 	--type-title-weight: 600;
-	--type-title-tracking: -0.025em;
+	--type-title-tracking: 0.16px;
 	--type-title-family: var(--font-sans);
 	--type-title-case: none;
 	/* heading: section and sheet titles */
@@ -213,9 +224,9 @@
 	--type-caption-size: var(--text-xs);
 	--type-caption-leading: 1rem;
 	--type-caption-weight: 500;
-	--type-caption-tracking: 0.025em;
+	--type-caption-tracking: 0.32px;
 	--type-caption-family: var(--font-sans);
-	--type-caption-case: uppercase;
+	--type-caption-case: none;
 	/* metric: key figures */
 	--type-metric-size: var(--text-2xl);
 	--type-metric-leading: 2rem;
@@ -434,6 +445,9 @@
 	--color-sidebar-primary: var(--sidebar-primary);
 	--color-sidebar-foreground: var(--sidebar-foreground);
 	--color-sidebar: var(--sidebar);
+	--color-chart-8: var(--chart-8);
+	--color-chart-7: var(--chart-7);
+	--color-chart-6: var(--chart-6);
 	--color-chart-5: var(--chart-5);
 	--color-chart-4: var(--chart-4);
 	--color-chart-3: var(--chart-3);
@@ -575,6 +589,15 @@
 	outline: none;
 }
 
+/*
+ * Carbon layering: a field on a layer (card, dialog, popover, sheet) takes the page colour,
+ * so it stands out from the layer instead of matching it (white on Gray 10, not grey on grey).
+ */
+:is([data-slot='card'], [data-slot='dialog-content'], [data-slot='alert-dialog-content'], [data-slot='sheet-content'], [data-slot='popover-content']) {
+	--field: var(--background);
+	--field-hover: var(--layer-hover);
+}
+
 :root[data-table-header='plain'] [data-slot='table-head'] {
 	background-color: transparent;
 	border-bottom: 1px solid var(--border-strong);
@@ -625,4 +648,18 @@
 }
 [data-rail='true'] [data-slot='collapsible-content'] {
 	display: none;
+}
+
+/* Tailwind 4 gives buttons the arrow cursor; anything clickable shows the hand. */
+@layer base {
+	button:not(:disabled),
+	[role='button']:not([aria-disabled='true']),
+	[role='menuitem']:not([data-disabled]),
+	[role='menuitemcheckbox']:not([data-disabled]),
+	[role='menuitemradio']:not([data-disabled]),
+	[role='tab']:not(:disabled),
+	[role='option']:not([data-disabled]),
+	summary {
+		cursor: pointer;
+	}
 }

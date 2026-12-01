@@ -10,6 +10,7 @@ import type { NavItem, ThemeNav } from '$lib/theme/types';
 import {
 	activeApp,
 	activeInstalledApp,
+	appsWithNavLinks,
 	builtInNav,
 	deskNav,
 	pluginNavItems,
@@ -53,12 +54,17 @@ export class ShellState {
 
 	/** The theme nav entry holding this page (it wins), else the installed `[app]` for the path. */
 	themeApp = $derived(activeApp(this.nav, page.url.pathname));
+	/** The page is under a plugin's `[app] nav = true` link (Companies, …): its menus come from that plugin. */
+	private onPluginLink = $derived(
+		appsStore.navLinks.some((link) => link.href === this.themeApp?.href)
+	);
 	installedApp = $derived(
-		this.themeApp ? null : activeInstalledApp(appsStore.apps, page.url.pathname, this.pagePlugin)
+		this.themeApp && !this.onPluginLink ? null : activeInstalledApp(appsWithNavLinks(appsStore.apps, appsStore.navLinks), page.url.pathname, this.pagePlugin)
 	);
 
 	productName = $derived(themeStore.theme.shell?.branding?.product_name ?? brandingStore.appName);
-	logo = $derived(themeStore.theme.shell?.branding?.logo ?? null);
+	/** The theme's logo, else the user's organization's own (the default theme sets none). */
+	logo = $derived(themeStore.theme.shell?.branding?.logo ?? orgStore.currentLogo);
 
 	/** The app the person is in, when there is one (not on the launcher or the home page). */
 	openApp = $derived(
@@ -80,7 +86,12 @@ export class ShellState {
 		if (this.themeApp?.children?.length) return this.themeApp.children;
 		if (this.installedApp?.menus?.length) return groupAppMenus(this.installedApp.menus);
 		// Desk sections are a flat list of top-level links (Apps, Organizations, …).
-		const flat = this.themeApp && !this.themeApp.children?.length && this.nav.items.length > 1;
+		// Not for a plugin's link: its siblings (Desk, Organizations, …) are not its pages.
+		const flat =
+			this.themeApp &&
+			!this.onPluginLink &&
+			!this.themeApp.children?.length &&
+			this.nav.items.length > 1;
 		return flat ? this.nav.items : [];
 	});
 }

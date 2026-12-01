@@ -29,7 +29,7 @@ describe('orgCrumbs', () => {
 	it('never names the organization on a single-organization install', () => {
 		expect(org('/desk/organizations/acme/plugins', true).map((c) => c.label)).toEqual(['Plugins']);
 		expect(org('/desk/organizations/acme/overview', true).map((c) => c.label)).toEqual([
-			'Company'
+			'Organization'
 		]);
 		expect(org('/desk/organizations/acme/roles/editor', true).map((c) => c.label)).toEqual([
 			'Roles',

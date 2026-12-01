@@ -93,11 +93,9 @@
 	let resetUrl = $state<string | null>(null);
 
 	const canManageAdmin = $derived(
-		authSession.isDeveloper ||
-			authSession.isOwner ||
-			(authSession.roles?.includes('org_admin') ?? false)
+		authSession.isOwner || (authSession.roles?.includes('org_admin') ?? false)
 	);
-	const canKickOrPassword = $derived(authSession.isDeveloper || authSession.isOwner);
+	const canKickOrPassword = $derived(authSession.isOwner);
 	let transferring = $state(false);
 	const title = $derived(
 		member?.display_name ||
@@ -232,7 +230,7 @@
 			{/if}
 
 			<Tabs.Root bind:value={tab} class="flex w-full flex-col gap-5">
-				<Tabs.List variant="line">
+				<Tabs.List>
 					<Tabs.Trigger value="overview">Overview</Tabs.Trigger>
 					<Tabs.Trigger value="roles">Roles</Tabs.Trigger>
 					<Tabs.Trigger value="password">Password</Tabs.Trigger>

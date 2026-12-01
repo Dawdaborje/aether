@@ -61,7 +61,7 @@
 					<Button size="sm" href={navHref(chrome.createHref)}>{chrome.createLabel}</Button>
 				{/if}
 			{/snippet}
-			{#if chrome.searchable}
+			{#if chrome.searchable || chrome.groupByOptions.length > 0}
 				<FacetSearchBar {chrome} />
 			{/if}
 			<!-- A form on this page puts its buttons and Save here, then its state steps. -->

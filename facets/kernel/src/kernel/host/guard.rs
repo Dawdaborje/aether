@@ -92,15 +92,10 @@ async fn held_for(ctx: &PluginHostContext, grant: &ModelGrant) -> Result<Vec<Str
     }
 }
 
-/// Whether rules are set aside for this caller.
+/// Whether rules are set aside for this caller: only a kernel call that bypasses them. `org_admin`
+/// is held to a plugin's rules like any other role.
 pub(super) async fn exempt(ctx: &PluginHostContext) -> Result<bool, HostError> {
-    if ctx.bypass_rules {
-        return Ok(true);
-    }
-    Ok(roles(ctx)
-        .await?
-        .iter()
-        .any(|role| role == crate::roles::ORG_ADMIN))
+    Ok(ctx.bypass_rules)
 }
 
 /// The value of a variable for the caller: `$user` is their account; `$<plugin>.<name>` is the

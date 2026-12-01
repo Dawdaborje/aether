@@ -226,12 +226,12 @@ spacing:
 |---|---|---|
 | `display` | `h1` without a size class | 2rem / 2.5rem, 400, heading font |
 | `headline` | page headers, dialog titles, `h2` without a size class | `xl` / 1.75rem, 400, heading font |
-| `title` | the page title in the shell and the custom navbar | `base` / 1.5rem, 600, -0.025em |
+| `title` | the page title in the shell and the custom navbar | `base` / 1.5rem, 600, 0.16px |
 | `heading` | section headings, sheet titles, calendar and call headings | `lg` / 1.75rem, 600, heading font |
 | `subheading` | card titles, `h3` without a size class | `base` / 1.5rem, 600, heading font |
 | `body` | the page's running text, card and field descriptions | `sm` / 1.25rem, 400, 0.16px |
 | `label` | field labels | `xs` / 1rem, 400, 0.32px |
-| `caption` | small headings over values: stat labels, field titles | `xs` / 1rem, 500, 0.025em, upper case |
+| `caption` | small headings over values: stat labels, field titles | `xs` / 1rem, 500, 0.32px |
 | `metric` | key figures (stat values) | `2xl` / 2rem, 600 |
 | `button` | button labels | `sm` / 1.25rem, 400, 0.16px |
 | `column` | table column headers | `sm` / 1.25rem, 600, 0.16px |
@@ -334,6 +334,17 @@ Four more groups in `theme.json`. Each is checked when the plugin loads; a bad v
   that app is open. The shell sets `data-app="<plugin>"` on the root, so a stylesheet can target
   it too.
 
+### Charts
+
+Board charts take series colours from `--chart-1` … `--chart-8` (light and dark defaults in `layout.css`,
+the last three in Carbon's categorical order), in order, starting again after the eighth. Axes, gridlines and
+labels use `muted-foreground` and `border`, and text uses `--font-sans`. Each clickable mark has
+`data-part="chart.mark"`; a goal line is `chart.target`, an average, median or trend line `chart.guide`, and a
+funnel stage `chart.stage`. Kinds drawn by Carbon Charts (radar, gauge, meter, bullet, box plot, histogram,
+lollipop, word cloud, alluvial, combo) sit in `chart.carbon`: they follow the palette and switch between
+Carbon's `white` and `g100` themes with the colour mode, but keep Carbon's own shapes. The page `<chart>`
+widget still uses the first five colours only.
+
 ### Fields and tables
 
 ```json
@@ -353,6 +364,10 @@ Four more groups in `theme.json`. Each is checked when the plugin loads; a bad v
 `"launcher": { "variant": "grid" | "list" | "cards", "width": "narrow" | "default" | "wide" | "full" }`
 sets how `/apps` lays out the installed apps. The grid has `data-part="apps.grid"` and each tile
 `data-part="apps.tile"` with `data-variant`, so a stylesheet can go further.
+
+The account (avatar) menu has a fixed height, `24rem` by default, and scrolls when its
+items do not fit; it never grows past the screen. A theme changes the height with the
+`account-menu-height` token in `light` and `dark` (for example `"account-menu-height": "32rem"`).
 
 Developers on `/desk/*` get the theme's layout like everyone else. The layout is kept; its
 navigation shows the desk's pages in place of the app's.
@@ -812,5 +827,3 @@ own colours. "Use this" calls `POST /api/ui/themes/active` with `{ "name": "ocea
 (or `{ "name": null }` for the built-in default); it is developer-only.
 
 ## Limits
-
-The gaps theme plugins used to hit, and how each was closed, are in [Theme breaking points](theme_gaps.md).

@@ -21,7 +21,7 @@
 	<Popover.Root bind:open>
 		<Popover.Trigger>
 			{#snippet child({ props })}
-				<Button variant="outline" {...props}>
+				<Button variant="ghost" {...props}>
 					<AppIcon name="layers" data-icon="inline-start" />
 					Group By
 					{#if chrome.groupBy.length > 0}

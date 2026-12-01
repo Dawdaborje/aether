@@ -22,9 +22,8 @@ const copy: Record<number, ErrorCopy> = {
 		message: 'You are going a little fast. Please wait a moment and try again.'
 	},
 	503: {
-		title: 'Server unreachable',
-		message:
-			'Aether’s API did not answer. The process may be stopped, the proxy may be misconfigured, or the database may be down.'
+		title: 'We’ll be right back',
+		message: 'We can’t reach the server at the moment. Please try again in a little while.'
 	}
 };
 

@@ -6,20 +6,9 @@
 	import { authSession } from '$lib/auth/session.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
 
-	// Unrestricted developers use the desk page for the organization; developers of this
-	// organization only see its schedules here.
+	// Developers of this organization see its schedules here.
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (authSession.isDeveloper) {
-			const org = orgStore.current;
-			void goto(
-				resolve(
-					org ? `/desk/organizations/${encodeURIComponent(org)}/schedules` : '/desk/schedules'
-				),
-				{ replaceState: true }
-			);
-			return;
-		}
 		if (!authSession.isOrgDeveloper) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
@@ -29,7 +18,7 @@
 <ControlPanel crumbs={[{ label: 'Schedules' }]} />
 
 <div class="w-full space-y-3 px-4 py-4 md:px-6">
-	{#if authSession.isLoading || authSession.isDeveloper}
+	{#if authSession.isLoading}
 		<p class="text-sm text-muted-foreground">Opening schedules…</p>
 	{:else if !authSession.isOrgDeveloper}
 		<p class="text-sm text-muted-foreground">

@@ -36,6 +36,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::access::audit::Actor;
 use crate::access::identity::{Identity, IdentityError, identify, with_retry_after};
 use crate::data_model::media::{self, MAX_MEDIA_BYTES};
 use crate::media_cleanup::THUMB_SUFFIX;
@@ -83,16 +84,29 @@ async fn member_identity(
     headers: &HeaderMap,
     uri: &Uri,
 ) -> Result<Identity, Response> {
+    let identity = caller_identity(state, peer, headers, uri).await?;
+    require_member(&identity)?;
+    Ok(identity)
+}
+
+/// Whoever is asking, member or visitor, or the response that refuses.
+async fn caller_identity(
+    state: &AppState,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+    uri: &Uri,
+) -> Result<Identity, Response> {
     let peer_ip = peer.map(|Extension(ConnectInfo(address))| address.ip());
-    let identity = identify(state, headers, peer_ip, uri)
-        .await
-        .map_err(|error| {
-            if matches!(error, IdentityError::Database(_) | IdentityError::Audit(_)) {
-                log::error!("media identity: {error}");
-            }
-            let (status, message) = error.http();
-            with_retry_after(failure(status, message))
-        })?;
+    identify(state, headers, peer_ip, uri).await.map_err(|error| {
+        if matches!(error, IdentityError::Database(_) | IdentityError::Audit(_)) {
+            log::error!("media identity: {error}");
+        }
+        let (status, message) = error.http();
+        with_retry_after(failure(status, message))
+    })
+}
+
+fn require_member(identity: &Identity) -> Result<(), Response> {
     if identity.session.is_none() {
         return Err(failure(StatusCode::UNAUTHORIZED, "not authenticated"));
     }
@@ -102,7 +116,7 @@ async fn member_identity(
             "not a member of this organization",
         ));
     }
-    Ok(identity)
+    Ok(())
 }
 
 /// A file a plugin guards (`media::protect`) is served only when that plugin's `[media_guard]` function allows the
@@ -141,8 +155,10 @@ async fn check_guard(state: &AppState, identity: &mut Identity, key: &str) -> Re
     }
 }
 
-/// The plugin named by `?guard=`: installed here, switched on, and declaring a `[media_guard]`.
-async fn guard_plugin(state: &AppState, identity: &Identity, plugin: &str) -> Result<String, Response> {
+/// The plugin named by `?guard=`: installed here, switched on, and declaring a `[media_guard]`. For a visitor
+/// (`visitor`), the plugin must also list `media::protect` in `public_capabilities`: that is how a public form opts in to
+/// taking files from people without an account.
+async fn guard_plugin(state: &AppState, identity: &Identity, plugin: &str, visitor: bool) -> Result<String, Response> {
     let refuse = || failure(StatusCode::BAD_REQUEST, "that plugin does not guard files");
     let org = state.org(&identity.org_db).await.map_err(|_| failure(StatusCode::INTERNAL_SERVER_ERROR, "storage is unavailable"))?;
     let installed = crate::plugin_manager::installed::list_cached(&state.cache, &identity.org_db, &org).await.map_err(|_| refuse())?;
@@ -153,6 +169,11 @@ async fn guard_plugin(state: &AppState, identity: &Identity, plugin: &str) -> Re
     let loaded = state.plugin_runtime.ensure_loaded(&core, plugin, &row.version).await.map_err(|_| refuse())?;
     if loaded.manifest.media_guard.is_none() {
         return Err(refuse());
+    }
+    let manifest = &loaded.manifest.plugin;
+    let protect = "media::protect".to_string();
+    if visitor && !(manifest.public_capabilities.contains(&protect) && manifest.capabilities.contains(&protect)) {
+        return Err(failure(StatusCode::UNAUTHORIZED, "not authenticated"));
     }
     Ok(plugin.to_string())
 }
@@ -172,16 +193,23 @@ async fn upload(
     Query(query): Query<NameQuery>,
     body: Bytes,
 ) -> Response {
-    let identity = match member_identity(&state, peer, &headers, &uri).await {
+    let identity = match caller_identity(&state, peer, &headers, &uri).await {
         Ok(identity) => identity,
         Err(response) => return response,
     };
+    // A visitor (a public page, with its `aether_visitor` cookie) may upload only for a plugin that takes public files;
+    // the file is then readable by that visitor alone until the plugin registers it.
+    let visitor = matches!(identity.actor, Actor::Visitor(_)) && require_member(&identity).is_err();
+    if !visitor && let Err(response) = require_member(&identity) {
+        return response;
+    }
     let org = identity.org_db.clone();
     let guard = match query.guard.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
-        Some(plugin) => match guard_plugin(&state, &identity, plugin).await {
+        Some(plugin) => match guard_plugin(&state, &identity, plugin, visitor).await {
             Ok(plugin) => Some(plugin),
             Err(response) => return response,
         },
+        None if visitor => return failure(StatusCode::UNAUTHORIZED, "not authenticated"),
         None => None,
     };
     if body.is_empty() {

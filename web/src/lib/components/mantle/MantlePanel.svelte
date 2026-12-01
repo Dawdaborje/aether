@@ -21,6 +21,7 @@
 		type MantleStatsResponse,
 		type OrgMantleStats
 	} from '$lib/mantle/api';
+	import { mantleHealth } from '$lib/mantle/health';
 
 	const PAGE = 25;
 
@@ -113,6 +114,22 @@
 		return total === 0 ? '—' : `${Math.round((system.hits / total) * 100)}%`;
 	}
 
+	/** What each kind of cached data is, in words. */
+	const KIND_NAMES: Record<string, string> = {
+		row: 'Single records',
+		list: 'Lists',
+		agg: 'Totals and counts',
+		meta: 'Definitions'
+	};
+	const kindName = (kind: string) => KIND_NAMES[kind] ?? kind;
+
+	/** The three warm-set tiers, by what they make fast. */
+	const TIERS = [
+		{ id: 'a', title: 'Sign-in and access', hint: 'Checked on every request' },
+		{ id: 'b', title: 'Pages and menus', hint: 'Used to draw each screen' },
+		{ id: 'c', title: 'Settings and admin', hint: 'Used by settings and integrations' }
+	] as const;
+
 	const kindEntries = $derived(
 		stats ? Object.entries(stats.system.kind_bytes ?? {}).sort((a, b) => b[1] - a[1]) : []
 	);
@@ -131,8 +148,10 @@
 
 <div class="flex flex-col gap-4">
 	<div class="flex flex-wrap items-center justify-between gap-3">
-		<p class="min-w-0 flex-1 text-sm text-muted-foreground">
-			The working-set cache: how full it is, how well it is doing, and which organizations use it.
+		<p class="max-w-2xl min-w-0 flex-1 text-sm text-muted-foreground">
+			Mantle keeps frequently used data in memory, so pages load without a trip to the database.
+			This page shows how full that memory is, how often it saves a database trip, and who uses it
+			most. It refreshes every 10 seconds.
 		</p>
 		<Button size="sm" variant="outline" onclick={() => void refresh()} disabled={loading}>
 			<AppIcon name="refresh" class="size-4 {loading ? 'animate-spin' : ''}" />
@@ -147,12 +166,33 @@
 	{:else}
 		{@const system = stats.system}
 		{@const used = percent(system.bytes_used, system.bytes_max)}
+		{@const verdict = mantleHealth(system)}
+
+		<section
+			class="flex items-start gap-3 rounded-xl border border-border bg-card p-4"
+			aria-label="Status"
+		>
+			<span
+				class="mt-1.5 inline-block size-2.5 shrink-0 rounded-full {verdict.tone === 'good'
+					? 'bg-success'
+					: verdict.tone === 'warn'
+						? 'bg-warning'
+						: 'bg-muted-foreground'}"
+				aria-hidden="true"
+			></span>
+			<div class="min-w-0">
+				<p class="font-medium">{verdict.title}</p>
+				<p class="text-sm text-muted-foreground">{verdict.detail}</p>
+			</div>
+		</section>
 
 		<section class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
 			<div class="rounded-xl border border-border bg-card p-4">
 				<div class="flex items-center justify-between gap-2">
-					<p class="text-xs text-muted-foreground">Memory</p>
-					<Badge variant="secondary">{system.backend}{system.l2_redis ? ' + L2' : ''}</Badge>
+					<p class="text-xs text-muted-foreground">Memory used</p>
+					<Badge variant="secondary" title="Where the cached data is kept">
+						{system.backend}{system.l2_redis ? ' + Redis' : ''}
+					</Badge>
 				</div>
 				<p class="mt-1 text-2xl font-semibold tabular-nums">{formatBytes(system.bytes_used)}</p>
 				<div
@@ -169,43 +209,52 @@
 					></div>
 				</div>
 				<p class="mt-1.5 text-xs text-muted-foreground">
-					{Math.round(used)}% of {formatBytes(system.bytes_max)}
+					{Math.round(used)}% of the {formatBytes(system.bytes_max)} limit
 					{#if system.bytes_target != null && system.bytes_target !== system.bytes_max}
-						· target {formatBytes(system.bytes_target)}
+						· aiming for {formatBytes(system.bytes_target)}
 					{/if}
 				</p>
 			</div>
 			<div class="rounded-xl border border-border bg-card p-4">
-				<p class="text-xs text-muted-foreground">Hit rate</p>
+				<p class="text-xs text-muted-foreground">Answered from memory</p>
 				<p class="mt-1 text-2xl font-semibold tabular-nums">{hitRate(system)}</p>
 				<p class="mt-3 text-xs text-muted-foreground tabular-nums">
-					{system.hits.toLocaleString()} hits · {system.misses.toLocaleString()} misses · {system.ghost_hits.toLocaleString()}
-					ghost
+					{system.hits.toLocaleString()} of {(system.hits + system.misses).toLocaleString()} lookups ·
+					{system.misses.toLocaleString()} went to the database
 				</p>
+				{#if system.ghost_hits > 0}
+					<p class="mt-1 text-xs text-muted-foreground tabular-nums">
+						{system.ghost_hits.toLocaleString()} were asked for again soon after being dropped
+					</p>
+				{/if}
 			</div>
 			<div class="rounded-xl border border-border bg-card p-4">
-				<p class="text-xs text-muted-foreground">Entries</p>
+				<p class="text-xs text-muted-foreground">Items stored</p>
 				<p class="mt-1 text-2xl font-semibold tabular-nums">{system.entries.toLocaleString()}</p>
 				<p class="mt-3 text-xs text-muted-foreground tabular-nums">
-					{system.evictions.toLocaleString()} evictions
+					{system.evictions.toLocaleString()} dropped so far to make room
 					{#if system.session_entries != null}
-						· {system.session_entries.toLocaleString()} sessions
+						· {system.session_entries.toLocaleString()} are sign-in sessions
 					{/if}
 				</p>
 			</div>
 			<div class="rounded-xl border border-border bg-card p-4">
-				<p class="text-xs text-muted-foreground">Kernel / plugins</p>
-				<p class="mt-1 text-2xl font-semibold tabular-nums">
-					{formatBytes(system.kernel_bytes)}
-					<span class="text-base font-normal text-muted-foreground">
-						/ {formatBytes(system.plugin_bytes)}
-					</span>
-				</p>
-				<p class="mt-3 text-xs text-muted-foreground tabular-nums">
-					{#if system.warmup}
-						Warm-up: {system.warmup.pending} queued · {system.warmup.filled} filled
+				<p class="text-xs text-muted-foreground">Who is using it</p>
+				<dl class="mt-1 grid grid-cols-2 gap-2">
+					<div>
+						<dt class="text-xs text-muted-foreground">System</dt>
+						<dd class="text-lg font-semibold tabular-nums">{formatBytes(system.kernel_bytes)}</dd>
+					</div>
+					<div>
+						<dt class="text-xs text-muted-foreground">Apps</dt>
+						<dd class="text-lg font-semibold tabular-nums">{formatBytes(system.plugin_bytes)}</dd>
+					</div>
+				</dl>
+				<p class="mt-1.5 text-xs text-muted-foreground tabular-nums">
+					{#if system.warmup && system.warmup.pending > 0}
+						Preloading {system.warmup.pending.toLocaleString()} popular items…
 					{:else}
-						{stats.org_count.toLocaleString()} organizations
+						Across {stats.org_count.toLocaleString()} organizations
 					{/if}
 				</p>
 			</div>
@@ -213,13 +262,14 @@
 
 		{#if kindEntries.length}
 			<section class="rounded-xl border border-border bg-card p-4">
-				<h2 class="mb-3 text-sm font-medium">What the cache holds</h2>
+				<h2 class="text-sm font-medium">What's in memory</h2>
+				<p class="mb-3 text-xs text-muted-foreground">How the stored data splits by type.</p>
 				<div class="flex h-2.5 overflow-hidden rounded-full bg-muted">
 					{#each kindEntries as [kind, bytes], i (kind)}
 						<div
 							class={KIND_SHADES[Math.min(i, KIND_SHADES.length - 1)]}
 							style={`width: ${kindTotal ? (bytes / kindTotal) * 100 : 0}%`}
-							title={`${kind}: ${formatBytes(bytes)}`}
+							title={`${kindName(kind)}: ${formatBytes(bytes)}`}
 						></div>
 					{/each}
 				</div>
@@ -228,7 +278,7 @@
 						<li class="flex items-center gap-1.5">
 							<span class="size-2 rounded-full {KIND_SHADES[Math.min(i, KIND_SHADES.length - 1)]}"
 							></span>
-							<span class="font-medium">{kind}</span>
+							<span class="font-medium">{kindName(kind)}</span>
 							<span class="text-muted-foreground tabular-nums">{formatBytes(bytes)}</span>
 						</li>
 					{/each}
@@ -237,30 +287,48 @@
 		{/if}
 
 		<section class="rounded-xl border border-border bg-card p-4">
-			<h2 class="mb-3 text-sm font-medium">Warm-set tiers</h2>
+			<h2 class="text-sm font-medium">Always-loaded data</h2>
+			<p class="mb-3 text-xs text-muted-foreground">
+				Data that rarely changes but almost every request needs, kept in memory ahead of time.
+				Something not loaded yet is fetched the first time it is needed.
+			</p>
 			<div class="grid gap-4 md:grid-cols-3">
-				{#each [['A', system.tiers.a], ['B', system.tiers.b], ['C', system.tiers.c]] as const as [label, keys] (label)}
+				{#each TIERS as tier (tier.id)}
+					{@const keys = system.tiers[tier.id]}
 					{@const present = keys.filter((key) => key.present).length}
-					<div>
-						<p class="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
-							<span>Tier {label}</span>
-							<span class="tabular-nums">{present}/{keys.length} warm</span>
-						</p>
-						<ul class="space-y-1">
-							{#each keys as key (key.key)}
-								<li class="flex items-center gap-2 font-mono text-xs">
-									<span
-										class="inline-block size-2 shrink-0 rounded-full {key.present
-											? 'bg-success'
-											: 'bg-warning'}"
-										title={key.present ? 'In the cache' : 'Not loaded yet'}
-									></span>
-									<span class="truncate">{key.key}</span>
-								</li>
-							{:else}
-								<li class="text-xs text-muted-foreground">No tracked keys</li>
-							{/each}
-						</ul>
+					<div class="rounded-lg border border-border p-3">
+						<div class="flex items-start justify-between gap-2">
+							<div class="min-w-0">
+								<p class="text-sm font-medium">{tier.title}</p>
+								<p class="text-xs text-muted-foreground">{tier.hint}</p>
+							</div>
+							<Badge
+								variant={keys.length > 0 && present === keys.length ? 'secondary' : 'outline'}
+								class="shrink-0 tabular-nums"
+							>
+								{keys.length === 0 ? 'None' : `${present} of ${keys.length} loaded`}
+							</Badge>
+						</div>
+						{#if keys.length > 0}
+							<details class="mt-2">
+								<summary class="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+									Show items
+								</summary>
+								<ul class="mt-1.5 space-y-1">
+									{#each keys as key (key.key)}
+										<li class="flex items-center gap-2 font-mono text-xs">
+											<span
+												class="inline-block size-2 shrink-0 rounded-full {key.present
+													? 'bg-success'
+													: 'bg-muted-foreground/40'}"
+												title={key.present ? 'Loaded' : 'Not loaded yet'}
+											></span>
+											<span class="truncate">{key.key}</span>
+										</li>
+									{/each}
+								</ul>
+							</details>
+						{/if}
 					</div>
 				{/each}
 			</div>
@@ -333,7 +401,7 @@
 								/>
 								<span class="min-w-0 flex-1 truncate font-mono text-sm">{org.org}</span>
 								<span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-									{formatBytes(org.bytes)} · {org.entries.toLocaleString()} entries
+									{formatBytes(org.bytes)} · {org.entries.toLocaleString()} items
 								</span>
 							</button>
 							{#if open}
@@ -348,17 +416,19 @@
 												<h3
 													class="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase"
 												>
-													Hot plugins
+													Most used apps
 												</h3>
 												{#if detail.hot_plugins.length === 0}
-													<p class="text-xs text-muted-foreground">Nothing is hot yet.</p>
+													<p class="text-xs text-muted-foreground">No recent use yet.</p>
 												{:else}
 													<ul class="space-y-1">
 														{#each detail.hot_plugins as plugin (plugin.plugin)}
-															<li class="flex justify-between gap-2 font-mono text-xs">
+															<li class="flex justify-between gap-2 text-xs">
 																<span class="truncate">{plugin.app ?? plugin.plugin}</span>
 																<span class="shrink-0 text-muted-foreground tabular-nums">
-																	{plugin.score.toFixed(1)} · {formatBytes(plugin.bytes)}
+																	{plugin.hits.toLocaleString()} lookups · {formatBytes(
+																		plugin.bytes
+																	)}
 																</span>
 															</li>
 														{/each}
@@ -369,19 +439,22 @@
 												<h3
 													class="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase"
 												>
-													Hot models
+													Most used data
 												</h3>
 												{#if detail.hot_models.length === 0}
-													<p class="text-xs text-muted-foreground">Nothing is hot yet.</p>
+													<p class="text-xs text-muted-foreground">No recent use yet.</p>
 												{:else}
 													<ul class="space-y-1">
 														{#each detail.hot_models as model (`${model.plugin}/${model.model}:${model.kind}`)}
-															<li class="flex justify-between gap-2 font-mono text-xs">
+															<li class="flex justify-between gap-2 text-xs">
 																<span class="truncate">
-																	{model.plugin}/{model.model}:{model.kind}
+																	{model.model.replaceAll('_', ' ')}
+																	<span class="text-muted-foreground">
+																		· {kindName(model.kind).toLowerCase()} · {model.plugin}
+																	</span>
 																</span>
 																<span class="shrink-0 text-muted-foreground tabular-nums">
-																	{model.score.toFixed(1)} · {formatBytes(model.bytes)}
+																	{model.hits.toLocaleString()} lookups · {formatBytes(model.bytes)}
 																</span>
 															</li>
 														{/each}
@@ -391,7 +464,9 @@
 										</div>
 										{#if detail.heat_updated_at}
 											<p class="mt-3 text-xs text-muted-foreground">
-												Heat updated {new Date(detail.heat_updated_at).toLocaleString()}
+												Usage figures cover recent activity, last updated {new Date(
+													detail.heat_updated_at
+												).toLocaleString()}
 											</p>
 										{/if}
 									{/if}

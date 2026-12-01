@@ -13,23 +13,13 @@
 
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (authSession.isDeveloper) {
-			const org = orgStore.current;
-			const path = resolve(`/desk/users/${encodeURIComponent(userId)}`);
-			if (org) {
-				void goto(`${path}?org=${encodeURIComponent(org)}`, { replaceState: true });
-			} else {
-				void goto(path, { replaceState: true });
-			}
-			return;
-		}
 		if (!authSession.canManageUsers) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
 	});
 </script>
 
-{#if authSession.isLoading || authSession.isDeveloper}
+{#if authSession.isLoading}
 	<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">Opening user…</p>
 {:else if !authSession.canManageUsers}
 	<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">
