@@ -334,6 +334,17 @@ Four more groups in `theme.json`. Each is checked when the plugin loads; a bad v
   that app is open. The shell sets `data-app="<plugin>"` on the root, so a stylesheet can target
   it too.
 
+### Charts
+
+Board charts take series colours from `--chart-1` … `--chart-8` (light and dark defaults in `layout.css`,
+the last three in Carbon's categorical order), in order, starting again after the eighth. Axes, gridlines and
+labels use `muted-foreground` and `border`, and text uses `--font-sans`. Each clickable mark has
+`data-part="chart.mark"`; a goal line is `chart.target`, an average, median or trend line `chart.guide`, and a
+funnel stage `chart.stage`. Kinds drawn by Carbon Charts (radar, gauge, meter, bullet, box plot, histogram,
+lollipop, word cloud, alluvial, combo) sit in `chart.carbon`: they follow the palette and switch between
+Carbon's `white` and `g100` themes with the colour mode, but keep Carbon's own shapes. The page `<chart>`
+widget still uses the first five colours only.
+
 ### Fields and tables
 
 ```json

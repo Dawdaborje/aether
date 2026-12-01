@@ -512,9 +512,25 @@ A board is `{ title?, description?, refresh_secs?, filters: [], items: [] }`.
   dashed line on a bar, row, line or area chart. Every card may carry
   `title`, `description`, `info` (definitions, behind an info mark), `format` (`number`, `compact`, `currency`,
   `percent`, `days`) and `currency`. `meta.skipped` lists filters that did not fit the card.
+* **More chart kinds**, in the shapes above: `scatter` (a `bubble` card without `size`), `treemap` (like a bar:
+  one tile per category sized by the first series; with a second dimension, one tile per series inside it),
+  `radar`, `lollipop`, `wordcloud` (the first series, one word per category) and `combo` (series shape; each
+  series may set `mark: "bar"` or `"line"`, and by default the first is bars and the rest lines); `gauge` and
+  `meter` (number shape: the first reading as a share of the goal, `progress` (0–1) when present, else
+  `value / target`; without either the card asks for a goal), `bullet` (number shape: each reading against
+  `target`, with bands at half, four fifths and all of it); `alluvial` (sankey shape); `histogram` and
+  `boxplot` (`groups: [{name, key, values}]` of raw values, `measure`, `dimensions`, `truncated?`; one group for
+  a histogram, one box per group).
+* **Renderers.** The browser picks the chart library per kind: LayerChart for `bar` `stacked_bar` `row` `line`
+  `area` `pie` `donut` `scatter` `bubble` `heatmap` `sankey` `treemap` `map`, Carbon Charts for `radar` `gauge`
+  `meter` `bullet` `boxplot` `histogram` `lollipop` `wordcloud` `alluvial` `combo`, and d3 for `funnel`. A card may
+  set `renderer: "carbon"` (or `"layerchart"`) to draw `bar`, `stacked_bar`, `line`, `area`, `pie`, `donut`,
+  `scatter`, `bubble`, `heatmap`, `treemap` or `sankey` (as alluvial) with the other library; other kinds ignore it.
+  Carbon loads only on pages that show a Carbon chart. Every kind shows "No data for this selection" when its
+  values are empty or all zero, and drills with the same `segment` whichever library draws it.
 
-Colours come from the theme's `--chart-1` … `--chart-5`. The board refreshes when data changes on the page, and
-every `refresh_secs` when the source asks for it.
+Colours come from the theme's `--chart-1` … `--chart-8`, in order, starting again after the eighth series. The
+board refreshes when data changes on the page, and every `refresh_secs` when the source asks for it.
 
 ## Chart builder: `<view type="chart_builder">`
 
