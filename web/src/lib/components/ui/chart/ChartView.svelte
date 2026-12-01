@@ -15,6 +15,8 @@
 	import TreemapChart from './layerchart/TreemapChart.svelte';
 	import MapChart from './layerchart/MapChart.svelte';
 	import FunnelChart from './d3/FunnelChart.svelte';
+	// Loads Carbon itself only when it draws, so pages without Carbon kinds never fetch it.
+	import CarbonChart from './carbon/CarbonChart.svelte';
 
 	let {
 		card,
@@ -26,7 +28,6 @@
 	} = $props();
 
 	const SERIES = ['bar', 'stacked_bar', 'row', 'line', 'area', 'pie', 'donut'];
-	// shortcut: Carbon kinds land with their renderer.
 	const renderer = $derived(rendererFor(card.kind, card.renderer));
 	const kind = $derived(renderer === 'layerchart' ? card.kind : null);
 </script>
@@ -45,6 +46,8 @@
 	<MapChart card={card as SeriesCard} {onsegment} />
 {:else if renderer === 'd3' && card.kind === 'funnel'}
 	<FunnelChart {card} {onsegment} />
+{:else if renderer === 'carbon'}
+	<CarbonChart {card} {onsegment} />
 {:else}
 	<p class="text-sm text-destructive" role="alert">This chart could not be shown.</p>
 {/if}

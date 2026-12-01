@@ -324,6 +324,104 @@ export const KINDS: KindInfo[] = [
 		measures: [1, 1],
 		dimLabels: ['Rows', 'Columns'],
 		hint: 'A pivot where every cell is shaded by its size.'
+	},
+	{
+		value: 'scatter',
+		label: 'Scatter',
+		dims: [1, 1],
+		measures: [2, 2],
+		dimLabels: ['One point per'],
+		measureLabels: ['Across', 'Up'],
+		hint: 'Two measures place each point.'
+	},
+	{
+		value: 'treemap',
+		label: 'Treemap',
+		dims: [1, 2],
+		measures: [1, 1],
+		dimLabels: ['Tiles', 'Inside'],
+		hint: 'Shares of a whole as tiles; a second field splits each tile.'
+	},
+	{
+		value: 'radar',
+		label: 'Radar',
+		dims: [1, 2],
+		measures: [1, 4],
+		dimLabels: ['Spokes', 'Split by'],
+		hint: 'Compare a few groups across several qualities.'
+	},
+	{
+		value: 'lollipop',
+		label: 'Lollipop',
+		dims: [1, 2],
+		measures: [1, 4],
+		dimLabels: ['Across', 'Split by'],
+		hint: 'A lighter bar chart: a dot on a stem.'
+	},
+	{
+		value: 'combo',
+		label: 'Combo',
+		dims: [1, 1],
+		measures: [2, 4],
+		dimLabels: ['Along'],
+		measureLabels: ['Bars', 'Line', 'Line', 'Line'],
+		hint: 'The first measure as bars, the others as lines.'
+	},
+	{
+		value: 'wordcloud',
+		label: 'Word cloud',
+		dims: [1, 1],
+		measures: [1, 1],
+		dimLabels: ['Words'],
+		hint: 'Each value as a word, sized by the measure.'
+	},
+	{
+		value: 'alluvial',
+		label: 'Flow (alluvial)',
+		dims: [2, 4],
+		measures: [1, 1],
+		dimLabels: ['From', 'Then', 'Then', 'Then'],
+		hint: 'Like Flow, drawn as bands between columns. Use count or sum.'
+	},
+	{
+		value: 'gauge',
+		label: 'Gauge',
+		dims: [0, 0],
+		measures: [1, 1],
+		dimLabels: [],
+		hint: 'One figure as a share of its goal. Set a goal.'
+	},
+	{
+		value: 'meter',
+		label: 'Meter',
+		dims: [0, 0],
+		measures: [1, 1],
+		dimLabels: [],
+		hint: 'One figure as a filled bar towards its goal. Set a goal.'
+	},
+	{
+		value: 'bullet',
+		label: 'Bullet',
+		dims: [0, 0],
+		measures: [1, 4],
+		dimLabels: [],
+		hint: 'Each figure against the goal, with bands at half and four fifths of it.'
+	},
+	{
+		value: 'boxplot',
+		label: 'Box plot',
+		dims: [0, 1],
+		measures: [1, 1],
+		dimLabels: ['One box per'],
+		hint: 'How the values spread: median, quartiles and outliers.'
+	},
+	{
+		value: 'histogram',
+		label: 'Histogram',
+		dims: [0, 0],
+		measures: [1, 1],
+		dimLabels: [],
+		hint: 'How many records fall in each range of a field. Use a field, not a count.'
 	}
 ];
 

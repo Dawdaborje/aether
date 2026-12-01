@@ -111,4 +111,22 @@ describe('what a chart type needs', () => {
 		).toMatch(/at least 2/);
 		expect(kindInfo('nope').value).toBe('bar');
 	});
+
+	it('know the Carbon kinds', () => {
+		const count = { name: 'n', fn: 'count', field: '', expr: '' } as const;
+		expect(problems('combo', [{ field: 'day', grain: 'month' }], [count])).toEqual([
+			'This chart needs 2 measures.'
+		]);
+		expect(problems('gauge', [], [count])).toEqual([]);
+		expect(problems('alluvial', [{ field: 'a', grain: '' }], [count])[0]).toMatch(/at least 2/);
+		expect(
+			'scatter treemap radar lollipop combo wordcloud alluvial gauge meter bullet boxplot histogram'
+				.split(' ')
+				.map((k) => kindInfo(k).value)
+		).toEqual(
+			'scatter treemap radar lollipop combo wordcloud alluvial gauge meter bullet boxplot histogram'.split(
+				' '
+			)
+		);
+	});
 });

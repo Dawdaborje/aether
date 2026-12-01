@@ -53,8 +53,9 @@ export interface CardBase {
 	};
 }
 
+/** `gauge`, `meter` and `bullet` take this shape too: the first reading against `target`. */
 export interface NumberCard extends CardBase {
-	kind: 'number';
+	kind: 'number' | 'gauge' | 'meter' | 'bullet';
 	readings: Reading[];
 	target?: number | null;
 	progress?: number | null;
@@ -69,10 +70,25 @@ export interface Series {
 	key?: unknown;
 	measure: string;
 	values: number[];
+	/** On a `combo` card: drawn as bars or a line (default: the first series bars, the rest lines). */
+	mark?: 'bar' | 'line';
 }
 
 export interface SeriesCard extends CardBase {
-	kind: 'bar' | 'stacked_bar' | 'row' | 'line' | 'area' | 'pie' | 'donut' | 'funnel' | 'map';
+	kind:
+		| 'bar'
+		| 'stacked_bar'
+		| 'row'
+		| 'line'
+		| 'area'
+		| 'pie'
+		| 'donut'
+		| 'funnel'
+		| 'map'
+		| 'radar'
+		| 'lollipop'
+		| 'wordcloud'
+		| 'combo';
 	categories: string[];
 	keys: unknown[];
 	series: Series[];
@@ -125,11 +141,20 @@ export interface BubbleCard extends CardBase {
 
 /** Flows between the values of consecutive group-by fields; `source` and `target` index `nodes`. */
 export interface SankeyCard extends CardBase {
-	kind: 'sankey';
+	kind: 'sankey' | 'alluvial';
 	nodes: { level: number; field: string; key: unknown; name: string; value: number }[];
 	links: { source: number; target: number; value: number }[];
 	measure: string;
 	dimensions: string[];
+	truncated?: boolean;
+}
+
+/** Raw values of one measure: one group for a histogram, one box per group for a box plot. */
+export interface DistributionCard extends CardBase {
+	kind: 'histogram' | 'boxplot';
+	groups: { name: string; key: unknown; values: number[] }[];
+	measure: string;
+	dimensions: (string | null)[];
 	truncated?: boolean;
 }
 
@@ -147,6 +172,7 @@ export type Card =
 	| PivotCard
 	| BubbleCard
 	| SankeyCard
+	| DistributionCard
 	| TextCard;
 
 export interface BoardItem {
