@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./web/static/logo.svg" alt="Aether" width="96">
+</p>
+
 <h1 align="center">Aether</h1>
 
 <p align="center">
