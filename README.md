@@ -1,22 +1,40 @@
-# Aether
+<h1 align="center">Aether</h1>
 
-A plugin-driven business suite framework. A Rust kernel hosts sandboxed plugins (WebAssembly, Lua, Rhai) on top of a SurrealDB database, and a SvelteKit frontend renders pages that plugins describe in XML.
+<p align="center">
+  <strong>A plugin-driven business suite framework: a Rust kernel runs sandboxed plugins over SurrealDB, and plugins describe their own pages in XML.</strong><br>
+  One <code>aether</code> binary serves the kernel, CLI and documentation.
+</p>
 
-Aether is a personal project for exploring systems programming, capability-based security and plugin architecture. The name comes from the Greek *aither*, the pure upper sky: everything in the system passes through the kernel the way light passes through it.
+---
 
-## Highlights
+## Why teams choose it
 
-- **Sandboxed plugins.** Plugins run as WebAssembly (Extism), Lua (Luau) or Rhai, and can call each other across languages. They never touch the database, filesystem or network directly.
-- **Capability enforcement.** A plugin declares the capabilities it needs (`db::query`, `email::send`, `storage::write`). The kernel checks them on every call.
-- **One organization per installation.** Serving several organizations from one installation (multi-tenancy) is part of Aether Enterprise.
-- **Declarative UI.** Pages are written in an XML DSL and rendered by the SvelteKit frontend, so plugin authors don't write frontend code.
-- **Single binary.** The server, CLI and documentation site ship as one `aether` executable.
-- **Pluggable storage.** Local disk, S3-compatible storage and others.
-- **Built-in integrations.** Bridges for Stripe, Paystack, Mayan EDMS, Resend and Africa's Talking, compiled in as optional Cargo features.
+| | |
+|---|---|
+| **Sandboxed plugins** | Plugins run as WebAssembly (Extism), Lua (Luau) or Rhai, and can call each other across languages. They never touch the database, filesystem or network directly. |
+| **Capability enforcement** | A plugin declares the capabilities it needs (`db::query`, `email::send`, `storage::write`). The kernel checks them on every call. |
+| **No frontend code for plugin authors** | Pages are written in an XML DSL and rendered by the SvelteKit frontend. |
+| **One organisation per installation** | Serving several organisations from one installation (multi-tenancy) is part of Aether Enterprise. |
+| **Single binary** | The server, CLI and documentation site ship as one `aether` executable. |
+| **Pluggable storage and integrations** | Local disk, S3-compatible storage and others. Bridges for Stripe, Paystack, Mayan EDMS, Resend and Africa's Talking are compiled in as optional Cargo features. |
+
+## What it covers
+
+**Kernel and facets**
+The kernel handles plugin lifecycle, routing, capability enforcement and database access. Facets are core modules built into it (auth, scheduler, cache, audit log, storage, localization, reports and more) so plugins never reimplement them.
+
+**Plugins**
+Written in Rust, Python, Go, TypeScript or any language that targets WASM, or in Lua or Rhai. Plugins can ship manuals, hooks, UI overlays and theme overrides.
+
+**Web app**
+A SvelteKit frontend with its own `ui/*` components on `bits-ui`. IBM Carbon is the built-in default theme, and themes can replace the look entirely. Charts, saved list views and column choices, and data export in several formats are built in.
+
+**Integrations**
+First-party bridges to third-party services, kept in `bridges/`.
 
 ## How a plugin call works
 
-```
+```text
 plugin calls Db.query()
   -> kernel checks the plugin's declared capabilities
   -> kernel scopes the query to the caller's organization
@@ -69,7 +87,10 @@ You need the `aether` binary and a running SurrealDB. The [Extism CLI](https://g
 - [Writing plugins](docs/plugin/README.md)
 - [Bridges](docs/bridges.md)
 - [MCP server](docs/mcp.md)
+- [Changelog](CHANGELOG.md) and [Security policy](SECURITY.md)
 
-## License
+## Status
+
+Version 0.1.0, with ongoing work listed under *Unreleased* in the changelog. Aether is a personal project for exploring systems programming, capability-based security and plugin architecture. The name comes from the Greek *aither*, the pure upper sky: everything in the system passes through the kernel the way light passes through it.
 
 Released under the [Business Source License 1.1](LICENSE).

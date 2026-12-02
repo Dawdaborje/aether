@@ -15,6 +15,15 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- Plugin manuals (kernel loader, docs rendering, API and `/manuals` pages), hooks (kernel hook
+  commands, store, API and settings page), UI overlays and theme overrides with editors, and
+  saved list views and column choices.
+- Headless UI: themes can replace the Carbon look entirely.
+- Data export: streaming writers with format tiers and an automatic format choice, preview,
+  page-by-page output, and background export jobs with owner-only download.
+- Charts: a renderer registry with an 8-colour palette, LayerChart series, bubble, heatmap,
+  sankey, treemap, funnel and geo map renderers, and Carbon Charts renderers for new chart kinds.
+- Schedules page access and layout, plus desk and navigation updates.
 - Styling hooks for themes: every `ui/*` element has `data-part="ui.<component>[.<piece>]"`,
   and buttons, badges, alerts and sidebar buttons expose `data-variant` / `data-size`. See
   "Component styling hooks" in `docs/architecture/themes.md`.
