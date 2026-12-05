@@ -113,13 +113,11 @@ pub async fn run_server(
                 return Err(Box::new(err));
             }
         };
-        if !existing.contains(&name) {
+        if existing.is_empty() {
+            log::warn!("This installation has no organization yet: open the web app to set it up.");
+        } else if !existing.contains(&name) {
             // An installation that already has other organizations is told how to adopt one, instead of just being told the configured one is missing.
             let message = match existing.as_slice() {
-                [] => format!(
-                    "`[tenancy] mode = \"single\"` needs the organization `{name}`, which does not exist. \
-                     Run `aether --init` to create it."
-                ),
                 [only] => format!(
                     "`[tenancy] mode = \"single\"` expects the organization `{name}`, but this installation \
                      has `{only}`. Set `single_org_db_name = \"{only}\"` to use it."
@@ -184,7 +182,15 @@ pub async fn run_server(
     // 50 MB decoded (~67 MB as base64). Keep one limit for the whole API.
     const MAX_UPLOAD_BODY: usize = 70 * 1024 * 1024;
 
+    let setup = super::setup::SetupContext::new(
+        db_conn,
+        state.namespace.clone(),
+        "core".into(),
+        (*state.config).clone(),
+        state.config_path.clone(),
+    );
     let mut app = Router::new()
+        .merge(super::setup::routes(setup))
         .merge(core_routes())
         .nest("/api/auth", auth_routes(state.clone()));
     // The documentation site, rendered from pages compiled into the binary (no database, no files).

@@ -2,6 +2,8 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
+	import { fetchSetupStatus } from '$lib/setup/api';
 	import { onMount } from 'svelte';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { gotoLanding, gotoPluginPage, nextSlug } from '$lib/auth/landing';
@@ -52,6 +54,11 @@
 	}
 
 	onMount(async () => {
+		// A fresh installation has nobody to sign in: it is set up first.
+		if ((await fetchSetupStatus())?.needs_setup) {
+			await goto(resolve('/setup'), { replaceState: true });
+			return;
+		}
 		// An outage is not "logged out": keep the form so sign-in can report its own error.
 		try {
 			const me = await client.fetchQuery({

@@ -15,12 +15,17 @@ installation are part of Aether Enterprise.) `[tenancy]` in `aether.toml` names 
 ```toml
 [tenancy]
 mode = "single"             # the only mode in this edition
-single_org_name = "Main"    # display name, used by `aether --init`
+single_org_name = "Main"    # display name `aether --init` uses; the web setup page asks for its own
 single_org_db_name = "main" # the organization's database
 ```
 
-`aether --init` creates the organization, owned by the developer account, so a fresh install
-is ready to use. Then:
+A fresh installation shows a **setup page** (`/web/setup`) the first time the web app is opened. It
+asks for the organization's name and the administrator's username and password, then creates the
+organization, owned by that account, which is also its developer. `aether --init` does the same
+from the command line. The page answers only while the organization does not exist
+(`GET /api/setup/status`, `POST /api/setup`): afterwards it is closed, so it cannot take over a
+running installation. Until it has been completed, whoever reaches the server first can complete
+it, so finish setup before exposing a new installation to a network. Then:
 
 - Every request is for that organization. Nothing in a request or session names another, and
   nobody is ever asked to choose.
@@ -31,8 +36,8 @@ is ready to use. Then:
 - The web never shows the organization itself: no organization list, switcher or name in the
   top bar. Its pages are links in the desk sidebar: **Organization** (name, logo, description),
   **Users**, **Roles**, **Plugins**, **Audit log** and **Plugin activity**.
-- The server refuses to start if the organization does not exist, and says to run
-  `aether --init`. `mode = "multi"` is rejected with a message saying it is an Enterprise feature.
+- A fresh installation starts without the organization and shows only the setup page. The
+  server refuses to start if other organizations exist but not the configured one. `mode = "multi"` is rejected with a message saying it is an Enterprise feature.
 - `GET /api/auth/orgs` answers `mode: "single"`, the one organization as `current`, and
   `selection_required: false`.
 

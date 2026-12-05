@@ -1,6 +1,6 @@
 ---
 title: "Running Aether"
-description: "aether --serve needs an initialized database (aether --init once for a fresh install; it reports clearly if you forgot)."
+description: "aether --serve prepares a fresh database itself; the web setup page then creates the organization and its administrator (aether --init does the same from the command line)."
 section: architecture
 status: stable
 order: 380
@@ -83,8 +83,10 @@ run `aether --migrate` first.
 
 ## Starting and stopping
 
-`aether --serve` needs an initialized database (`aether --init` once for a
-fresh install; it reports clearly if you forgot). After upgrading Aether,
+On a fresh install `aether --serve` applies the schema and seeds itself, then shows a
+**setup page** at `/web/setup` that asks for the organization's name and the administrator's
+username and password (see [Organizations](organizations.md)). `aether --init` does the same
+from the command line. After upgrading Aether,
 apply new migrations with `aether --migrate` (migrations only — no
 re-seed and no new developer account). It brings the core database and every
 organization database up to date; `aether --migrate core` does only the core

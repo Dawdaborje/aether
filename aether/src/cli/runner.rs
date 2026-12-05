@@ -123,7 +123,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 .into());
             }
         } else {
-            load_plugins_into_catalog(&ctx, &entries, &search_roots).await?;
+            load_plugins_into_catalog(&ctx, &entries, &search_roots).await.map_err(|e| e.to_string())?;
         }
     }
 
@@ -406,7 +406,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(organization) = &args.provision_org {
         let ctx = get_db_context(&args).await;
-        let storage = storage_target(&ctx.config).await?;
+        let storage = storage_target(&ctx.config).await.map_err(|e| e.to_string())?;
         let provisioned =
             provision_existing_organization(ctx.db, &ctx.namespace, organization, &storage).await?;
         println!(
@@ -530,8 +530,9 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         }
         // The installation has its one organization from the start.
         {
-            let storage = storage_target(&ctx.config).await?;
-            if let Err(err) = provision_single_org(ctx.db, &ctx.namespace, &ctx.config, &storage).await {
+            let storage = storage_target(&ctx.config).await.map_err(|e| e.to_string())?;
+            let org_name = ctx.config.tenancy.single_org_name.clone();
+            if let Err(err) = provision_single_org(ctx.db, &ctx.namespace, &ctx.config, &storage, &org_name).await {
                 log::error!("Could not create the organization: {err}");
                 std::process::exit(1);
             }
@@ -600,7 +601,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(_host) = &args.serve {
-        let ctx = get_db_context(&args).await;
+        let ctx = serve_context(&args).await;
         if let Err(err) = run_server(
             ctx.config,
             args.http_port,
@@ -629,11 +630,11 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Register plugin packages in the core catalog and record each new one in the plugin activity log.
-async fn load_plugins_into_catalog(
+pub(crate) async fn load_plugins_into_catalog(
     ctx: &crate::cli::db::DbContext,
     entries: &[PathBuf],
     search_roots: &[PathBuf],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let loaded = aether_core::plugin_manager::load::load_into_catalog(
         ctx.db,
         &ctx.namespace,
@@ -673,13 +674,15 @@ async fn load_plugins_into_catalog(
     Ok(())
 }
 
-/// Create the single organization, owned by the developer account, unless it already exists.
-async fn provision_single_org(
+/// Create the single organization `org_name`, owned by the developer account, unless it already
+/// exists. The owner is made a developer of it too.
+pub(crate) async fn provision_single_org(
     db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
     namespace: &str,
     config: &aether_core::config_manager::models::AetherConfig,
     storage: &StorageTarget,
-) -> Result<(), Box<dyn std::error::Error>> {
+    org_name: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tenancy = &config.tenancy;
     db.use_ns(namespace).use_db("core").await?;
     let mut response = db
@@ -707,14 +710,16 @@ async fn provision_single_org(
     let demo_email = developer_email.is_none();
     let email = developer_email.unwrap_or_else(|| DEMO_ORG_EMAIL.to_string());
     let request = OrganizationRequest {
-        name: &tenancy.single_org_name,
+        name: org_name,
         email: &email,
         db_name: Some(&tenancy.single_org_db_name),
         member: FirstMember::Existing { login: &login },
         description: None,
     };
     let (db_name, _) = create_organization(db, namespace, &request, storage).await?;
-    println!("  organization: created '{}' ({db_name})", tenancy.single_org_name);
+    // The owner is a member from the start but not a developer of it until this says so.
+    aether_core::org_admin::set_developer_by_login(db, namespace, &login, Some(&db_name), true).await?;
+    println!("  organization: created '{org_name}' ({db_name}); '{login}' is its developer");
     if demo_email {
         println!(
             "  {}",
@@ -729,9 +734,9 @@ async fn provision_single_org(
 }
 
 /// The folder and media backend new organizations are provisioned in.
-async fn storage_target(
+pub(crate) async fn storage_target(
     config: &aether_core::config_manager::models::AetherConfig,
-) -> Result<StorageTarget, Box<dyn std::error::Error>> {
+) -> Result<StorageTarget, Box<dyn std::error::Error + Send + Sync>> {
     let media = aether_core::media::build_media_backend(&config.media).await?;
     Ok(StorageTarget {
         app_dir: aether_core::app_dir::AppDir::new(&config.app_dir),
@@ -762,7 +767,33 @@ fn describe_media(
 /// `--init` / `--migrate` works on an initialized database, so a fresh or stale
 /// one gets a plain instruction instead of a "table does not exist" error.
 async fn get_db_context(args: &Args) -> crate::cli::db::DbContext {
+    require_current_schema(connect_context(args).await).await
+}
+
+/// Like [`get_db_context`] for `--serve`, but a database that was never initialized gets its
+/// schema and seeds here: the web setup page then asks for the organization and administrator.
+async fn serve_context(args: &Args) -> crate::cli::db::DbContext {
     let context = connect_context(args).await;
+    if matches!(
+        core_schema_status(context.db, &context.namespace, &context.database).await,
+        Ok(SchemaStatus::Uninitialized)
+    ) {
+        log::info!("First start: preparing the database. Open the web app to finish setup.");
+        let prepared = async {
+            aether_orm::services::migrate_core(context.db, &context.namespace, &context.database).await?;
+            super::seed::seed_system(context.db, &context.namespace, &context.database).await?;
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }
+        .await;
+        if let Err(err) = prepared {
+            log::error!("Could not prepare the database: {err}");
+            std::process::exit(1);
+        }
+    }
+    require_current_schema(context).await
+}
+
+async fn require_current_schema(context: crate::cli::db::DbContext) -> crate::cli::db::DbContext {
     match core_schema_status(context.db, &context.namespace, &context.database).await {
         Ok(SchemaStatus::UpToDate) => context,
         Ok(SchemaStatus::Uninitialized) => {

@@ -1798,7 +1798,7 @@ struct UploadBody {
     content_base64: String,
 }
 
-fn search_roots_for(state: &AppState) -> Vec<PathBuf> {
+pub fn search_roots_for(state: &AppState) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd);

@@ -110,7 +110,7 @@ max_login_attempts_per_ip_per_minute = 20
 max_failed_logins_per_user_per_minute = 10
 
 [tenancy]
-# One organization, created by `aether --init`. (Multiple organizations are an Aether
+# One organization, created by the web setup page (or `aether --init`). (Multiple organizations are an Aether
 # Enterprise feature.)
 mode = "single"
 single_org_name = "Main"
