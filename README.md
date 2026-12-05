@@ -97,4 +97,4 @@ You need the `aether` binary and a running SurrealDB. The [Extism CLI](https://g
 
 Version 0.1.0, with ongoing work listed under *Unreleased* in the changelog. Aether is a personal project for exploring systems programming, capability-based security and plugin architecture. The name comes from the Greek *aither*, the pure upper sky: everything in the system passes through the kernel the way light passes through it.
 
-Released under the [Business Source License 1.1](LICENSE).
+Released under the [Apache License 2.0](LICENSE).

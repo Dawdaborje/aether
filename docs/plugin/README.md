@@ -66,7 +66,7 @@ digits and `_`). Languages: `rhai` and `lua` (scripts, nothing to compile), `go`
 `javascript`, `python`. No Extism CLI is needed. The command writes `plugin.toml`, a sample source file
 (`main.rhai`, `main.lua`, or `src/main.go`, `src/lib.rs`, `src/main.ts`, `src/main.js`, `src/main.py`),
 a `Makefile` (`make` builds `out/plugin.wasm`; scripts have none, as there is nothing to build), `README.md`, `.gitignore` and an
-Business Source License 1.1 `LICENSE` (only outside a workspace, whose own license covers its plugins; non-production use only, production use needs a commercial license from you). Generated plugins declare no dependencies yet; the per-language SDKs
+Apache License 2.0 `LICENSE` (only outside a workspace, whose own license covers its plugins) Generated plugins declare no dependencies yet; the per-language SDKs
 (`sdks/<language>`) are added by path. The Rust SDK is in `sdks/rust`, with examples in
 `plugins/test`.
 

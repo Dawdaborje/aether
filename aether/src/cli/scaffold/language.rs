@@ -226,7 +226,7 @@ const RUST_CARGO: &str = r#"[package]
 name = "__NAME__"
 version = "0.1.0"
 edition = "2021"
-license = "BUSL-1.1"
+license = "Apache-2.0"
 
 [lib]
 crate-type = ["cdylib"]

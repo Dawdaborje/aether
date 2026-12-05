@@ -39,9 +39,6 @@ pub enum ScaffoldError {
     #[error("{0} already exists and is not an empty directory")]
     DestinationNotEmpty(PathBuf),
 
-    #[error("could not read the system clock")]
-    Clock,
-
     #[error("invalid workspace manifest {path}: {source}")]
     WorkspaceParse {
         path: PathBuf,
@@ -193,7 +190,7 @@ pub async fn create_plugin_with(
     if workspace.is_none() {
         files.push(language::TemplateFile {
             path: "LICENSE",
-            content: license::bsl_license(license::current_year()?, &author_name),
+            content: license::APACHE_2_0.to_string(),
         });
     }
     files.push(language::TemplateFile {
@@ -302,7 +299,7 @@ pub async fn create_workspace(path: &Path, details: &WorkspaceDetails) -> Result
     let files = [
         ("workspace.toml", manifest),
         ("README.md", readme),
-        ("LICENSE", license::bsl_license(license::current_year()?, &author_name)),
+        ("LICENSE", license::APACHE_2_0.to_string()),
     ];
     fs::create_dir_all(&directory).await.map_err(io_error(&directory))?;
     for (file, content) in files {
