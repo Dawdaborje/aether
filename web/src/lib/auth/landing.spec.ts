@@ -1,0 +1,53 @@
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+const goto = vi.fn();
+const theme = { source: 'organization', shell: {} as { home?: { route?: string } } };
+
+vi.mock('$app/navigation', () => ({ goto: (...args: unknown[]) => goto(...args) }));
+vi.mock('$app/paths', () => ({ base: '/web', resolve: (path: string) => `/web${path}` }));
+vi.mock('$lib/theme/themeStore.svelte', () => ({
+	themeStore: {
+		get theme() {
+			return theme;
+		},
+		loadFromApi: vi.fn()
+	}
+}));
+
+import { gotoLanding, gotoPluginPage } from './landing';
+
+describe('gotoLanding', () => {
+	beforeEach(() => {
+		goto.mockReset();
+		theme.shell = {};
+	});
+
+	it('sends a developer to the desk and passes the navigation options on', async () => {
+		await gotoLanding({ is_developer: true }, { replaceState: true });
+		expect(goto).toHaveBeenCalledWith('/web/desk/apps', { replaceState: true });
+	});
+
+	it('sends a member to the app launcher', async () => {
+		await gotoLanding({ is_developer: false }, { replaceState: true });
+		expect(goto).toHaveBeenCalledWith('/web/apps', { replaceState: true });
+	});
+
+	it("sends a member to the theme's home page when it names one", async () => {
+		theme.shell = { home: { route: '/crm' } };
+		await gotoLanding({ is_developer: false }, { replaceState: true });
+		expect(goto).toHaveBeenCalledWith('/web/crm', { replaceState: true });
+	});
+
+	it('keeps the history entry unless asked to replace it', async () => {
+		await gotoLanding({ is_developer: true });
+		expect(goto).toHaveBeenCalledWith('/web/desk/apps', {});
+	});
+});
+
+describe('gotoPluginPage', () => {
+	it('opens the app root for an empty slug', async () => {
+		goto.mockReset();
+		await gotoPluginPage('', { replaceState: true });
+		expect(goto).toHaveBeenCalledWith('/web', { replaceState: true });
+	});
+});

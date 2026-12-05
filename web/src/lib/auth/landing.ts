@@ -27,15 +27,18 @@ export function homePath(): string {
  * organization's theme is loaded first (right after login it may still be the
  * visitor fallback).
  */
-export async function gotoLanding(user: LandingUser | null | undefined): Promise<void> {
+export async function gotoLanding(
+	user: LandingUser | null | undefined,
+	options: NavigateOptions = {}
+): Promise<void> {
 	if (user?.is_developer) {
-		await goto(resolve('/desk/apps'));
+		await goto(resolve('/desk/apps'), options);
 		return;
 	}
 	if (themeStore.theme.source !== 'organization') await themeStore.loadFromApi();
 	const home = homePath();
-	if (home === '/apps') await goto(resolve('/apps'));
-	else await gotoPluginPage(home.slice(1));
+	if (home === '/apps') await goto(resolve('/apps'), options);
+	else await gotoPluginPage(home.slice(1), options);
 }
 
 /**
@@ -54,6 +57,9 @@ export function nextSlug(next: string | null): string | null {
 import { goto } from '$app/navigation';
 import { base, resolve } from '$app/paths';
 
+/** What `goto` accepts; `replaceState` keeps a redirect out of the back button's history. */
+type NavigateOptions = { replaceState?: boolean };
+
 /**
  * Go to the login page and come back to `next` (an app-relative path such as
  * `/chat/general`) afterwards. The URL is built here, once, because it carries
@@ -66,8 +72,8 @@ export function gotoLogin(next: string): Promise<void> {
 }
 
 /** Go to an app-relative page path for a plugin page (the `[...slug]` route). */
-export function gotoPluginPage(slug: string): Promise<void> {
+export function gotoPluginPage(slug: string, options: NavigateOptions = {}): Promise<void> {
 	// `slug` is a validated app path (see nextSlug); `base` is the app's mount point.
 	// eslint-disable-next-line svelte/no-navigation-without-resolve
-	return goto(slug ? `${base}/${slug}` : base || '/');
+	return goto(slug ? `${base}/${slug}` : base || '/', options);
 }

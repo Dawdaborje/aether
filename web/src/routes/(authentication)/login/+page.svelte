@@ -40,6 +40,8 @@
 	let password = $state('');
 	let error = $state('');
 	let loading = $state(false);
+	/** Until we know nobody is signed in, the form is not drawn: someone who is would see it flash. */
+	let checking = $state(true);
 	let showPassword = $state(false);
 	let csrf = $state<CsrfError['reason'] | null>(null);
 
@@ -47,10 +49,10 @@
 	async function afterLogin(user: { is_developer: boolean }) {
 		const slug = nextSlug(page.url.searchParams.get('next'));
 		if (slug !== null) {
-			await gotoPluginPage(slug);
+			await gotoPluginPage(slug, { replaceState: true });
 			return;
 		}
-		await gotoLanding(user);
+		await gotoLanding(user, { replaceState: true });
 	}
 
 	onMount(async () => {
@@ -74,11 +76,15 @@
 		} catch (err) {
 			if (!(err instanceof ServerUnavailableError)) throw err;
 		}
-		methods = await client.fetchQuery({
-			queryKey: ['auth', 'methods'],
-			queryFn: fetchAuthMethods,
-			retry: false
-		});
+		try {
+			methods = await client.fetchQuery({
+				queryKey: ['auth', 'methods'],
+				queryFn: fetchAuthMethods,
+				retry: false
+			});
+		} finally {
+			checking = false;
+		}
 	});
 
 	async function onSubmit(e: Event) {
@@ -200,7 +206,9 @@
 	{/if}
 {/snippet}
 
-{#if screen}
+{#if checking}
+	<div class="min-h-screen w-full bg-background" aria-busy="true"></div>
+{:else if screen}
 	<ScreenView def={screen} forms={{ 'login-form': loginForm, 'oauth-buttons': oauthButtons }} />
 {:else}
 	<div
