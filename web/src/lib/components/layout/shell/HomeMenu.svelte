@@ -11,7 +11,7 @@
 	import { authSession } from '$lib/auth/session.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
 	import { m } from '$lib/paraglide/messages';
-	import { collapseDeskLinks, isActive, manageNavItems, navHref, pluginNavItems } from '../nav';
+	import { collapseDeskLinks, isActive, manageNavItems, navHref } from '../nav';
 
 	let { block }: { block?: LayoutBlock; vertical?: boolean } = $props();
 
@@ -81,8 +81,7 @@
 				authSession.canManageUsers,
 				authSession.canManageOrg,
 				authSession.isOrgDeveloper,
-				authSession.canManageRoles,
-				pluginNavItems(appsStore.navLinks)
+				authSession.canManageRoles
 			)
 		)
 	);

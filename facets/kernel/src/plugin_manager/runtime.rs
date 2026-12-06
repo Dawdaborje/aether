@@ -485,7 +485,7 @@ impl PluginRuntime {
         })?;
         let models = self.load_models(&record, &artifact_path).await?;
         let rules = self.load_rules(&record, &artifact_path, &models).await?;
-        let schemas = crate::data_model::schemas_of(&models);
+        let schemas = crate::data_model::schemas_scoped(&models, |model| manifest.data_scope(model));
         Ok(Declared {
             manifest,
             models,
@@ -899,7 +899,7 @@ impl PluginRuntime {
             })?;
             let program =
                 super::script::ScriptProgram::compile(kind, &source).map_err(script_error)?;
-            let schemas = crate::data_model::schemas_of(&models);
+            let schemas = crate::data_model::schemas_scoped(&models, |model| manifest.data_scope(model));
             return Ok(LoadedPlugin {
                 manifest,
                 models,
@@ -971,7 +971,7 @@ impl PluginRuntime {
             })?
             .map_err(|error| PluginRuntimeError::Worker(error.to_string()))??;
 
-        let schemas = crate::data_model::schemas_of(&models);
+        let schemas = crate::data_model::schemas_scoped(&models, |model| manifest.data_scope(model));
         Ok(LoadedPlugin {
             manifest,
             models,

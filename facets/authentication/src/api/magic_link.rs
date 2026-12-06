@@ -249,6 +249,10 @@ pub async fn consume(
             };
             let _ = state.cache.warm_invalidate_memberships(&user_id);
             let _ = state.cache.warm_invalidate_roles(org_db, &user_id);
+            if let Ok(org) = state.org(org_db).await {
+                let (extra, by, by_roles) = invite_context(row.payload.as_ref());
+                aether_core::plugin_events::member_added(&org, org_db, &user_id, email, &extra, by.as_deref().map(|id| (id, by_roles.as_slice()))).await;
+            }
             let key = user_id.strip_prefix("users:").unwrap_or(&user_id);
             let record = RecordId::new("users", key);
             let session = create_session(&core, record, "magic_link", Some(org_db.to_string()), aether_orm::SESSION_IDLE_HOURS)
@@ -382,4 +386,35 @@ fn payload_text(payload: Option<&JsonValue>, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+/// What the inviter attached to an invite, as stored in its link payload: `extra`, who invited (an account id) and the
+/// roles that person held everywhere. Missing parts come back empty.
+fn invite_context(payload: Option<&JsonValue>) -> (JsonValue, Option<String>, Vec<String>) {
+    let extra = payload.and_then(|payload| payload.get("extra")).cloned().unwrap_or(JsonValue::Null);
+    let by = payload.and_then(|payload| payload.get("invited_by")).and_then(JsonValue::as_str).map(str::to_string);
+    let roles = payload
+        .and_then(|payload| payload.get("invited_by_roles"))
+        .and_then(JsonValue::as_array)
+        .map(|roles| roles.iter().filter_map(|role| role.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    (extra, by, roles)
+}
+
+#[cfg(test)]
+mod invite_context_tests {
+    use super::*;
+
+    #[test]
+    fn the_inviter_and_what_they_attached_survive_the_link() {
+        let stored = json!({ "extra": { "companies": ["a"], "portal": true }, "invited_by": "users:boss", "invited_by_roles": ["org_admin", 7] });
+        let (extra, by, roles) = invite_context(Some(&stored));
+        assert_eq!(extra, json!({ "companies": ["a"], "portal": true }));
+        assert_eq!(by.as_deref(), Some("users:boss"));
+        assert_eq!(roles, ["org_admin"], "only text roles are kept");
+        // An invite made before these were stored, or by the kernel itself, has none of them.
+        let (extra, by, roles) = invite_context(Some(&json!({})));
+        assert!(extra.is_null() && by.is_none() && roles.is_empty());
+        assert!(invite_context(None).1.is_none());
+    }
 }

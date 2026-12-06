@@ -120,6 +120,7 @@ pub(super) async fn load_plugin_inner(
         &package_dir,
         manifest,
         batch_models,
+        &layout,
     )
     .await?;
 
@@ -355,6 +356,14 @@ async fn store_new(
                 .into_owned()
         });
     write_view_files(layout, &definition.name, &catalog_version, &pages).await?;
+    // Native pages are optional: a page that cannot be derived stays on the web, and a failure here never fails the load.
+    let nexus = crate::plugin_manager::nexus_compile::compile(&definition.name, &stored.revision.to_string(), &pages, &manifest.api, &models);
+    for web_only in &nexus.web_only {
+        log::debug!("nexus: `{}` {} stays on the web: {}", definition.name, web_only.route, web_only.reason);
+    }
+    if let Err(error) = crate::plugin_manager::nexus_compile::write(layout, &definition.name, &catalog_version, &nexus).await {
+        log::warn!("nexus: native pages of `{}` were not written: {error}", definition.name);
+    }
 
     let record = NewPlugin {
         name: definition.name.clone(),

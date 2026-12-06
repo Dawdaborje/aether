@@ -65,6 +65,7 @@ pub(super) async fn read_package(
     package_dir: &Path,
     manifest: PluginManifest,
     batch_models: &HashMap<String, String>,
+    layout: &crate::app_dir::AppDir,
 ) -> Result<Package, CatalogError> {
     let components = discover_components(package_dir).await?;
     let pages = discover_pages(package_dir).await?;
@@ -82,6 +83,7 @@ pub(super) async fn read_package(
         batch_models,
     )
     .await?;
+    check_foreign_scoped_links(db, layout, &manifest, &models).await?;
     validate_page_models(&manifest, &models, &pages)?;
     validate_component_models(&models, &components)?;
     validate_component_uses(db, namespace, core_database, &manifest, &components, &pages).await?;

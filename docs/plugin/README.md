@@ -66,9 +66,9 @@ digits and `_`). Languages: `rhai` and `lua` (scripts, nothing to compile), `go`
 `javascript`, `python`. No Extism CLI is needed. The command writes `plugin.toml`, a sample source file
 (`main.rhai`, `main.lua`, or `src/main.go`, `src/lib.rs`, `src/main.ts`, `src/main.js`, `src/main.py`),
 a `Makefile` (`make` builds `out/plugin.wasm`; scripts have none, as there is nothing to build), `README.md`, `.gitignore` and an
-Apache License 2.0 `LICENSE` (only outside a workspace, whose own license covers its plugins) Generated plugins declare no dependencies yet; the per-language SDKs
-(`sdks/<language>`) are added by path. The Rust SDK is in `sdks/rust`, with examples in
-`plugins/test`.
+Apache License 2.0 `LICENSE` (only outside a workspace, whose own license covers its plugins) Generated compiled plugins depend on their language's SDK straight from its repository
+(`github.com/Dawdaborje/aether_sdk_go`, `_rs`, `_ts` for TypeScript and JavaScript, `_py`); Rhai and Lua plugins have no
+dependencies. The Rust SDK is in `sdks/rust`, with examples in `plugins/test`.
 
 Pages are XML files under `pages/`; see [Visitors, public pages and the audit
 trail](../architecture/access.md) and [Pages and data](pages.md) for showing a plugin's data.
@@ -98,6 +98,7 @@ with API tokens and a generated OpenAPI description (see [API tokens, record API
 `[[realtime]]` entries are live topics browsers join over a WebSocket, authorized by a function of the plugin (see [Realtime](../architecture/realtime.md)).
 `[[sfu]]` entries are video-meeting rooms, joined over a signaling socket and authorized the same way (see [Meetings](../architecture/meet_sfu.md)).
 `[media_guard]` names the function that decides who may read the stored files the plugin guards (see [Media storage](../architecture/media.md)).
+`[data]` declares how far the plugin's data is shared: `isolation = "platform" | "organization" | "user" | "<plugin>.<scope>"` (default `organization`) and `applies_to_models = "all"` or a list of model names. `<plugin>.<scope>` names a scope another plugin (one of this plugin's dependencies) provides with the functions `rule_scope_<scope>_allowed` and `rule_scope_<scope>_current`; the kernel then keeps each record of the covered models to the scope it was made in (a hidden `_scope` column) and shows a person only the scopes their provider allows. The kernel knows nothing else about the scope. `platform`, `organization` and `user` are declared only so far.
 `[[viewer]]` entries add document viewers (see [Document viewers](viewers.md)). `[[emoji_pack]]` entries add emoji and `[[gif_pack]]` entries add GIFs to every message box (see [Emoji packs](emoji.md), [GIF packs](gifs.md)).
 
 A plugin becomes a tile on the Apps launcher by declaring `[app]`; see

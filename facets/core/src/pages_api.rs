@@ -139,7 +139,7 @@ impl PageAccess {
                 .org(&identity.org_db)
                 .await
                 .map_err(|error| internal("organization for page roles", error))?;
-            access.user_roles = crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org_db, user_id)
+            access.user_roles = crate::plugin_manager::api::effective_roles(state, &identity.org_db, &org_db, user_id)
                 .await
                 .map_err(|error| internal("page roles", error))?;
             access.org_roles = crate::roles::all_names(&org_db)
@@ -363,7 +363,7 @@ async fn permitted_contributions(
     };
     let roles = async {
         let org = state.org(&identity.org_db).await.ok()?;
-        crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
+        crate::plugin_manager::api::effective_roles(state, &identity.org_db, &org, user_id)
             .await
             .ok()
     }
@@ -522,7 +522,7 @@ async fn caller_roles(state: &AppState, identity: &Identity) -> (Vec<String>, bo
     };
     let roles = async {
         let org = state.org(&identity.org_db).await.ok()?;
-        crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
+        crate::plugin_manager::api::effective_roles(state, &identity.org_db, &org, user_id)
             .await
             .ok()
     }
@@ -969,6 +969,14 @@ pub(crate) async fn resolve_with(
             version: row.version,
         })
         .collect();
+    // Plugins the company the person works in does not have are not served.
+    let left_out = crate::plugin_manager::api::scope_hidden(
+        state,
+        identity,
+        &installed.iter().map(|row| (row.plugin_name.clone(), row.version.clone())).collect::<Vec<_>>(),
+    )
+    .await;
+    let installed: Vec<InstalledRow> = installed.into_iter().filter(|row| !left_out.contains(&row.plugin_name)).collect();
 
     let core = state
         .core()

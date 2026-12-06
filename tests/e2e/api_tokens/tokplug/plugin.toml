@@ -1,7 +1,7 @@
 [plugin]
 name = "tokplug"
 label = "Token test"
-version = "0.6.0"
+version = "0.8.0"
 description = "Functions, models, events and hooks, to try API tokens, the record API, webhooks, hooks and imports."
 authors = [{ name = "Test", email = "test@example.com" }]
 dependencies = []
@@ -19,6 +19,11 @@ kind = "addon"
 [[roles]]
 name = "boss"
 label = "Boss"
+
+# Held by every ordinary member of the test instance; opens the native app pages (nexus_e2e.py).
+[[roles]]
+name = "staff"
+label = "Staff"
 
 # `lead` is offered through the record API, with every operation; `memo` is not offered at all.
 [[api]]

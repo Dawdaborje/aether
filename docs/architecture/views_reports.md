@@ -10,7 +10,7 @@ order: 440
 **Status: proposal, nothing built.** Choices are marked *Decide* in the last section.
 
 [Pages](../plugin/pages.md) have list, form, kanban, dashboard, board and calendar views. `tree` and `pivot` fall back to a
-plain list, and `gantt`, `graph` and `map` do not exist. The [report](../plugin/pages.md) facet answers
+plain list, and `gantt`, `graph` and `map` do not exist as page views. (The `board` view and the chart builder do draw bar, line, area, funnel, sankey, treemap, heatmap, bubble and geo-map charts through the shared chart renderers; this page is about the page views and saving a report.) The [report](../plugin/pages.md) facet answers
 `report::query` (dimensions, measures, periods) but there is no way for a user to save a report they built. This page adds
 the views and the saved report, on the existing contract.
 

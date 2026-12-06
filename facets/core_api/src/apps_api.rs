@@ -634,7 +634,7 @@ async fn list_apps(
         }
     };
     // Developers see the apps their roles open, like anyone else.
-    let user_roles = match roles::roles_of_cached(&state.cache, &identity.org_db, &org_db, user_id).await {
+    let user_roles = match aether_core::plugin_manager::api::effective_roles(&state, &identity.org_db, &org_db, user_id).await {
         Ok(names) => names,
         Err(error) => {
             log::error!(
@@ -671,6 +671,14 @@ async fn list_apps(
         }
     };
 
+    // Plugins the company the person works in does not have are left out of the launcher.
+    let left_out = aether_core::plugin_manager::api::scope_hidden(
+        &state,
+        &identity,
+        &installed.iter().map(|row| (row.plugin_name.clone(), row.version.clone())).collect::<Vec<_>>(),
+    )
+    .await;
+    let installed: Vec<InstalledRow> = installed.into_iter().filter(|row| !left_out.contains(&row.plugin_name)).collect();
     let installed_pairs: Vec<(String, String)> = installed
         .iter()
         .map(|row| (row.plugin_name.clone(), row.version.clone()))
@@ -685,12 +693,15 @@ async fn list_apps(
 
     let mut menus_by_plugin: HashMap<(String, String), Vec<AppMenuItem>> = HashMap::new();
     let mut workspace_by_plugin: HashMap<(String, String), Option<String>> = HashMap::new();
+    let mut emptied_apps: std::collections::HashSet<(String, String)> = Default::default();
     if !catalog.menus.is_empty() {
         let chain = locale_chain(&state.config, &identity, &headers);
         let loc = translator(&state, &identity).await.ok();
         let mut grouped: HashMap<(String, String), Vec<MenuPageRow>> = HashMap::new();
         // The answer of each `menu_when` function, asked once per request.
         let mut applies: HashMap<(String, String), bool> = HashMap::new();
+        // Plugins with an entry that `menu_when` hid: if none is left, the app's tile goes too.
+        let mut hidden_by_when: std::collections::HashSet<(String, String)> = Default::default();
         for row in catalog.menus {
             if !roles::allows_in_plugin(
                     &user_roles,
@@ -718,6 +729,7 @@ async fn list_apps(
                     }
                 };
                 if !shown {
+                    hidden_by_when.insert((row.plugin_name.clone(), row.plugin_version.clone()));
                     continue;
                 }
             }
@@ -726,6 +738,10 @@ async fn list_apps(
                 .or_default()
                 .push(row);
         }
+        emptied_apps = hidden_by_when
+            .into_iter()
+            .filter(|key| !grouped.contains_key(key))
+            .collect();
         for ((name, version), mut rows) in grouped {
             // Ungrouped links (e.g. Home) before collapsible sections, then sort_order.
             rows.sort_by(|a, b| {
@@ -825,6 +841,9 @@ async fn list_apps(
         if !roles::allows_in_plugin(&user_roles, &app_roles, &row.name, &org_roles) {
             // Drop menus so they are not folded into a host the caller cannot open.
             menus_by_plugin.remove(&(row.name.clone(), row.version.clone()));
+            continue;
+        }
+        if emptied_apps.contains(&(row.name.clone(), row.version.clone())) {
             continue;
         }
         let menus = menus_by_plugin

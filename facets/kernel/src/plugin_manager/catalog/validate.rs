@@ -498,7 +498,109 @@ pub(super) fn validate_granted_models(
             });
         }
     }
+    check_scoped_links(manifest, models)
+}
+
+/// A model kept for the whole organization cannot link a model of this plugin that is kept per scope (a company's
+/// records): the link would reach records its readers may not see. The other way round is fine.
+fn check_scoped_links(manifest: &PluginManifest, models: &[ModelDef]) -> Result<(), CatalogError> {
+    for model in models.iter().filter(|model| manifest.data_scope(&model.name).is_none()) {
+        for field in model.live_fields() {
+            let Some(target) = field.target.as_deref() else {
+                continue;
+            };
+            let Some((other_plugin, other_model)) = crate::data_model::foreign_target(target) else {
+                continue;
+            };
+            if other_plugin != manifest.plugin.name {
+                continue;
+            }
+            if let Some(scope) = manifest.data_scope(other_model) {
+                return Err(CatalogError::ForeignLink(format!(
+                    "{}.{} links to `{target}`, which is kept per `{scope}`; a model kept for the whole organization cannot link one kept per scope (list `{}` under `applies_to_models` too, or drop the link)",
+                    model.name, field.name, model.name
+                )));
+            }
+        }
+    }
     Ok(())
+}
+
+/// The same rule across plugins: a model kept for the whole organization cannot link another plugin's model that is kept
+/// per scope. The other plugin's `[data]` is read from the version in the catalog; one that is not there yet is left to
+/// `check_foreign_links`.
+pub(super) async fn check_foreign_scoped_links(
+    db: &Surreal<Client>,
+    layout: &crate::app_dir::AppDir,
+    manifest: &PluginManifest,
+    models: &[ModelDef],
+) -> Result<(), CatalogError> {
+    for model in models.iter().filter(|model| manifest.data_scope(&model.name).is_none()) {
+        for field in model.live_fields() {
+            let Some(target) = field.target.as_deref() else {
+                continue;
+            };
+            let Some((other_plugin, other_model)) = crate::data_model::foreign_target(target) else {
+                continue;
+            };
+            if other_plugin == manifest.plugin.name {
+                continue;
+            }
+            let mut response = db
+                .query("SELECT VALUE version FROM plugins WHERE name = $plugin AND is_active = true LIMIT 1;")
+                .bind(("plugin", other_plugin.to_string()))
+                .await?
+                .check()?;
+            let versions: Vec<String> = response.take(0)?;
+            let Some(version) = versions.into_iter().next() else {
+                continue;
+            };
+            let Some(facts) = super::super::scope_plugins::facts(db, layout, other_plugin, &version).await else {
+                continue;
+            };
+            if let Some(scope) = facts.data.as_ref().and_then(|data| data.scope_of(other_model)) {
+                return Err(CatalogError::ForeignLink(format!(
+                    "{}.{} links to `{target}`, which `{other_plugin}` keeps per `{scope}`; a model kept for the whole organization cannot link one kept per scope (keep `{}` per scope too, or drop the link)",
+                    model.name, field.name, model.name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod scoped_link_tests {
+    use super::*;
+
+    fn plugin(applies: &str) -> PluginManifest {
+        PluginManifest::parse(&format!(
+            "[plugin]\nname = \"shop\"\nlabel = \"Shop\"\nversion = \"0.1.0\"\ncapabilities = []\ndependencies = [\"boss\"]\n[data]\nisolation = \"boss.grp\"\napplies_to_models = {applies}\n"
+        ))
+        .expect("manifest")
+    }
+
+    fn models() -> Vec<ModelDef> {
+        let model = |name: &str, link: Option<&str>| {
+            let fields: Vec<serde_json::Value> = link
+                .map(|target| {
+                    vec![serde_json::json!({ "id": "fld_link", "name": "to", "type": "link", "target": format!("shop.{target}"), "target_id": "mdl_x" })]
+                })
+                .unwrap_or_default();
+            serde_json::from_value(serde_json::json!({ "model_id": format!("mdl_{name}"), "name": name, "fields": fields })).expect("model")
+        };
+        vec![model("order", None), model("note", Some("order"))]
+    }
+
+    #[test]
+    fn an_organization_model_cannot_link_a_scoped_one() {
+        // `order` is kept per scope, `note` for the whole organization and links it.
+        let error = check_scoped_links(&plugin("[\"order\"]"), &models()).unwrap_err();
+        assert!(error.to_string().contains("note.to"), "{error}");
+        // Both scoped: fine. Neither scoped: fine.
+        assert!(check_scoped_links(&plugin("\"all\""), &models()).is_ok());
+        assert!(check_scoped_links(&plugin("[\"note\"]"), &models()).is_ok(), "a scoped model may link an organization one");
+    }
 }
 
 /// `base.currency` -> `currency`.

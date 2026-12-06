@@ -11,15 +11,15 @@ import {
 	activeApp,
 	activeInstalledApp,
 	appsWithNavLinks,
+	adminNav,
 	builtInNav,
 	deskNav,
-	pluginNavItems,
-	singleOrgNav
+	pluginNavItems
 } from '../nav';
 import { groupAppMenus } from '../shell/groupAppMenus';
 
 /** Which navigation a layout's blocks read: the theme's, the developer desk's, or the management links. */
-export type NavSource = 'theme' | 'desk' | 'manage';
+export type NavSource = 'theme' | 'desk' | 'system-administration' | 'manage';
 
 /**
  * What the blocks of a composed layout share: the navigation, the app the current page
@@ -43,7 +43,14 @@ export class ShellState {
 		authSession.isDeveloper && (page.route.id?.startsWith('/(app)/(system)/desk') ?? false)
 	);
 
-	nav: ThemeNav = $derived.by(() => navFor(this.inDesk ? 'desk' : this.navSource));
+	/** `/system-administration/*`: the theme's layout is kept, but it shows the administration navigation. */
+	inAdministration = $derived(
+		page.route.id?.startsWith('/(app)/(system)/system-administration') ?? false
+	);
+
+	nav: ThemeNav = $derived.by(() =>
+		rawNavFor(this.inDesk ? 'desk' : this.inAdministration ? 'system-administration' : this.navSource)
+	);
 
 	/** The member launcher at `/apps`, which has no app of its own. */
 	onApps = $derived(page.route.id?.startsWith('/(app)/(system)/apps') ?? false);
@@ -63,8 +70,10 @@ export class ShellState {
 	);
 
 	productName = $derived(themeStore.theme.shell?.branding?.product_name ?? brandingStore.appName);
-	/** The theme's logo, else the user's organization's own (the default theme sets none). */
-	logo = $derived(themeStore.theme.shell?.branding?.logo ?? orgStore.currentLogo);
+	/** The theme's logo, else the one in General settings, else the user's organization's own. */
+	logo = $derived(
+		themeStore.theme.shell?.branding?.logo ?? (brandingStore.logoUrl || orgStore.currentLogo)
+	);
 
 	/** The app the person is in, when there is one (not on the launcher or the home page). */
 	openApp = $derived(
@@ -96,21 +105,21 @@ export class ShellState {
 	});
 }
 
-function navFor(source: NavSource): ThemeNav {
-	const nav = rawNavFor(source);
-	if (!orgStore.isSingle) return nav;
-	return { ...nav, items: singleOrgNav(nav.items, orgStore.current) };
-}
-
 function rawNavFor(source: NavSource): ThemeNav {
 	if (source === 'desk') return deskNav;
+	if (source === 'system-administration') {
+		return adminNav(orgStore.isSingle ? orgStore.current : null, {
+			developer: authSession.isDeveloper,
+			users: authSession.canManageUsers,
+			roles: authSession.canManageRoles
+		}, pluginNavItems(appsStore.navLinks));
+	}
 	const manage = builtInNav(
 		authSession.isDeveloper,
 		authSession.canManageUsers,
 		authSession.canManageOrg,
 		authSession.isOrgDeveloper,
-		authSession.canManageRoles,
-		pluginNavItems(appsStore.navLinks)
+		authSession.canManageRoles
 	);
 	if (source === 'manage') return manage;
 	// A theme nav with only `footer` links leaves the app's own navigation alone.

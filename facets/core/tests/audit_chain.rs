@@ -419,3 +419,27 @@ async fn the_service_sees_which_chains_wait_and_records_each_verification() -> T
     assert_eq!(logged.iter().map(|r| r["ok"].as_bool()).collect::<Vec<_>>(), vec![Some(true), Some(false)]);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn the_people_to_alert_are_the_current_administrators_only() -> TestResult {
+    use aether_core::access::chain_service::administrators;
+    let Some(db) = connect().await? else {
+        return Ok(());
+    };
+    fresh_org(&db, "alert").await?;
+    assert!(administrators(&db).await?.is_empty(), "a new organization has none");
+    for user in ["users:ann", "users:bob", "users:cat", "users:dan"] {
+        db.query("CREATE org_users SET core_user_id = $user;")
+            .bind(("user", user))
+            .await?
+            .check()?;
+    }
+    aether_core_base::roles::grant_by_id(&db, "users:ann", aether_core_base::roles::ORG_ADMIN).await?;
+    aether_core_base::roles::grant_by_id(&db, "users:bob", aether_core_base::roles::ORG_ADMIN).await?;
+    aether_core_base::roles::grant_by_id(&db, "users:cat", aether_core_base::roles::USER_MANAGER).await?;
+    aether_core_base::roles::grant_by_id(&db, "users:dan", aether_core_base::roles::ORG_ADMIN).await?;
+    aether_core_base::roles::revoke_by_id(&db, "users:dan", aether_core_base::roles::ORG_ADMIN).await?;
+    assert_eq!(administrators(&db).await?, vec!["users:ann".to_string(), "users:bob".to_string()]);
+    Ok(())
+}

@@ -142,6 +142,9 @@ pub struct ModelSchema {
     pub parents: Vec<ParentLink>,
     /// Models that keep copies of this model's fields, to refill when those change.
     pub dependents: Vec<CopyDependent>,
+    /// The scope (`<plugin>.<scope>`) its plugin keeps this model's records in (`[data] isolation`): each record
+    /// remembers the scope it was made in (a hidden `_scope` column) and a person sees only their scopes' records.
+    pub scope: Option<String>,
 }
 
 /// A `child` field: rows of another model that point back at this model's records.
@@ -512,6 +515,7 @@ impl ModelSchema {
             children,
             parents: Vec::new(),
             dependents: Vec::new(),
+            scope: None,
         })
     }
 
@@ -800,6 +804,14 @@ impl ModelSchema {
 
 /// The schema of each model of a plugin, by model name.
 pub fn schemas_of(models: &[ModelDef]) -> HashMap<String, std::sync::Arc<ModelSchema>> {
+    schemas_scoped(models, |_| None)
+}
+
+/// [`schemas_of`], giving each model the scope `scope_of(name)` names.
+pub fn schemas_scoped(
+    models: &[ModelDef],
+    scope_of: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, std::sync::Arc<ModelSchema>> {
     let mut schemas: Vec<ModelSchema> = models
         .iter()
         .filter_map(|model| ModelSchema::new(model, models))
@@ -877,7 +889,10 @@ pub fn schemas_of(models: &[ModelDef]) -> HashMap<String, std::sync::Arc<ModelSc
     }
     schemas
         .into_iter()
-        .map(|schema| (schema.name.clone(), std::sync::Arc::new(schema)))
+        .map(|mut schema| {
+            schema.scope = scope_of(&schema.name);
+            (schema.name.clone(), std::sync::Arc::new(schema))
+        })
         .collect()
 }
 

@@ -30,6 +30,22 @@
           "s_value": "",
           "description": "The line under the login headline. Leave blank for \"Sign in to pick up where you left off.\"",
           "long_description": "Shown on the login page under the headline. An organization can set its own."
+        },
+        {
+          "id": "branding_logo",
+          "label": "Application logo",
+          "s_key": "branding.logo",
+          "s_value": "",
+          "description": "The logo shown in the sidebar and on the sign-in page. Leave blank for the Aether logo.",
+          "long_description": "An image address: a path on this server such as /logo.svg, or a full https:// address. Square images up to about 256 pixels work best; SVG and PNG are fine. An organization can set its own."
+        },
+        {
+          "id": "branding_favicon",
+          "label": "Favicon",
+          "s_key": "branding.favicon",
+          "s_value": "",
+          "description": "The small icon in the browser tab. Leave blank for the Aether icon.",
+          "long_description": "An image address: a path on this server such as /favicon.svg, or a full https:// address. SVG, PNG or ICO. An organization can set its own."
         }
       ]
     }

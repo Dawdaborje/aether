@@ -92,6 +92,9 @@ pub enum Op {
         field: String,
         surql_type: String,
         comment: String,
+        /// A required field added over existing records: what they get. SurrealDB 4 refuses the definition
+        /// unless it says what the rows hold now (`MIGRATE EXISTING ROWS`).
+        fill: Option<Value>,
     },
     DefineIndex {
         table: String,
@@ -231,12 +234,14 @@ fn define_field(
     name: &str,
     kind: FieldType,
     required: bool,
+    fill: Option<Value>,
 ) -> Op {
     Op::DefineField {
         table: table.to_string(),
         field: id.to_string(),
         surql_type: surql_type(kind, required),
         comment: format!("{model}.{name}"),
+        fill,
     }
 }
 
@@ -337,6 +342,10 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
             }
         }
         if redefine && field.kind.has_column() {
+            let fill = match &backfill {
+                Some(Op::Backfill { default, .. }) => Some(default.clone()),
+                _ => None,
+            };
             ops.push(define_field(
                 &table,
                 &model,
@@ -344,6 +353,7 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
                 name,
                 field.kind,
                 now.required,
+                fill,
             ));
         }
         ops.extend(backfill);
@@ -392,6 +402,7 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
                         &before.name,
                         before.kind,
                         false,
+                        None,
                     ));
                 }
                 if before.index.is_some() {
@@ -539,8 +550,13 @@ fn statements(plan: &Plan) -> Vec<String> {
             Op::CreateTable { table, comment } => {
                 format!("DEFINE TABLE IF NOT EXISTS {table} SCHEMAFULL COMMENT '{comment}'")
             }
-            Op::DefineField { table, field, surql_type, comment } => {
-                format!("DEFINE FIELD OVERWRITE {field} ON TABLE {table} TYPE {surql_type} COMMENT '{comment}'")
+            Op::DefineField { table, field, surql_type, comment, fill } => {
+                let migrate = fill
+                    .as_ref()
+                    .and_then(|value| serde_json::to_string(value).ok())
+                    .map(|literal| format!(" MIGRATE EXISTING ROWS AS v USING $value ?? {literal} FALLBACK {literal}"))
+                    .unwrap_or_default();
+                format!("DEFINE FIELD OVERWRITE {field} ON TABLE {table} TYPE {surql_type}{migrate} COMMENT '{comment}'")
             }
             Op::DefineIndex { table, field, unique } => format!(
                 "DEFINE INDEX OVERWRITE ix_{field} ON TABLE {table} FIELDS {field}{}",

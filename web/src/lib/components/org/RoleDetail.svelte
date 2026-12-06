@@ -5,6 +5,7 @@
 	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import type { Pathname } from '$app/types';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -13,6 +14,7 @@
 	import * as Field from '$lib/components/ui/field/index.js';
 	import { Input } from '$lib/components/ui/input';
 	import { authSession } from '$lib/auth/session.svelte';
+	import { companyStore } from '$lib/company/companyStore.svelte';
 	import {
 		deleteOrganizationRole,
 		fetchOrganizationMembers,
@@ -35,7 +37,7 @@
 	}: {
 		db: string;
 		roleName: string;
-		listHref: string;
+		listHref: Pathname;
 	} = $props();
 
 	const client = useQueryClient();
@@ -94,6 +96,12 @@
 				.includes(needle);
 		})
 	);
+
+	/** The company a scope (`<plugin>.<scope>:<key>`) names, by the key of its id. */
+	const companyName = (scope: string) =>
+		companyStore.companies.find(
+			(company) => scope.endsWith(`:${company.id.includes(':') ? company.id.slice(company.id.indexOf(':') + 1) : company.id}`)
+		)?.name ?? scope;
 
 	async function reload() {
 		error = null;
@@ -308,6 +316,24 @@
 				</ul>
 			{/if}
 		</section>
+
+		{#if (role.scoped_holders ?? []).length > 0}
+			<section class="space-y-3">
+				<h2 class="text-base font-medium tracking-tight">Holders in one company</h2>
+				<p class="text-sm text-muted-foreground">
+					These people hold the role only while they work in the company shown. Change it on the
+					member's page.
+				</p>
+				<ul class="divide-y divide-border rounded-md border border-border">
+					{#each role.scoped_holders ?? [] as holder (holder.user_id + holder.scope)}
+						<li class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+							<span class="font-medium">{holder.display_name}</span>
+							<span class="text-muted-foreground">in {companyName(holder.scope)}</span>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 
 		{#if canGrantThis}
 			<section class="max-w-xl space-y-3">

@@ -119,7 +119,7 @@
 			void goto(resolve(`/roles/${id}`));
 			return;
 		}
-		void goto(resolve(`/desk/organizations/${encodeURIComponent(db)}/roles/${id}`));
+		void goto(resolve(`/system-administration/organizations/${encodeURIComponent(db)}/roles/${id}`));
 	}
 
 	async function createRole() {

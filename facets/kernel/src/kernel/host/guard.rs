@@ -18,27 +18,72 @@ use crate::data_model::{Decision, Operation};
 
 /// A function named `rule_var_<name>` answers the variable `$<plugin>.<name>` for the caller.
 pub const VARIABLE_PREFIX: &str = "rule_var_";
+/// A plugin that provides a scope `name` answers `rule_scope_<name>_allowed` (the keys the caller may see) and
+/// `rule_scope_<name>_current` (the key their new records get). Like `rule_var_*`, they run without rules.
+pub const SCOPE_PREFIX: &str = "rule_scope_";
+/// The hidden column holding the scope key a record of a scoped model was made in.
+pub const SCOPE_COLUMN: &str = "_scope";
 
-/// The caller's roles in this organization, read once per call. Visitors and the kernel hold none.
+/// The caller's roles in this organization, read once per call: the ones they hold everywhere, plus the ones given
+/// for a scope (`<plugin>.<scope>:<key>`) that is the scope they are working in now, as that scope's provider says.
+/// Visitors and the kernel hold none.
 pub async fn roles(ctx: &PluginHostContext) -> Result<&Vec<String>, HostError> {
     ctx.roles_cache
         .get_or_try_init(|| async {
             match ctx.audit.actor.id() {
                 Some(user) if ctx.audit.actor.kind() == "user" => {
-                    if let Some(services) = ctx.services.as_ref() {
+                    let mut names = if let Some(services) = ctx.services.as_ref() {
                         crate::roles::roles_of_cached(&services.cache, &ctx.database, &ctx.db, user)
                             .await
-                            .map_err(HostError::Db)
+                            .map_err(HostError::Db)?
                     } else {
                         crate::roles::roles_of(&ctx.db, user)
                             .await
-                            .map_err(HostError::Db)
+                            .map_err(HostError::Db)?
+                    };
+                    // A provider answering which scope the caller works in must not need that scope to run.
+                    if !ctx.bypass_rules {
+                        names.extend(scoped_roles(ctx, user).await?);
+                        names.sort();
+                        names.dedup();
                     }
+                    Ok(names)
                 }
                 _ => Ok(Vec::new()),
             }
         })
         .await
+}
+
+/// The roles `user` holds for the scopes they are working in now.
+async fn scoped_roles(ctx: &PluginHostContext, user: &str) -> Result<Vec<String>, HostError> {
+    let grants = match ctx.services.as_ref() {
+        Some(services) => crate::roles::scoped_grants_cached(&services.cache, &ctx.database, &ctx.db, user).await,
+        None => crate::roles::scoped_grants(&ctx.db, user).await,
+    }
+    .map_err(HostError::Db)?;
+    let mut working: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    let mut held = Vec::new();
+    for (role, scope) in grants {
+        let Some((spec, key)) = crate::roles::split_scope(&scope) else {
+            continue;
+        };
+        if !working.contains_key(spec) {
+            // A provider that cannot say (not set up, no caller) means the scoped roles do not count.
+            let now = match current_scope(ctx, spec).await {
+                Ok(now) => now,
+                Err(error) => {
+                    log::warn!("{}: roles for scope `{spec}`: {error}", ctx.database);
+                    None
+                }
+            };
+            working.insert(spec.to_string(), now);
+        }
+        if working.get(spec).and_then(|now| now.as_deref()) == Some(key) {
+            held.push(role);
+        }
+    }
+    Ok(held)
 }
 
 /// The `via:` markers a call trail earns: `via:<plugin>` for each other plugin whose function led to this
@@ -112,21 +157,30 @@ async fn variable(ctx: &PluginHostContext, name: &str) -> Result<JsonValue, Host
         Some((plugin, short)) => (plugin.to_string(), short.to_string()),
         None => (ctx.plugin_name.clone(), name.to_string()),
     };
-    let key = format!("{plugin}.{short}");
-    if let Some(cached) = ctx.rule_cache.get(&key) {
+    ask(ctx, &plugin, &format!("{VARIABLE_PREFIX}{short}"), &format!("{plugin}.{short}"), false).await
+}
+
+/// The answer of `plugin`'s function `function` for the caller, worked out once per request under `key`. Unless
+/// `declared_by_owner`, the plugin must be this one or one of its dependencies. A model's scope is named by the
+/// plugin that owns the model, which a plugin reading the model need not depend on.
+async fn ask(
+    ctx: &PluginHostContext,
+    plugin: &str,
+    function: &str,
+    key: &str,
+    declared_by_owner: bool,
+) -> Result<JsonValue, HostError> {
+    if let Some(cached) = ctx.rule_cache.get(key) {
         return Ok(cached);
     }
-    if plugin != ctx.plugin_name
-        && !ctx
-            .dependencies
-            .iter()
-            .any(|dependency| dependency == &plugin)
+    if !declared_by_owner
+        && plugin != ctx.plugin_name
+        && !ctx.dependencies.iter().any(|dependency| dependency == plugin)
     {
         return Err(HostError::Message(format!(
-            "a rule uses `${key}`, but `{plugin}` is not one of this plugin's dependencies"
+            "`{key}` is answered by `{plugin}`, which is not one of this plugin's dependencies"
         )));
     }
-    let function = format!("{VARIABLE_PREFIX}{short}");
     let target = format!("{plugin}.{function}");
     if ctx.call_trail.len() >= super::plugin_call::MAX_DEPTH {
         return Err(HostError::Message(
@@ -140,10 +194,63 @@ async fn variable(ctx: &PluginHostContext, name: &str) -> Result<JsonValue, Host
     let mut trail = ctx.call_trail.clone();
     trail.push(target);
     let value = caller
-        .call(&plugin, &function, serde_json::json!({}), trail)
+        .call(plugin, function, serde_json::json!({}), trail)
         .await?;
-    ctx.rule_cache.set(&key, value.clone());
+    ctx.rule_cache.set(key, value.clone());
     Ok(value)
+}
+
+/// What the plugin that provides `scope` (`<plugin>.<name>`) answers for the caller: `allowed` or `current`.
+async fn scope_answer(ctx: &PluginHostContext, scope: &str, what: &str) -> Result<JsonValue, HostError> {
+    let (plugin, name) = scope
+        .split_once('.')
+        .ok_or_else(|| HostError::Message(format!("`{scope}` is not `<plugin>.<scope>`")))?;
+    ask(ctx, plugin, &format!("{SCOPE_PREFIX}{name}_{what}"), &format!("scope.{scope}.{what}"), true).await
+}
+
+/// The key new records of a model kept in `scope` get: the caller's current one. `None` when the provider has none
+/// (not set up, or the caller has no scope), and the record is then left unmarked, which every scope sees.
+pub async fn current_scope(ctx: &PluginHostContext, scope: &str) -> Result<Option<String>, HostError> {
+    Ok(match scope_answer(ctx, scope, "current").await? {
+        JsonValue::String(key) if !key.is_empty() => Some(key),
+        _ => None,
+    })
+}
+
+/// The key records made before their model was scoped belong to, when the provider names one.
+pub async fn default_scope(ctx: &PluginHostContext, scope: &str) -> Result<Option<String>, HostError> {
+    Ok(match scope_answer(ctx, scope, "default").await? {
+        JsonValue::String(key) if !key.is_empty() => Some(key),
+        _ => None,
+    })
+}
+
+/// The condition keeping a scoped model's records to the scopes the caller may see: those made in one of their
+/// scopes, or made before the model was scoped (unmarked). Empty for a model that is not scoped, or a caller the
+/// rules do not hold, and when the provider has no list to give (it is not set up).
+async fn scope_condition(
+    ctx: &PluginHostContext,
+    grant: &ModelGrant,
+    prefix: &str,
+) -> Result<Scope, HostError> {
+    let open = Scope { sql: String::new(), binds: Vec::new() };
+    let Some(scope) = grant.schema.as_ref().and_then(|schema| schema.scope.as_deref()) else {
+        return Ok(open);
+    };
+    // Records from before the model was scoped are claimed once (the column exists from here on).
+    super::db::ensure_scope_column(ctx, &grant.table, scope).await?;
+    if exempt(ctx).await? {
+        return Ok(open);
+    }
+    let allowed = scope_answer(ctx, scope, "allowed").await?;
+    if !allowed.is_array() {
+        return Ok(open);
+    }
+    let name = format!("{prefix}sc");
+    Ok(Scope {
+        sql: format!("(`{SCOPE_COLUMN}` IS NONE OR `{SCOPE_COLUMN}` IN ${name})"),
+        binds: vec![(name, allowed)],
+    })
 }
 
 /// The rules of `grant`'s model with the record access an administrator gave the caller's custom roles added.
@@ -227,20 +334,29 @@ pub async fn scope(
     op: Operation,
     prefix: &str,
 ) -> Result<Option<Scope>, HostError> {
-    match decide(ctx, grant, op).await? {
-        Decision::Deny => Ok(None),
-        Decision::Open => Ok(Some(Scope {
+    let rules = match decide(ctx, grant, op).await? {
+        Decision::Deny => return Ok(None),
+        Decision::Open => Scope {
             sql: String::new(),
             binds: Vec::new(),
-        })),
+        },
         Decision::Only(filter) => {
             let Compiled { sql, binds } = match &grant.schema {
                 Some(schema) => compile_filter(&filter, schema.as_ref(), prefix)?,
                 None => compile_filter(&filter, &Unchecked, prefix)?,
             };
-            Ok(Some(Scope { sql, binds }))
+            Scope { sql, binds }
         }
-    }
+    };
+    let provided = scope_condition(ctx, grant, prefix).await?;
+    Ok(Some(match (rules.sql.is_empty(), provided.sql.is_empty()) {
+        (_, true) => rules,
+        (true, false) => provided,
+        (false, false) => Scope {
+            sql: format!("({}) AND ({})", rules.sql, provided.sql),
+            binds: rules.binds.into_iter().chain(provided.binds).collect(),
+        },
+    }))
 }
 
 /// What the workflow of `grant`'s model allows the caller to do when a write sets the workflow

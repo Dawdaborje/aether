@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { navigating, page } from '$app/state';
 	import AppShell from '$lib/components/layout/AppShell.svelte';
+	import CompanySwitcherModal from '$lib/components/layout/CompanySwitcherModal.svelte';
 	import BootstrapLoading from '$lib/components/errors/BootstrapLoading.svelte';
 	import ServerUnavailable from '$lib/components/errors/ServerUnavailable.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
@@ -155,6 +156,7 @@
 			{@render children()}
 		</AppShell>
 		{#if authSession.isUser}
+			<CompanySwitcherModal />
 			<!-- Outside every layout: shows when no layout's manual button can be seen. -->
 			<ManualFab />
 			<ManualPanel />

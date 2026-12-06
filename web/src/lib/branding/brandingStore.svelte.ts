@@ -5,6 +5,8 @@ interface BrandingBody {
 	app_name?: string;
 	login_headline?: string;
 	login_subtitle?: string;
+	logo_url?: string | null;
+	favicon_url?: string | null;
 	development_mode?: boolean;
 }
 
@@ -27,6 +29,9 @@ class BrandingStore {
 	/** Login page text (General settings → Login headline / subtitle). */
 	loginHeadline = $state(DEFAULT_LOGIN_HEADLINE);
 	loginSubtitle = $state(DEFAULT_LOGIN_SUBTITLE);
+	/** The application's logo and favicon (General settings), or an empty string for the Aether ones. */
+	logoUrl = $state('');
+	faviconUrl = $state('');
 	/** The server runs with `is_development_mode = true`: not a production setup. */
 	developmentMode = $state(false);
 
@@ -44,6 +49,8 @@ class BrandingStore {
 			this.appName = name || DEFAULT_APP_NAME;
 			this.loginHeadline = body.login_headline?.trim() || DEFAULT_LOGIN_HEADLINE;
 			this.loginSubtitle = body.login_subtitle?.trim() || DEFAULT_LOGIN_SUBTITLE;
+			this.logoUrl = body.logo_url?.trim() || '';
+			this.faviconUrl = body.favicon_url?.trim() || '';
 			this.developmentMode = body.development_mode === true;
 		} catch {
 			// Keep what is shown: a missing name must never break the page.

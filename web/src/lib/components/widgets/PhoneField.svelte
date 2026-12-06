@@ -103,7 +103,7 @@
 						sublabel: typeof row.code === 'string' ? row.code : undefined
 					} satisfies SearchPickerItem;
 				})
-				.filter((item): item is SearchPickerItem => item !== null);
+				.filter((item) => item !== null);
 			items = nextItems;
 			prefixes = nextPrefixes;
 		});

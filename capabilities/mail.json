@@ -7,6 +7,16 @@
       "code": "thread",
       "name": "Mail token of a record",
       "description": "Get the token and the Reply-To address that make replies land in a record's chatter (mail::thread). Needs read access to the record."
+    },
+    {
+      "code": "reply",
+      "name": "Reply by email on a record",
+      "description": "Send an email whose Reply-To brings the answer back into a record's chatter (mail::reply). Needs read access to the record and the email bridge."
+    },
+    {
+      "code": "unmatched",
+      "name": "Read the unmatched mail queue",
+      "description": "List inbound messages that matched no route (mail::unmatched). Administrators of the plugin's organization decide who may hold it."
     }
   ]
 }

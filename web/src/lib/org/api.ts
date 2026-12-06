@@ -7,6 +7,9 @@ export interface OrganizationProfile {
 	/** The organization's contact address; older organizations may not have one yet. */
 	email?: string | null;
 	logo_url?: string | null;
+	/** ISO 3166-1 alpha-2 country and ISO 4217 currency; older organizations may not have them yet. */
+	country?: string | null;
+	currency?: string | null;
 	owner_user_id?: string | null;
 	owner_login?: string | null;
 	member_count: number;
@@ -54,6 +57,8 @@ export interface OrgRole {
 	description?: string | null;
 	is_system: boolean;
 	holders: OrgRoleHolder[];
+	/** Who holds it for one company only (`<plugin>.<scope>:<key>`). */
+	scoped_holders?: (OrgRoleHolder & { scope: string })[];
 	/** The plugin the role belongs to (the part of its name before the dot), when it has one. */
 	plugin?: string | null;
 	plugin_label?: string | null;
@@ -107,7 +112,7 @@ export async function fetchOrganization(db: string): Promise<OrganizationProfile
 
 export async function updateOrganization(
 	db: string,
-	input: { name?: string; email?: string; description?: string; set?: string[] }
+	input: { name?: string; email?: string; country?: string; currency?: string; description?: string; set?: string[] }
 ): Promise<OrganizationProfile> {
 	const res = await apiFetch(`/api/ui/organizations/${encodeURIComponent(db)}`, {
 		method: 'PATCH',
@@ -237,12 +242,15 @@ export async function deleteOrganizationRole(db: string, role: string): Promise<
 	}
 }
 
+/** What an invite carries for the plugins that act on `aether.member_added` (the companies to give access to). */
+export type InviteExtra = { companies?: string[] };
+
 export async function addOrganizationMember(
 	db: string,
 	member:
 		| { mode: 'new'; username: string; email: string; password: string }
-		| { mode: 'existing'; login: string }
-		| { mode: 'invite'; email: string; username?: string }
+		| { mode: 'existing'; login: string; extra?: InviteExtra }
+		| { mode: 'invite'; email: string; username?: string; extra?: InviteExtra }
 ): Promise<OrgMember[] | InviteMemberResult> {
 	const res = await apiFetch(`/api/ui/organizations/${encodeURIComponent(db)}/members`, {
 		method: 'POST',
@@ -267,12 +275,13 @@ export async function addOrganizationMember(
 
 export async function inviteOrganizationMember(
 	db: string,
-	input: { email: string; username?: string }
+	input: { email: string; username?: string; extra?: InviteExtra }
 ): Promise<InviteMemberResult> {
 	return (await addOrganizationMember(db, {
 		mode: 'invite',
 		email: input.email,
-		username: input.username
+		username: input.username,
+		extra: input.extra
 	})) as InviteMemberResult;
 }
 
@@ -355,13 +364,34 @@ export async function sendMemberPasswordReset(
 	return (await res.json()) as PasswordResetResult;
 }
 
-export async function grantMemberRole(db: string, userId: string, role: string): Promise<void> {
+/** A role given for one scope only (`<plugin>.<scope>:<key>`, for example one company). */
+export interface ScopedRole {
+	role: string;
+	scope: string;
+}
+
+export async function fetchScopedRoles(db: string, userId: string): Promise<ScopedRole[]> {
+	const res = await apiFetch(
+		`/api/ui/organizations/${encodeURIComponent(db)}/members/${encodeURIComponent(userId)}/scoped-roles`
+	);
+	if (!res.ok) {
+		throw new Error(await readError(res, `Roles could not be loaded (${res.status}).`));
+	}
+	return ((await res.json()) as { grants: ScopedRole[] }).grants ?? [];
+}
+
+export async function grantMemberRole(
+	db: string,
+	userId: string,
+	role: string,
+	scope?: string
+): Promise<void> {
 	const res = await apiFetch(
 		`/api/ui/organizations/${encodeURIComponent(db)}/members/${encodeURIComponent(userId)}/roles`,
 		{
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ role })
+			body: JSON.stringify(scope ? { role, scope } : { role })
 		}
 	);
 	if (!res.ok) {
@@ -369,9 +399,14 @@ export async function grantMemberRole(db: string, userId: string, role: string):
 	}
 }
 
-export async function revokeMemberRole(db: string, userId: string, role: string): Promise<void> {
+export async function revokeMemberRole(
+	db: string,
+	userId: string,
+	role: string,
+	scope?: string
+): Promise<void> {
 	const res = await apiFetch(
-		`/api/ui/organizations/${encodeURIComponent(db)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(role)}`,
+		`/api/ui/organizations/${encodeURIComponent(db)}/members/${encodeURIComponent(userId)}/roles/${encodeURIComponent(role)}${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`,
 		{ method: 'DELETE' }
 	);
 	if (!res.ok) {

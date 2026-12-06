@@ -7,7 +7,7 @@ order: 220
 ---
 # Inbound mail
 
-**Status: mostly built.** Built: the intake (`POST /api/mail/<org>/<provider>` with the generic and Postmark providers, the organization's secret, limits, duplicates, set-aside mail), `[[mail_routes]]` with plus-tags, reply tokens that put answers into a record's chatter, the administrator's unmatched queue, and `mail::thread` for plugins. Not built: `mail::reply`, `mail::unmatched` for plugins and a personal-mailbox bridge. `atrium_mail` uses what is built. Choices are marked *Decide* in the last section.
+**Status: mostly built.** Built: the intake (`POST /api/mail/<org>/<provider>` with the generic and Postmark providers, the organization's secret, limits, duplicates, set-aside mail), `[[mail_routes]]` with plus-tags, reply tokens that put answers into a record's chatter, the administrator's unmatched queue, and `mail::thread`, `mail::reply` and `mail::unmatched` for plugins. Not built: `mail::routes`, `mail::assign` for plugins and a personal-mailbox bridge. `atrium_mail` uses what is built. Choices are marked *Decide* in the last section.
 
 The kernel sends mail (`communication::send`, [Communication](communication.md)); it never receives it. Support
 tickets, leads and replies on a record all start as an email somewhere. This page turns mail into records and
@@ -72,8 +72,9 @@ service role, which is declared in the plugin and visible to administrators.
 | Command | Capability | Does |
 |---|---|---|
 | `mail::routes` | `mail::manage` | list the aliases a plugin declares and their state |
-| `mail::reply { record, body, as }` | `mail::send` | send a reply that keeps the thread headers and record token |
-| `mail::unmatched` / `mail::assign` | `mail::manage` | the unmatched queue and a manual routing |
+| `mail::reply { model, record, to, subject, body, alias }` | `mail::reply` (built) | queue an email whose `Reply-To` is the record's address (`<alias>+<token>@<mail.inbound.domain>`), so the answer lands in its chatter; needs read access to the record and `mail.inbound.domain`; `{ sent }`. Thread headers other than `Reply-To` are not set |
+| `mail::unmatched { limit? }` | `mail::unmatched` (built) | the unmatched queue, newest first: `{ messages: [{ key, message_id, sender, subject, reason, received_at, preview }] }` |
+| `mail::assign` | `mail::manage` (not built) | a manual routing; today an administrator does it in the desk |
 
 Outbound replies reuse `communication::send`; this page only adds the thread headers.
 

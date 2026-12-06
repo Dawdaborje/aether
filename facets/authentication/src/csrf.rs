@@ -134,6 +134,19 @@ pub fn is_token_request(path: &str, headers: &HeaderMap, jar: &CookieJar) -> boo
     endpoint && !session && aether_core::access::api_token::bearer(headers).is_some()
 }
 
+/// Whether a request is the native app's call to the Nexus API (`/api/nexus/v1/`). Those endpoints authenticate with
+/// their own codes, bearer tokens and device proofs and ignore cookies (NXS-SEC-05), so there is nothing a forged
+/// cross-site request could ride on and the cookie checks (which an app cannot meet) do not apply.
+///
+/// Two things stay checked in full: `/auth/authorize`, which **is** the browser's cookie-signed-in step, and any
+/// request that carries a session cookie, which is the browser's whatever else it sends.
+pub fn is_nexus_request(path: &str, jar: &CookieJar) -> bool {
+    let session = jar
+        .get(aether_core::access::identity::SESSION_COOKIE)
+        .is_some_and(|cookie| !cookie.value().is_empty());
+    path.starts_with("/api/nexus/v1/") && path != "/api/nexus/v1/auth/authorize" && !session
+}
+
 /// **A route under these prefixes must never accept the session cookie**: they skip the CSRF checks
 /// because they authenticate with a signature or token of their own. Adding cookie sign-in to one of them
 /// would make it forgeable from another site.
@@ -272,6 +285,7 @@ pub async fn csrf_protect(
     if api
         && is_unsafe_method(&method)
         && !is_token_request(&path, request.headers(), &jar)
+        && !is_nexus_request(&path, &jar)
         && !is_inbound_hook(&path)
     {
         let peer = request
@@ -380,6 +394,23 @@ mod tests {
         ));
         // An empty session cookie is no session.
         assert!(is_token_request("/api/v1/crm/lead", &token, &jar_with("aether_session=")));
+    }
+
+    #[test]
+    fn the_nexus_api_skips_the_cookie_checks_except_where_the_browser_signs_in() {
+        let jar_with = |cookie: &str| CookieJar::from_headers(&headers(&[("cookie", cookie)]));
+        let none = CookieJar::from_headers(&HeaderMap::new());
+        for path in ["/api/nexus/v1/auth/token", "/api/nexus/v1/auth/revoke", "/api/nexus/v1/devices/abc"] {
+            assert!(is_nexus_request(path, &none), "{path}");
+            assert!(is_nexus_request(path, &jar_with("aether_session=")), "an empty cookie is no session: {path}");
+            assert!(!is_nexus_request(path, &jar_with("aether_session=abc")), "a browser session is checked in full: {path}");
+        }
+        // The step that reads the browser's session keeps every check.
+        assert!(!is_nexus_request("/api/nexus/v1/auth/authorize", &none));
+        // Nothing else gains the exemption by looking similar.
+        for path in ["/api/nexus/v2/auth/token", "/api/nexus/v1", "/api/nexusx/v1/auth/token", "/api/ui/nexus/v1/x", "/api/auth/logout"] {
+            assert!(!is_nexus_request(path, &none), "{path}");
+        }
     }
 
     #[test]

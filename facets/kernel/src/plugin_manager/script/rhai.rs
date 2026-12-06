@@ -363,9 +363,12 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     engine.register_static_module("exports", exports.into());
     let mut mail = Module::new();
     let h = host.clone();
-    mail.set_native_fn("thread", move |request: Map| {
-        h.data("mail::thread", to_json(&Dynamic::from_map(request))?)
-    });
+    for name in ["thread", "reply", "unmatched"] {
+        let h = h.clone();
+        mail.set_native_fn(name, move |request: Map| {
+            h.data(&format!("mail::{name}"), to_json(&Dynamic::from_map(request))?)
+        });
+    }
     engine.register_static_module("mail", mail.into());
 
     let mut history = Module::new();
@@ -741,6 +744,13 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     org.set_native_fn("create_member", move |request: Map| {
         let payload = to_json(&Dynamic::from_map(request))?;
         h.data("org::create_member", payload)
+    });
+    let h = host.clone();
+    org.set_native_fn("plugins", move || h.data("org::plugins", Value::Null));
+    let h = host.clone();
+    org.set_native_fn("scoped_role", move |request: Map| {
+        let payload = to_json(&Dynamic::from_map(request))?;
+        h.data("org::scoped_role", payload)
     });
     let h = host.clone();
     org.set_native_fn("invite", move |request: Map| {

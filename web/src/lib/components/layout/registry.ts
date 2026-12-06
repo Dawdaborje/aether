@@ -4,6 +4,7 @@ import CustomNavbarLayout from './custom/customNavbarLayout.svelte';
 import DefaultLayout from './default/defaultLayout.svelte';
 import NavbarLayout from './navbar/navbarLayout.svelte';
 import DeskLayout from './desk/deskLayout.svelte';
+import AdministrationLayout from './administration/administrationLayout.svelte';
 
 type LayoutComponent = Component<{ children: Snippet }>;
 
@@ -15,6 +16,7 @@ type LayoutComponent = Component<{ children: Snippet }>;
 export const layoutRegistry: Record<string, LayoutComponent> = {
 	default: DefaultLayout as LayoutComponent,
 	desk: DeskLayout as LayoutComponent,
+	'system-administration': AdministrationLayout as LayoutComponent,
 	navbar: NavbarLayout as LayoutComponent,
 	custom: CustomNavbarLayout as LayoutComponent,
 	bare: BareLayout as LayoutComponent

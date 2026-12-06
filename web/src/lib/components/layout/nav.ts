@@ -18,8 +18,7 @@ export function builtInNav(
 	canManageUsers = false,
 	canManageOrg = false,
 	isOrgDeveloper = false,
-	canManageRoles = false,
-	pluginLinks: NavItem[] = []
+	canManageRoles = false
 ): ThemeNav {
 	return {
 		header: 'Aether',
@@ -28,8 +27,7 @@ export function builtInNav(
 			canManageUsers,
 			canManageOrg,
 			isOrgDeveloper,
-			canManageRoles,
-			pluginLinks
+			canManageRoles
 		)
 	};
 }
@@ -40,13 +38,16 @@ export function manageNavItems(
 	canManageUsers = false,
 	canManageOrg = false,
 	isOrgDeveloper = false,
-	canManageRoles = false,
-	pluginLinks: NavItem[] = []
+	canManageRoles = false
 ): NavItem[] {
-	return [
-		...baseManageItems(isDeveloper, canManageUsers, canManageOrg, isOrgDeveloper, canManageRoles),
-		...pluginLinks
-	];
+	const items = baseManageItems(
+		isDeveloper,
+		canManageUsers,
+		canManageOrg,
+		isOrgDeveloper,
+		canManageRoles
+	);
+	return items;
 }
 
 /** Plugin `[app] nav = true` entries as nav items (Companies, Parties, …). */
@@ -68,7 +69,7 @@ function baseManageItems(
 	const items: NavItem[] = isDeveloper
 		? [
 				{ label: 'Desk', href: '/desk', icon: 'wrench' },
-				{ label: 'Organizations', href: '/desk/organizations', icon: 'building-2' },
+				{ label: 'Administration', href: '/system-administration', icon: 'building-2' },
 				{ label: 'Apps', href: '/desk/apps', icon: 'layout-grid' },
 				{ label: 'Schedules', href: '/desk/schedules', icon: 'clock' },
 				{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
@@ -101,11 +102,12 @@ export const deskNav: ThemeNav = {
 	header: 'Aether',
 	items: [
 		{ label: 'Apps', href: '/desk/apps', icon: 'layout-grid' },
+		{ label: 'Plugins', href: '/desk/plugins', icon: 'puzzle' },
+		{ label: 'Plugin activity', href: '/desk/plugin-activity', icon: 'history' },
 		{ label: 'Bridges', href: '/desk/bridges', icon: 'plug' },
 		{ label: 'Schedules', href: '/desk/schedules', icon: 'clock' },
 		{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
 		{ label: 'System health', href: '/desk/health', icon: 'heart-pulse' },
-		{ label: 'Organizations', href: '/desk/organizations', icon: 'building-2' },
 		{ label: 'Developer tools', href: '/desk/studio', icon: 'wrench' }
 	]
 };
@@ -234,21 +236,29 @@ export function collapseDeskLinks(items: NavItem[]): NavItem[] {
 }
 
 /**
- * On a single-organization installation the organization itself is never shown: the Organizations
- * entry becomes direct links to its pages (Company, Plugins, Audit log, Plugin activity).
+ * System administration (`/system-administration`): the organization and its people, apart from the
+ * developer desk. On a single-organization installation the organization is never shown as a list: its
+ * pages are direct links. Each link appears only for who may open it (the access rules are in
+ * `routes/(app)/(system)/+layout.svelte`).
  */
-export function singleOrgNav(items: NavItem[], orgDb: string | null): NavItem[] {
-	const org = orgDb ? `/desk/organizations/${encodeURIComponent(orgDb)}` : null;
-	return items.flatMap((item) => {
-		if (item.href === '/desk/organizations') {
-			if (!org) return [];
-			return [
-				{ label: 'Organization', href: `${org}/overview`, icon: 'building-2' },
-				{ label: 'Plugins', href: `${org}/plugins`, icon: 'puzzle' },
-				{ label: 'Audit log', href: `${org}/audit`, icon: 'clipboard-list' },
-				{ label: 'Plugin activity', href: `${org}/plugin-activity`, icon: 'history' }
-			];
-		}
-		return [item];
-	});
+export function adminNav(
+	orgDb: string | null,
+	can: { developer: boolean; users: boolean; roles: boolean },
+	pluginLinks: NavItem[] = []
+): ThemeNav {
+	const header = 'System administration';
+	if (!orgDb) {
+		const list: NavItem[] = can.developer
+			? [{ label: 'Organizations', href: '/system-administration/organizations', icon: 'building-2' }]
+			: [];
+		return { header, items: [...list, ...pluginLinks] };
+	}
+	const org = `/system-administration/organizations/${encodeURIComponent(orgDb)}`;
+	const items: NavItem[] = [];
+	if (can.developer) items.push({ label: 'Organization', href: `${org}/overview`, icon: 'building-2' });
+	if (can.developer && can.users) items.push({ label: 'Users', href: `${org}/members`, icon: 'users' });
+	if (can.developer && can.roles) items.push({ label: 'Roles', href: `${org}/roles`, icon: 'shield' });
+	if (can.developer) items.push({ label: 'Audit log', href: `${org}/audit`, icon: 'clipboard-list' });
+	// What plugins provide (HR configuration, parties, …): once the Modules page, now the sidebar.
+	return { header, items: [...items, ...pluginLinks] };
 }

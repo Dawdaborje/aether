@@ -59,7 +59,7 @@ pub const BLOCK_TYPES: &[&str] = &[
 const WHEN: &[&str] = &["user", "developer", "manager", "admin"];
 const BREAKPOINTS: &[&str] = &["sm", "md", "lg", "xl"];
 const TONES: &[&str] = &["default", "muted", "primary", "inverted"];
-const NAV_SOURCES: &[&str] = &["theme", "desk", "manage", "footer"];
+const NAV_SOURCES: &[&str] = &["theme", "desk", "system-administration", "manage", "footer"];
 const ORIENTATIONS: &[&str] = &["horizontal", "vertical"];
 /// How `nav` and `app-menu` draw their items.
 /// How the `home-menu` opens: a side panel, a dropdown under the button, a full-width launcher or a narrow drawer.

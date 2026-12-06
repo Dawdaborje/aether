@@ -16,7 +16,7 @@ use serde_json::json;
 use aether_core::access::audit::Actor;
 use aether_core::access::identity::{IdentityError, identify, with_retry_after};
 use aether_core::company_context::{self, CompanyContextError};
-use aether_core::plugin_manager::installed;
+use aether_core::plugin_manager::api::{working_choices, working_provider};
 use aether_core::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -82,18 +82,6 @@ async fn require_org_user(
     })
 }
 
-async fn company_plugin_installed(state: &AppState, org_db: &str) -> bool {
-    let Ok(org) = state.org(org_db).await else {
-        return false;
-    };
-    match installed::list_cached(&state.cache, org_db, &org).await {
-        Ok(rows) => rows
-            .iter()
-            .any(|row| row.plugin_name == "company" && row.is_enabled),
-        Err(_) => false,
-    }
-}
-
 async fn get_company(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -102,21 +90,21 @@ async fn get_company(
 ) -> Result<Json<serde_json::Value>, Response> {
     let peer_ip = peer.map(|Extension(ConnectInfo(address))| address.ip());
     let actor = require_org_user(&state, &headers, peer_ip, &uri).await?;
-    if !company_plugin_installed(&state, &actor.org_db).await {
+    let Some(choices) = working_choices(&state, &actor.org_db, &actor.user_id).await else {
         return Ok(Json(json!({
             "available": false,
             "current": null,
             "companies": [],
         })));
-    }
+    };
     let org = state.org(&actor.org_db).await.map_err(|err| {
         log::error!("company api org: {err}");
         failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     })?;
-    company_context::overview(&org, &actor.user_id)
-        .await
-        .map(Json)
-        .map_err(map_error)
+    let preferred = company_context::preferred_id(&org, &actor.user_id).await.map_err(map_error)?;
+    let current = company_context::pick(&choices, preferred.as_deref());
+    let scope = working_provider(&state, &actor.org_db).await.map(|(plugin, scope)| format!("{plugin}.{scope}"));
+    Ok(Json(company_context::overview(&choices, current.as_ref(), scope.as_deref())))
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,9 +121,9 @@ async fn put_company(
 ) -> Result<Json<serde_json::Value>, Response> {
     let peer_ip = peer.map(|Extension(ConnectInfo(address))| address.ip());
     let actor = require_org_user(&state, &headers, peer_ip, &uri).await?;
-    if !company_plugin_installed(&state, &actor.org_db).await {
+    let Some(choices) = working_choices(&state, &actor.org_db, &actor.user_id).await else {
         return Err(map_error(CompanyContextError::Unavailable));
-    }
+    };
     let id = body.id.trim();
     if id.is_empty() {
         return Err(failure(StatusCode::BAD_REQUEST, "company id is required"));
@@ -144,15 +132,8 @@ async fn put_company(
         log::error!("company api org: {err}");
         failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     })?;
-    let current = company_context::set_current(&org, &actor.user_id, id)
-        .await
-        .map_err(map_error)?;
-    let companies = company_context::list_active(&org)
-        .await
-        .map_err(map_error)?;
-    Ok(Json(json!({
-        "available": true,
-        "current": current,
-        "companies": companies,
-    })))
+    let chosen = company_context::find(&choices, id).ok_or_else(|| map_error(CompanyContextError::NotFound))?;
+    company_context::remember(&org, &actor.user_id, &chosen.id).await.map_err(map_error)?;
+    let scope = working_provider(&state, &actor.org_db).await.map(|(plugin, scope)| format!("{plugin}.{scope}"));
+    Ok(Json(company_context::overview(&choices, Some(&chosen), scope.as_deref())))
 }

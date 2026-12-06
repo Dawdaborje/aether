@@ -14,8 +14,7 @@
 				authSession.canManageUsers,
 				authSession.canManageOrg,
 				authSession.isOrgDeveloper,
-				authSession.canManageRoles,
-				pluginNavItems(appsStore.navLinks)
+				authSession.canManageRoles
 			)
 	);
 </script>

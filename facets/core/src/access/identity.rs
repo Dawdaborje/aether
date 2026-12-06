@@ -395,6 +395,56 @@ pub async fn identify_api(
     })
 }
 
+/// The caller behind a native app's access token (`/api/nexus/v1`), as the record rules see them: the person, in their
+/// organization, with no web session and no API token. The token, the device and the person being active were checked by
+/// `nexus_store::lookup_access`; this checks the person still belongs to the organization, so a removed member's app stops
+/// at once. The audit trail says which device made the call, as it does for an API token.
+pub async fn identify_nexus(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer: Option<IpAddr>,
+    org_db: &str,
+    user: &str,
+    device: &str,
+) -> Result<Identity, IdentityError> {
+    let core = state.core().await?;
+    let mut response = core
+        .query("SELECT is_super_user FROM type::record($user);")
+        .bind(("user", user.to_string()))
+        .await?
+        .check()?;
+    let owner: Vec<serde_json::Value> = response.take(0)?;
+    let is_super = owner.first().and_then(|o| o.get("is_super_user")).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    if existing_org(state, std::slice::from_ref(&org_db.to_string())).await?.is_none() || !(is_super || is_member(state, user, org_db).await?) {
+        return Err(IdentityError::InvalidToken);
+    }
+    let trusted = state.config.server.as_ref().map(|server| server.trusted_proxies.as_slice()).unwrap_or_default();
+    let ip = client_ip(headers, peer, trusted);
+    let agent = headers.get(USER_AGENT).and_then(|value| value.to_str().ok()).unwrap_or("");
+    let request_id = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+        .unwrap_or_else(new_request_id);
+    let actor = Actor::User(user.to_string());
+    Ok(Identity {
+        org_db: org_db.to_string(),
+        session: None,
+        audit: AuditContext {
+            actor: actor.clone(),
+            request_id,
+            ip: state.limits.ip_policy.apply(ip),
+            user_agent: Some(clip_user_agent(&format!("nexus:{device}; {agent}"))),
+        },
+        actor,
+        foreign_user: false,
+        client_ip: ip,
+        new_visitor_token: None,
+        rule_cache: RuleCache::default(),
+        token: None,
+    })
+}
+
 /// How long a visitor lookup, and the "seen" write that follows it, are reused.
 const VISITOR_WARM: std::time::Duration = std::time::Duration::from_secs(300);
 const VISITOR_SEEN_EVERY: std::time::Duration = std::time::Duration::from_secs(60);

@@ -7,8 +7,7 @@ order: 50
 ---
 # Audit chain: tamper-evident audit
 
-**Status: built** (sealing, checkpoints, verification, anchors, purge at a checkpoint, daily check, CLI). Not built: a
-notification when a check fails (it is logged as an error), keeping the audit key in a KMS.
+**Status: built** (sealing, checkpoints, verification, anchors, purge at a checkpoint, daily check, CLI). A failed daily check is logged as an error and sent as a notification to the organization's administrators. Not built: keeping the audit key in a KMS.
 Choices that differ from the first proposal are in the last section.
 
 The audit trail ([Access](access.md#the-audit-trail)) is written in the same transaction as the work, so a write
@@ -90,7 +89,7 @@ every chain of every organization once a day (the first time ten minutes after s
 
 ## In the desk
 
-The desk's **Audit log** page (`/desk/organizations/<db>/audit`) shows the three audit tables and the chain's
+The desk's **Audit log** page (`/system-administration/organizations/<db>/audit`) shows the three audit tables and the chain's
 state. The banner says whether the last check found the chain intact, and **Check now** runs the same verification as
 the daily one. The tables can be filtered by text, actor, plugin, operation (data access), refused or failed requests
 (calls and visits) and time range; a row opens to show its record ids, statement, address and chain number, and

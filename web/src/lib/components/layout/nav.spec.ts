@@ -2,20 +2,20 @@ import { describe, expect, it } from 'vite-plus/test';
 import type { AppTileData } from '$lib/components/apps/types';
 import {
 	activeInstalledApp,
+	adminNav,
 	appsWithNavLinks,
 	builtInNav,
 	collapseDeskLinks,
 	deskNav,
 	isMenuCurrent,
 	manageNavItems,
-	pathUnderApp,
-	singleOrgNav
+	pathUnderApp
 } from './nav';
 
 describe('builtInNav', () => {
 	it('gives developers no organization pages without the roles for them', () => {
 		const hrefs = builtInNav(true).items.map((item) => item.href);
-		expect(hrefs).not.toContain('/desk/users');
+		expect(hrefs).not.toContain('/system-administration/users');
 		expect(hrefs).not.toContain('/users');
 		expect(hrefs).not.toContain('/desk/settings');
 	});
@@ -53,7 +53,7 @@ describe('manageNavItems', () => {
 	it('lists the platform desk tools for developers', () => {
 		expect(manageNavItems(true).map((item) => item.href)).toEqual([
 			'/desk',
-			'/desk/organizations',
+			'/system-administration',
 			'/desk/apps',
 			'/desk/schedules',
 			'/desk/mantle',
@@ -96,7 +96,7 @@ describe('manageNavItems', () => {
 		const hrefs = manageNavItems(true, true, true, true, true).map((item) => item.href);
 		expect(hrefs).toEqual([
 			'/desk',
-			'/desk/organizations',
+			'/system-administration',
 			'/desk/apps',
 			'/desk/schedules',
 			'/desk/mantle',
@@ -111,9 +111,19 @@ describe('manageNavItems', () => {
 
 describe('deskNav', () => {
 	it('leaves out the organization pages (they go by roles)', () => {
-		for (const href of ['/desk/users', '/desk/settings']) {
+		for (const href of ['/system-administration/users', '/desk/settings']) {
 			expect(deskNav.items.some((item) => item.href === href)).toBe(false);
 		}
+	});
+
+	it('leaves out system administration (the organization and its people)', () => {
+		expect(deskNav.items.some((item) => item.href?.startsWith('/system-administration'))).toBe(false);
+	});
+
+	it('has the plugin tools, which are the developer\'s, not administration\'s', () => {
+		const hrefs = deskNav.items.map((item) => item.href);
+		expect(hrefs).toContain('/desk/plugins');
+		expect(hrefs).toContain('/desk/plugin-activity');
 	});
 
 	it('includes Mantle and Schedules', () => {
@@ -278,49 +288,67 @@ describe('isMenuCurrent', () => {
 	});
 });
 
-describe('singleOrgNav', () => {
-	it('links the org pages directly instead of the organizations list', () => {
-		const items = singleOrgNav(builtInNav(true).items, 'main');
-		const hrefs = items.map((item) => item.href);
-		expect(hrefs).not.toContain('/desk/organizations');
+describe('adminNav', () => {
+	const everything = { developer: true, users: true, roles: true };
+
+	it('links the org pages directly on a single organization', () => {
+		const items = adminNav('main', everything).items;
 		// "Organization", not "Company": companies are records inside the organization.
-		expect(items.find((item) => item.href === '/desk/organizations/main/overview')?.label).toBe(
-			'Organization'
+		expect(items.find((item) => item.label === 'Organization')?.href).toBe(
+			'/system-administration/organizations/main/overview'
 		);
-		expect(hrefs.slice(0, 5)).toEqual([
-			'/desk',
-			'/desk/organizations/main/overview',
-			'/desk/organizations/main/plugins',
-			'/desk/organizations/main/audit',
-			'/desk/organizations/main/plugin-activity'
+		expect(items.map((item) => item.href)).toEqual([
+			'/system-administration/organizations/main/overview',
+			'/system-administration/organizations/main/members',
+			'/system-administration/organizations/main/roles',
+			'/system-administration/organizations/main/audit'
 		]);
 	});
 
-	it('drops the organization entry when the org is not known yet', () => {
-		const hrefs = singleOrgNav(builtInNav(true).items, null).map((item) => item.href);
-		expect(hrefs.some((href) => href?.startsWith('/desk/organizations'))).toBe(false);
+	it('shows Users and Roles only to who holds them', () => {
+		const labels = (can: { developer: boolean; users: boolean; roles: boolean }) =>
+			adminNav('main', can).items.map((item) => item.label);
+		expect(labels({ developer: true, users: false, roles: false })).toEqual([
+			'Organization',
+			'Audit log'
+		]);
+		expect(labels({ developer: true, users: true, roles: false })).toContain('Users');
+		expect(labels({ developer: true, users: true, roles: false })).not.toContain('Roles');
 	});
 
-	it('does not repeat Roles when the nav already has it', () => {
-		const items = singleOrgNav(builtInNav(false, true, false, false, true).items, 'main');
-		expect(items.filter((item) => item.label === 'Roles')).toHaveLength(1);
+	it('offers nothing to someone who is not a developer', () => {
+		expect(adminNav('main', { developer: false, users: true, roles: true }).items).toEqual([]);
+		expect(adminNav(null, { developer: false, users: true, roles: true }).items).toEqual([]);
+	});
+
+	it('lists what plugins provide after the organization pages', () => {
+		const links = [{ label: 'Companies', href: '/base/companies' }];
+		expect(adminNav('main', everything, links).items.at(-1)).toEqual(links[0]);
+		expect(adminNav(null, everything, links).items.at(-1)).toEqual(links[0]);
+	});
+
+	it('links the organizations list when there is no single organization', () => {
+		expect(adminNav(null, everything).items.map((item) => item.href)).toEqual([
+			'/system-administration/organizations'
+		]);
 	});
 });
 
 describe('collapseDeskLinks', () => {
-	it('replaces the desk tools with one Desk link, keeping organization pages and the rest', () => {
+	it('replaces the desk tools with one Desk link, keeping administration and the rest', () => {
 		const items = [
-			...builtInNav(true, true, true, false, true, [{ label: 'Companies', href: '/companies' }])
-				.items
+			...builtInNav(true, true, true, false, true).items,
+			{ label: 'Modules', href: '/modules' }
 		];
 		const out = collapseDeskLinks(items);
 		expect(out.map((i) => i.label)).toEqual([
 			'Desk',
+			'Administration',
 			'Schedules',
 			'Users',
 			'Roles',
 			'Settings',
-			'Companies'
+			'Modules'
 		]);
 		expect(out[0].href).toBe('/desk');
 	});

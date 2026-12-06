@@ -24,7 +24,7 @@ port = 7890
 # request_timeout_secs = 30
 # Extra browser origins for CSRF checks when the UI is not same-origin with the
 # API (Vite in development). Clear this list for production same-origin serving.
-csrf_trusted_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+csrf_trusted_origins = ["http://localhost:7856", "http://127.0.0.1:7856"]
 
 [security]
 # Encrypts secret settings (API keys, passwords) stored in the database. Leave it out and the
@@ -190,8 +190,8 @@ mod tests {
             config.server.as_ref().map(|s| s.csrf_trusted_origins.as_slice()),
             Some(
                 [
-                    "http://localhost:5173".to_string(),
-                    "http://127.0.0.1:5173".to_string()
+                    "http://localhost:7856".to_string(),
+                    "http://127.0.0.1:7856".to_string()
                 ]
                 .as_slice()
             )

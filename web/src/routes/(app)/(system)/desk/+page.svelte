@@ -1,24 +1,22 @@
 <script lang="ts">
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
-	import { deskNav, navHref, singleOrgNav } from '$lib/components/layout/nav';
+	import { deskNav, navHref } from '$lib/components/layout/nav';
 	import { iconRef } from '$lib/icons';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
-	import { orgStore } from '$lib/org/orgStore.svelte';
 
 	const descriptions: Record<string, string> = {
 		'/desk/apps': 'Install, update and remove plugins.',
+		'/desk/plugins': 'Turn plugins on or off for the organization, and uninstall them.',
+		'/desk/plugin-activity': 'Installs, upgrades and removals, and who did them.',
 		'/desk/bridges': 'Turn on the services Aether talks to: email, SMS, AI, sign-in.',
 		'/desk/schedules': 'Recurring tasks, their runs and the job queue, per organization.',
 		'/desk/mantle': 'The cache: what is kept in memory and how hot it is.',
 		'/desk/health': 'Database, jobs and services at a glance.',
-		'/desk/organizations': 'Every organization on this installation.',
 		'/desk/studio': 'Build and inspect: models, schema, API.'
 	};
 
 	// Same tools, in the same order, as the desk's own navigation.
-	const tools = $derived(
-		orgStore.isSingle ? singleOrgNav(deskNav.items, orgStore.current) : deskNav.items
-	);
+	const tools = deskNav.items;
 </script>
 
 <ControlPanel crumbs={[{ label: 'Desk' }]} />

@@ -47,6 +47,7 @@ These pages document the kernel and the platform features plugins build on. What
 | [Caching layer](cache.md) | Plugin-facing `cache::*`, Moka / Redis backends |
 | [Logging](logging.md) | Process log level, stderr vs `[logging]` file under `app_dir`, CLI overrides |
 | [Gaps roadmap](gaps_roadmap.md) | Index and build order of the proposals below (proposal) |
+| [Build plan](build_plan.md) | The order in which the unbuilt proposals and gaps are implemented (proposal) |
 | [History](history.md) | Record versions, point-in-time reads, undo, restore, redaction, retention |
 | [Uninstalling plugins](uninstall.md) | Uninstall keeping data, orphaned data, purge with backup, `on_uninstall` |
 | [Audit chain](audit_chain.md) | Hash-chained, signed, verifiable audit trail |

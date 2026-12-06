@@ -25,7 +25,40 @@ organization, owned by that account, which is also its developer. `aether --init
 from the command line. The page answers only while the organization does not exist
 (`GET /api/setup/status`, `POST /api/setup`): afterwards it is closed, so it cannot take over a
 running installation. Until it has been completed, whoever reaches the server first can complete
-it, so finish setup before exposing a new installation to a network. Then:
+it, so finish setup before exposing a new installation to a network.
+
+### While setup is pending
+
+An installation that has not been set up is **closed to everything except setup**, until setup has
+finished:
+
+- Every call under `/api` is refused with `503` and `{ "error": "setup_required" }` (header
+  `X-Aether-Setup: required`). That includes every sign-in attempt, and a session left over from an
+  earlier database cannot be used. Only `/api/setup/*` and `/api/auth/methods` (which hands the
+  page its CSRF cookie) answer.
+- A browser navigation to any page of the web app, or to `/`, is redirected (`307`) to
+  `/web/setup`. Scripts, styles and images are still served, so the setup page can draw itself. The
+  web app also follows the `setup_required` answer to the setup page, which covers a UI served
+  from another address (the Vite dev server).
+- The installation opens the moment setup finishes, with no restart.
+
+Setup itself takes a few seconds (schema, organization, plugins). While it runs,
+`GET /api/setup/status` answers from memory instead of the database, so reloading the page never
+disturbs it or fails:
+
+```json
+{ "needs_setup": true, "admin_exists": false, "running": true, "stage": 2 }
+```
+
+`stage` counts the steps already begun: 0 preparing the database, 1 creating the organization,
+2 installing plugins, 3 connecting bridges, 4 finishing. The setup page switches to a full-screen
+**progress layout** (the Aether bird flying over a loading animation, with the stage list) whenever
+`running` is true, including after a reload, and sends the person to sign in when it ends. A
+second `POST /api/setup` while one runs waits for it and then answers `409`. If setup fails, the
+log says why and the page returns to the form; nothing is half-open meanwhile because the
+installation stays closed until it succeeds.
+
+Once it is done:
 
 - Every request is for that organization. Nothing in a request or session names another, and
   nobody is ever asked to choose.
@@ -34,8 +67,8 @@ it, so finish setup before exposing a new installation to a network. Then:
 - There is no way to create, disable, delete, switch or leave organizations. Handing the
   organization to another member (ownership transfer) works.
 - The web never shows the organization itself: no organization list, switcher or name in the
-  top bar. Its pages are links in the desk sidebar: **Organization** (name, logo, description),
-  **Users**, **Roles**, **Plugins**, **Audit log** and **Plugin activity**.
+  top bar. Its pages are links in the system-administration sidebar: **Organization** (name, logo, description),
+  **Users**, **Roles** and **Audit log**. **Plugins** and **Plugin activity** are developer tools in the desk.
 - A fresh installation starts without the organization and shows only the setup page. The
   server refuses to start if other organizations exist but not the configured one. `mode = "multi"` is rejected with a message saying it is an Enterprise feature.
 - `GET /api/auth/orgs` answers `mode: "single"`, the one organization as `current`, and
@@ -164,7 +197,7 @@ an app naming another icon gets a coloured letter tile until it is added there.
 ## The desk is for developers
 
 Developers (superusers) land on the **desk** after login (`/desk/…`): Organizations,
-Users (`/desk/users` — every account on the instance), installing apps (`/desk/apps`),
+Users (`/system-administration/users` — every account on the instance), installing apps (`/desk/apps`),
 Settings, Bridges and developer tools, in a sidebar layout. The member-facing app
 launcher stays at `/apps` for everyone. Most desk routes are developer-only in the
 web app (other users are sent to `/apps`). **Exception:** organization owners and
@@ -175,7 +208,7 @@ users who are not developers.
 Home → Navigate and the Apps left sidebar show **Users**, **Roles**, and **Settings**
 only when the session has those org capabilities (`can_manage_users` /
 `can_manage_org`). Org managers open **Users** at `/users` (current organization),
-separate from the developer desk at `/desk/users`. Plugin roles such as
+separate from the developer desk at `/system-administration/users`. Plugin roles such as
 `hr.hr_manager` do not unlock them — grant `org_admin`, `user_manager`, or a custom role that holds
 the permission instead.
 Leave **kinds of leave** are configured in the HRMS **Configurations** app

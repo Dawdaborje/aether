@@ -80,7 +80,7 @@ npm install
 npm run dev
 ```
 
-Open the address it prints (<http://localhost:5173>) and sign in as `admin`. It forwards `/api` to the server on port
+Open the address it prints (<http://localhost:7856>) and sign in as `admin`. It forwards `/api` to the server on port
 `7890`; if your server listens elsewhere, set `PUBLIC_API_BASE_URL` to its address before `npm run dev`. You should see the
 Apps screen, empty or with a few built-in tiles. This is where Tasks will appear. Chapters 0 to 2 need only the command
 line, so you can leave this until chapter 3.

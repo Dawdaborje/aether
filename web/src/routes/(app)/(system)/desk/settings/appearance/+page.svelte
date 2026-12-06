@@ -30,7 +30,8 @@
 			if (!res.ok) throw new Error('The themes could not be loaded.');
 			return (await res.json()) as { themes?: ThemeEntry[]; active?: string | null };
 		},
-		enabled: browser && authSession.isDeveloper
+		enabled: browser && authSession.isDeveloper,
+		retry: 1
 	}));
 	const themes = $derived<ThemeEntry[]>(themesQuery.data?.themes ?? []);
 	/** The organization's active theme; null means the built-in default. */
@@ -90,7 +91,7 @@
 	// Picking the theme is for developers and adjusting it for `ui.customize`; anyone else is sent
 	// back to Settings.
 	$effect(() => {
-		if (!authSession.isLoading && !authSession.canCustomize) {
+		if (!authSession.isLoading && !authSession.canCustomize && !authSession.isDeveloper) {
 			void goto(resolve('/desk/settings'), { replaceState: true });
 		}
 	});
@@ -192,8 +193,10 @@
 			{/if}
 		{/if}
 
-		{#key editorKey}
-			<ThemeEditor />
-		{/key}
+		{#if authSession.canCustomize}
+			{#key editorKey}
+				<ThemeEditor />
+			{/key}
+		{/if}
 	{/if}
 </section>

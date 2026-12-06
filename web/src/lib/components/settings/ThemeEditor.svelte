@@ -198,9 +198,9 @@
 	}
 
 	$effect(() => {
+		if (!previewing && !showWindows) return;
 		// Re-run when the document changes while previewing.
 		JSON.stringify(doc);
-		if (!previewing && !showWindows) return;
 		clearTimeout(previewTimer);
 		previewTimer = setTimeout(runPreview, 300);
 	});
@@ -330,8 +330,16 @@
 		{/if}
 
 		<!-- Colours -->
-		<fieldset class="space-y-3 rounded-md border border-border bg-card p-4">
-			<legend class="px-1 text-sm font-semibold">Colours</legend>
+		<details class="group rounded-md border border-border bg-card" open>
+			<summary
+				class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold"
+			>
+				<span>Colours</span>
+				<span class="text-xs font-normal text-muted-foreground">
+					{paletteKeys.length} tokens{#if lowContrast.length} · <span class="text-warning-foreground">{lowContrast.length} low contrast</span>{/if}
+				</span>
+			</summary>
+			<div class="space-y-3 border-t border-border p-4">
 			<div class="flex flex-wrap items-center gap-3">
 				<div
 					class="inline-flex rounded-sm border border-border p-0.5"
@@ -414,7 +422,8 @@
 					</li>
 				{/each}
 			</ul>
-		</fieldset>
+			</div>
+		</details>
 
 		<!-- Shape, type and density -->
 		<fieldset class="grid gap-4 rounded-md border border-border bg-card p-4 sm:grid-cols-2">

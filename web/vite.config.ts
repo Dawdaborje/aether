@@ -322,6 +322,9 @@ export default defineConfig({
 		include: ['d3-geo', 'd3-hierarchy', '@carbon/charts-svelte']
 	},
 	server: {
+		// Fixed, not "the next free port": `csrf_trusted_origins` in aether.toml names this origin.
+		port: 7856,
+		strictPort: true,
 		proxy: {
 			'/api': {
 				target: process.env.PUBLIC_API_BASE_URL || 'http://127.0.0.1:7890',

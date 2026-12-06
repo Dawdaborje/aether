@@ -1,0 +1,8 @@
+<page route="/leads/new" title="New lead" roles="staff">
+  <view type="form" model="lead">
+    <field name="title"/>
+    <field name="owner"/>
+    <field name="status"/>
+    <field name="amount"/>
+  </view>
+</page>

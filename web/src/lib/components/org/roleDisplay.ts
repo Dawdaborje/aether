@@ -15,7 +15,7 @@ export function roleKind(name: string, isSystem?: boolean): RoleKind {
 	if (name.startsWith('custom.')) return 'custom';
 	if (isSystem === false) return 'custom';
 	if (name.includes('.')) return 'plugin';
-	return isSystem === false ? 'custom' : 'system';
+	return 'system';
 }
 
 export function kindLabel(kind: RoleKind): string {

@@ -33,6 +33,9 @@ pub const MAX_DEPTH: u32 = 4;
 /// Most subscriptions a plugin may add while running.
 pub const MAX_RUNTIME_SUBSCRIPTIONS: i64 = 50;
 
+/// The source of events the kernel announces itself (`aether.member_added`). Listening to them needs no dependency.
+pub const KERNEL_SOURCE: &str = "aether";
+
 /// `name` is a lower-case word: letters, digits, `_` and `-`.
 pub fn is_part(name: &str) -> bool {
     !name.is_empty()
@@ -127,6 +130,7 @@ pub async fn subscribe(
     }
     let source = event.split_once('.').map_or("", |(source, _)| source);
     if source != ctx.plugin_name
+        && source != KERNEL_SOURCE
         && !ctx
             .dependencies
             .iter()
@@ -294,6 +298,72 @@ pub async fn dispatch(
         }
     }
     Ok(queued)
+}
+
+/// Announce a kernel event (`aether.<event>`) in the organization `db` is on: one background job for each enabled
+/// plugin that listens. Returns how many were queued. The jobs are picked up by the scheduler's next round.
+pub async fn emit_system(db: &Surreal<Client>, event: &str, payload: &Value) -> Result<usize, EventError> {
+    let full = format!("{KERNEL_SOURCE}.{event}");
+    let mut response = db
+        .query(
+            "SELECT plugin, function_name AS function, queue, max_attempts FROM event_subscriptions \
+             WHERE event = $event AND enabled = true;",
+        )
+        .bind(("event", full.clone()))
+        .await?
+        .check()?;
+    let subscribers: Vec<Subscriber> = response.take(0)?;
+    if subscribers.is_empty() {
+        return Ok(0);
+    }
+    let mut response = db
+        .query("SELECT VALUE plugin_name FROM installed_plugins WHERE is_enabled = true;")
+        .await?
+        .check()?;
+    let installed: Vec<String> = response.take(0)?;
+    let mut queued = 0;
+    for subscriber in subscribers.into_iter().filter(|s| installed.contains(&s.plugin)) {
+        let mut job = NewJob::new("plugin", subscriber.queue);
+        job.plugin = Some(subscriber.plugin.clone());
+        job.function = Some(subscriber.function);
+        job.payload = Some(serde_json::json!({
+            "event": full,
+            "source": KERNEL_SOURCE,
+            "payload": payload,
+            "emitted_by": Value::Null,
+            "depth": 1,
+        }));
+        job.max_attempts = subscriber.max_attempts;
+        job.enqueued_by = Some("system:events".into());
+        match queue::enqueue(db, job).await {
+            Ok(_) => queued += 1,
+            Err(error) => log::warn!("`{full}` could not be passed to `{}`: {error}", subscriber.plugin),
+        }
+    }
+    Ok(queued)
+}
+
+/// A person was added to the organization (an invite accepted, or an existing account invited): `aether.member_added`
+/// with `{ user_id, email, org, extra }`. `extra` is whatever the inviter attached (the kernel does not read it), so a
+/// plugin can act on it, for instance by giving the person access to what it keeps. `invited_by` and its roles (the
+/// ones held everywhere) say who asked, so a plugin can refuse to give more than that person could give; `None`: the
+/// kernel or a command line did.
+pub async fn member_added(
+    db: &Surreal<Client>,
+    org: &str,
+    user_id: &str,
+    email: &str,
+    extra: &Value,
+    invited_by: Option<(&str, &[String])>,
+) {
+    let payload = serde_json::json!({
+        "user_id": user_id, "email": email, "org": org, "extra": extra,
+        "invited_by": invited_by.map(|(id, _)| id),
+        "invited_by_roles": invited_by.map(|(_, roles)| roles).unwrap_or_default(),
+    });
+    if let Err(error) = emit_system(db, "member_added", &payload).await {
+        log::warn!("{org}: `aether.member_added` for {user_id}: {error}");
+    }
 }
 
 #[cfg(test)]

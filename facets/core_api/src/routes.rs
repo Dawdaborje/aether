@@ -54,6 +54,7 @@ pub fn routes() -> Router<AppState> {
         .merge(aether_core::realtime::ws::routes())
         .merge(aether_core::sfu::routes())
         .merge(crate::api_tokens_api::routes())
+        .merge(crate::nexus_api::routes())
         .merge(aether_core::webhooks_api::routes())
         .merge(aether_core::inbound::routes())
         .merge(crate::plugin_record_api::routes())

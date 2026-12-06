@@ -406,6 +406,125 @@ fn object_body(body: Value) -> Result<Map<String, Value>, Response> {
     }
 }
 
+/// The longest `Idempotency-Key` accepted.
+const IDEMPOTENCY_KEY_MAX: usize = 200;
+
+/// The `Idempotency-Key` header: absent is fine, present must be 1 to 200 visible characters.
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Response> {
+    parse_idempotency_key(headers).map_err(|message| failure(StatusCode::UNPROCESSABLE_ENTITY, "invalid", message))
+}
+
+/// The same rule, for callers with their own error shape: `Err` is the message to send.
+pub(crate) fn parse_idempotency_key(headers: &HeaderMap) -> Result<Option<String>, String> {
+    let Some(value) = headers.get("idempotency-key") else {
+        return Ok(None);
+    };
+    match value.to_str().map(str::trim) {
+        Ok(key) if !key.is_empty() && key.len() <= IDEMPOTENCY_KEY_MAX && key.chars().all(|c| c.is_ascii_graphic()) => Ok(Some(key.to_string())),
+        _ => Err(format!("Idempotency-Key is 1 to {IDEMPOTENCY_KEY_MAX} visible characters")),
+    }
+}
+
+/// What the table knows about a key a caller sent.
+pub(crate) enum Reservation {
+    /// First use: the create may run.
+    Mine,
+    /// Used before with the same request and answered: send that answer again.
+    Answered { status: u16, body: String },
+    /// Used before with the same request, still running or ended without an answer.
+    Busy,
+    /// Used before for a different request.
+    Reused,
+}
+
+async fn known(
+    org: &aether_core::state::Db,
+    user: &str,
+    key: &str,
+) -> Result<Option<Value>, surrealdb::Error> {
+    let mut response = org
+        .query("SELECT request, status, response FROM api_idempotency WHERE user = $user AND key = $key LIMIT 1;")
+        .bind(("user", user.to_string()))
+        .bind(("key", key.to_string()))
+        .await?
+        .check()?;
+    let rows: Vec<Value> = response.take(0)?;
+    Ok(rows.into_iter().next())
+}
+
+fn reservation_of(row: &Value, request: &str) -> Reservation {
+    if row.get("request").and_then(Value::as_str) != Some(request) {
+        return Reservation::Reused;
+    }
+    match (
+        row.get("status").and_then(Value::as_u64),
+        row.get("response").and_then(Value::as_str),
+    ) {
+        (Some(status), Some(body)) => Reservation::Answered { status: status as u16, body: body.to_string() },
+        _ => Reservation::Busy,
+    }
+}
+
+/// Claim `key` for this request, or find out what became of it. `request` is the plugin, model and
+/// body, so a key can only repeat the same call.
+pub(crate) async fn reserve(
+    org: &aether_core::state::Db,
+    user: &str,
+    key: &str,
+    request: &str,
+) -> Result<Reservation, surrealdb::Error> {
+    org.query("DELETE api_idempotency WHERE expires_at < time::now();").await?.check()?;
+    if let Some(row) = known(org, user, key).await? {
+        return Ok(reservation_of(&row, request));
+    }
+    let made = org
+        .query(
+            "CREATE api_idempotency SET user = $user, key = $key, request = $request, \
+             expires_at = time::now() + 24h;",
+        )
+        .bind(("user", user.to_string()))
+        .bind(("key", key.to_string()))
+        .bind(("request", request.to_string()))
+        .await
+        .and_then(|r| r.check());
+    match made {
+        Ok(_) => Ok(Reservation::Mine),
+        // Two calls with the same key at once: the other one won the unique index.
+        Err(error) => match known(org, user, key).await? {
+            Some(row) => Ok(reservation_of(&row, request)),
+            None => Err(error),
+        },
+    }
+}
+
+pub(crate) async fn answered(org: &aether_core::state::Db, user: &str, key: &str, status: u16, body: &str) {
+    let saved = org
+        .query("UPDATE api_idempotency SET status = $status, response = $body WHERE user = $user AND key = $key;")
+        .bind(("status", i64::from(status)))
+        .bind(("body", body.to_string()))
+        .bind(("user", user.to_string()))
+        .bind(("key", key.to_string()))
+        .await
+        .and_then(|r| r.check());
+    if let Err(error) = saved {
+        // The record exists; a retry will find the key without an answer and be told to wait.
+        log::warn!("record api: the answer for an Idempotency-Key was not kept: {error}");
+    }
+}
+
+/// A create that did not make a record frees its key, so the retry runs.
+pub(crate) async fn released(org: &aether_core::state::Db, user: &str, key: &str) {
+    let freed = org
+        .query("DELETE api_idempotency WHERE user = $user AND key = $key;")
+        .bind(("user", user.to_string()))
+        .bind(("key", key.to_string()))
+        .await
+        .and_then(|r| r.check());
+    if let Err(error) = freed {
+        log::warn!("record api: an Idempotency-Key was not freed: {error}");
+    }
+}
+
 async fn create(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -431,18 +550,63 @@ async fn create(
     let Some(host) = offered(&ready, &model, Op::Create) else {
         return audited(&ready, &plugin, &model, Op::Create, not_offered()).await;
     };
-    let response = match object_body(body) {
-        Err(response) => response,
-        Ok(data) => {
-            match kernel_command(&host, "db::create", json!({ "model": model, "data": data })).await
-            {
-                Ok(reply) => (
-                    StatusCode::CREATED,
-                    Json(json!({ "data": reply.get("data") })),
+    let data = match object_body(body) {
+        Ok(data) => data,
+        Err(response) => return audited(&ready, &plugin, &model, Op::Create, response).await,
+    };
+    let key = match idempotency_key(&headers) {
+        Ok(key) => key,
+        Err(response) => return audited(&ready, &plugin, &model, Op::Create, response).await,
+    };
+    // `ready` only lets a person through, so this is always a user.
+    let user = match &ready.identity.actor {
+        Actor::User(user) => user.clone(),
+        _ => String::new(),
+    };
+    if let Some(key) = &key {
+        let request = format!("{plugin}/{model} {}", Value::Object(data.clone()));
+        let early = match reserve(&ready.org, &user, key, &request).await {
+            Ok(Reservation::Mine) => None,
+            Ok(Reservation::Answered { status, body }) => Some(
+                (
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::CREATED),
+                    [("content-type", "application/json"), ("idempotent-replayed", "true")],
+                    body,
                 )
                     .into_response(),
-                Err(error) => host_failure(error),
+            ),
+            Ok(Reservation::Busy) => Some(failure(
+                StatusCode::CONFLICT,
+                "conflict",
+                "a request with this Idempotency-Key is still running; try again shortly",
+            )),
+            Ok(Reservation::Reused) => Some(failure(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid",
+                "this Idempotency-Key was already used for a different request",
+            )),
+            Err(error) => {
+                log::error!("record api idempotency: {error}");
+                Some(failure(StatusCode::INTERNAL_SERVER_ERROR, "internal", "database error"))
             }
+        };
+        if let Some(response) = early {
+            return audited(&ready, &plugin, &model, Op::Create, response).await;
+        }
+    }
+    let response = match kernel_command(&host, "db::create", json!({ "model": model, "data": data })).await {
+        Ok(reply) => {
+            let body = json!({ "data": reply.get("data") });
+            if let Some(key) = &key {
+                answered(&ready.org, &user, key, StatusCode::CREATED.as_u16(), &body.to_string()).await;
+            }
+            (StatusCode::CREATED, Json(body)).into_response()
+        }
+        Err(error) => {
+            if let Some(key) = &key {
+                released(&ready.org, &user, key).await;
+            }
+            host_failure(error)
         }
     };
     audited(&ready, &plugin, &model, Op::Create, response).await
@@ -681,5 +845,65 @@ mod tests {
             API_OPERATIONS.to_vec(),
             "the words an `[[api]]` block uses"
         );
+    }
+
+    #[test]
+    fn an_idempotency_key_is_one_to_two_hundred_visible_characters() {
+        let with = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("idempotency-key", value.parse().unwrap());
+            headers
+        };
+        assert_eq!(idempotency_key(&HeaderMap::new()).ok(), Some(None));
+        assert_eq!(idempotency_key(&with("order-42")).ok(), Some(Some("order-42".into())));
+        assert_eq!(idempotency_key(&with(" order-42 ")).ok(), Some(Some("order-42".into())));
+        assert!(idempotency_key(&with("")).is_err());
+        assert!(idempotency_key(&with("two words")).is_err());
+        assert!(idempotency_key(&with(&"k".repeat(IDEMPOTENCY_KEY_MAX))).is_ok());
+        assert!(idempotency_key(&with(&"k".repeat(IDEMPOTENCY_KEY_MAX + 1))).is_err());
+    }
+
+    #[test]
+    fn a_stored_key_answers_waits_or_refuses() {
+        let same = "crm/lead {\"title\":\"A\"}";
+        let running = json!({ "request": same });
+        let done = json!({ "request": same, "status": 201, "response": "{\"data\":1}" });
+        assert!(matches!(reservation_of(&running, same), Reservation::Busy));
+        assert!(matches!(
+            reservation_of(&done, same),
+            Reservation::Answered { status: 201, ref body } if body == "{\"data\":1}"
+        ));
+        assert!(matches!(reservation_of(&done, "crm/lead {\"title\":\"B\"}"), Reservation::Reused));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+    async fn a_key_is_claimed_once_answered_and_freed_when_the_create_fails() {
+        use surrealdb::{Surreal, engine::remote::ws::{Client, Ws}, opt::auth::Root};
+        let Ok(address) = std::env::var("AETHER_TEST_DB") else { return };
+        let db = Surreal::<Client>::init();
+        db.connect::<Ws>(address).await.unwrap();
+        db.signin(Root { username: "root".into(), password: "root".into() }).await.unwrap();
+        let name = format!("org_idem_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos());
+        aether_orm::migrate_org(&db, "aether_idem_test", &name).await.unwrap();
+        db.use_ns("aether_idem_test").use_db(&name).await.unwrap();
+        let db = std::sync::Arc::new(db);
+
+        assert!(matches!(reserve(&db, "users:ann", "k1", "r1").await.unwrap(), Reservation::Mine));
+        assert!(matches!(reserve(&db, "users:ann", "k1", "r1").await.unwrap(), Reservation::Busy), "still running");
+        assert!(matches!(reserve(&db, "users:ann", "k1", "r2").await.unwrap(), Reservation::Reused));
+        assert!(matches!(reserve(&db, "users:bob", "k1", "r1").await.unwrap(), Reservation::Mine), "keys are per person");
+
+        answered(&db, "users:ann", "k1", 201, "{\"data\":1}").await;
+        assert!(matches!(
+            reserve(&db, "users:ann", "k1", "r1").await.unwrap(),
+            Reservation::Answered { status: 201, ref body } if body == "{\"data\":1}"
+        ));
+
+        released(&db, "users:ann", "k1").await;
+        assert!(matches!(reserve(&db, "users:ann", "k1", "r1").await.unwrap(), Reservation::Mine), "freed");
+
+        db.query("UPDATE api_idempotency SET expires_at = time::now() - 1h;").await.unwrap().check().unwrap();
+        assert!(matches!(reserve(&db, "users:bob", "k1", "r9").await.unwrap(), Reservation::Mine), "expired rows are gone");
     }
 }

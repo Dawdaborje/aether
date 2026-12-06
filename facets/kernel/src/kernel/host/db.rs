@@ -1786,6 +1786,45 @@ async fn plan_create<'a>(
     plan_create_with(ctx, req.model, req.data, Options::default()).await
 }
 
+/// Tables whose hidden scope column this process has already defined, by `namespace/database/table`.
+static SCOPE_COLUMNS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+/// Defines the hidden column that holds a record's scope on `table` (model tables are schemafull), once.
+pub(super) async fn ensure_scope_column(ctx: &PluginHostContext, table: &str, scope: &str) -> Result<(), HostError> {
+    validate_ident(table)?;
+    let key = format!("{}/{}/{table}", ctx.namespace, ctx.database);
+    let known = SCOPE_COLUMNS.get_or_init(Default::default);
+    if known.lock().is_ok_and(|set| set.contains(&key)) {
+        return Ok(());
+    }
+    let column = guard::SCOPE_COLUMN;
+    ctx.db
+        .query(format!(
+            "DEFINE FIELD IF NOT EXISTS {column} ON TABLE {table} TYPE option<string> COMMENT 'scope'"
+        ))
+        .await
+        .and_then(|response| response.check())
+        .map_err(|error| HostError::Message(error.to_string()))?;
+    // Records made before the model was scoped belong to the provider's default key. Without one (the provider is not
+    // set up, or this call cannot ask) nothing is stamped and the next call tries again.
+    match guard::default_scope(ctx, scope).await {
+        Ok(Some(default)) => {
+            ctx.db
+                .query(format!("UPDATE {table} SET {column} = $default WHERE {column} IS NONE"))
+                .bind(("default", default))
+                .await
+                .and_then(|response| response.check())
+                .map_err(|error| HostError::Message(error.to_string()))?;
+        }
+        _ => return Ok(()),
+    }
+    if let Ok(mut set) = known.lock() {
+        set.insert(key);
+    }
+    Ok(())
+}
+
 pub(super) async fn plan_create_with<'a>(
     ctx: &'a PluginHostContext,
     model: String,
@@ -1805,11 +1844,19 @@ pub(super) async fn plan_create_with<'a>(
         .await?
         .ok_or_else(|| guard::denied(&model, "create"))?;
     // Checked against the model and keyed by field id, or (without one) as given.
-    let data = match (&grant.schema, &options.inject) {
+    let mut data = match (&grant.schema, &options.inject) {
         (Some(schema), Some(inject)) => schema.encode_create_row(&given, &inject.field)?,
         (Some(schema), None) => schema.encode_create(&given)?,
         (None, _) => given,
     };
+    // A model kept in a provided scope remembers the scope its record was made in (a rule-exempt caller too: a job's
+    // records belong to the scope the provider names for it, not to every scope).
+    if let Some(scope) = grant.schema.as_ref().and_then(|schema| schema.scope.as_deref())
+        && let Some(key) = guard::current_scope(ctx, scope).await?
+    {
+        ensure_scope_column(ctx, &grant.table, scope).await?;
+        data.insert(guard::SCOPE_COLUMN.to_string(), JsonValue::String(key));
+    }
     for key in data.keys() {
         validate_field_name(key)?;
     }

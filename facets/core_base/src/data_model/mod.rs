@@ -33,4 +33,4 @@ pub use definition::{
 };
 pub use query::{Agg, Aggregate, Filter, QueryError};
 pub use rules::{Decision, Operation, RuleSet};
-pub use runtime::{Hierarchy, HistoryKeep, ModelSchema, Relation, SchemaError, edge_table, schemas_of};
+pub use runtime::{Hierarchy, HistoryKeep, ModelSchema, Relation, SchemaError, edge_table, schemas_of, schemas_scoped};

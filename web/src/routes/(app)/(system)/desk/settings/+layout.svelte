@@ -20,7 +20,8 @@
 	const client = useQueryClient();
 	const catalogQuery = createQuery(() => ({
 		queryKey: ['settings', 'catalog'],
-		queryFn: fetchSettingsCatalog
+		queryFn: fetchSettingsCatalog,
+		retry: 1
 	}));
 	const groups = $derived<CatalogGroup[]>(generalFirst(catalogQuery.data?.groups ?? []));
 	const loading = $derived(catalogQuery.isPending && !catalogQuery.isError);

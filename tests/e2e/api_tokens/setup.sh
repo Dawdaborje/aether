@@ -46,5 +46,11 @@ a --sync-models "$here/tokplug" >/dev/null
 a --load-plugins "$here/tokplug" >/dev/null
 a --install-plugin tokplug --org tok_org >/dev/null
 a --create-user --username bob --email bob@test.local --password Test-pass-123 --org-db-name tok_org >/dev/null
+a --grant-role tokplug.boss --username owner --org tok_org >/dev/null
+a --grant-role tokplug.staff --username owner --org tok_org >/dev/null
+a --grant-role tokplug.staff --username bob --org tok_org >/dev/null
+# A page no compiler derives (an edit form with update and delete), put beside the derived ones.
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/tokplug/plugin.toml" | head -1)
+cp "$here"/nexus_pages/*.json "$here/app_dir/views/tokplug/$version/nexus/"
 a --seed >/dev/null
 echo "Ready. Start the server with ./serve.sh, then run the *_e2e.py scripts."

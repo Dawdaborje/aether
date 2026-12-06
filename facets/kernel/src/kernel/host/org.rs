@@ -38,6 +38,46 @@ fn holders_of(plugin: &str, role: &str) -> Result<Vec<String>, HostError> {
     Ok(vec![role.to_string()])
 }
 
+/// The plugins installed and enabled here (`{ name, label, scope, dependencies }`), for a plugin that decides which
+/// of them a scope has.
+pub async fn plugins(ctx: &PluginHostContext) -> Result<JsonValue, HostError> {
+    ctx.require_cap("org::plugins")?;
+    let list = match &ctx.caller {
+        Some(caller) => caller.installed().await,
+        None => Vec::new(),
+    };
+    Ok(JsonValue::Array(list))
+}
+
+/// Give a person one of the calling plugin's own roles for one key of a scope the plugin provides (or take it away with
+/// `"give": false`): `{ user, role: "<plugin>.<name>", scope: "<scope>", key, give? }`. The role then counts only while
+/// the person works in that key. A plugin can touch only its own roles and its own scopes.
+pub async fn scoped_role(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("org::scoped_role")?;
+    let text = |name: &str| {
+        payload
+            .get(name)
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| HostError::InvalidPayload(format!("`{name}` is required")))
+    };
+    let (user, role, scope, key) = (text("user")?, text("role")?, text("scope")?, text("key")?);
+    holders_of(&ctx.plugin_name, role)?;
+    let spec = format!("{}.{scope}:{key}", ctx.plugin_name);
+    let give = payload.get("give").and_then(JsonValue::as_bool).unwrap_or(true);
+    let done = if give {
+        crate::roles::grant_scoped(&ctx.db, user, role, &spec).await
+    } else {
+        crate::roles::revoke_scoped(&ctx.db, user, role, &spec).await
+    };
+    done.map_err(|error| HostError::Message(error.to_string()))?;
+    if let Some(services) = ctx.services.as_ref() {
+        crate::roles::forget_scoped(&services.cache, &ctx.database, user);
+    }
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Active members of the caller's organization. Each row is `{ id, display_name }` where `id`
 /// is the account id (`users:…`) stored on an employee, plus `avatar_url` for a member who has
 /// uploaded a profile photo. With `{ "role": "<plugin>.<name>" }` only the members who hold that
@@ -60,7 +100,7 @@ pub async fn members(
         Some(_) => {
             "SELECT core_user_id, display_name FROM org_users \
              WHERE is_active = true AND deleted_at = NONE \
-             AND id IN (SELECT VALUE org_user FROM org_user_roles WHERE deleted_at = NONE \
+             AND id IN (SELECT VALUE org_user FROM org_user_roles WHERE deleted_at = NONE AND scope = '' \
                         AND role IN (SELECT VALUE id FROM roles WHERE name IN $role_names)) \
              LIMIT 500;"
         }
@@ -204,6 +244,8 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
     let email = require_email(payload)?;
     let username = optional_text(payload, "username");
     let display_name = optional_display_name(payload)?;
+    // Opaque to the kernel: handed to the plugins that listen to `aether.member_added` once the person has joined.
+    let extra = payload.get("extra").cloned().filter(JsonValue::is_object).unwrap_or(JsonValue::Null);
     let session = open_session(ctx)?;
     if let Some((user_id, login)) = org_admin::user_by_email(&session, &ctx.namespace, &email)
         .await
@@ -224,6 +266,16 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
             .map_err(map_org)?;
         }
         bust_membership(ctx, &user_id);
+        let by = invited_by(ctx).await;
+        crate::plugin_events::member_added(
+            &ctx.db,
+            &ctx.database,
+            &user_id,
+            &email,
+            &extra,
+            by.as_ref().map(|(id, roles)| (id.as_str(), roles.as_slice())),
+        )
+        .await;
         let org_name = org_label(&session, ctx).await;
         let login_url = format!("{}/login", site_base(ctx));
         let (subject, plain, html) = member_mail::joined_bodies(&org_name, &login_url);
@@ -264,6 +316,13 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
     link_payload.insert("email".into(), json!(email));
     link_payload.insert("org_db".into(), json!(ctx.database));
     link_payload.insert("invited_by_plugin".into(), json!(ctx.plugin_name));
+    if !extra.is_null() {
+        link_payload.insert("extra".into(), extra);
+    }
+    if let Some((id, roles)) = invited_by(ctx).await {
+        link_payload.insert("invited_by".into(), json!(id));
+        link_payload.insert("invited_by_roles".into(), json!(roles));
+    }
     if let Some(username) = username.as_deref() {
         link_payload.insert("username".into(), json!(username));
     }
@@ -306,6 +365,17 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
             "url": created.url,
         }
     }))
+}
+
+/// Who is inviting (a person) and the roles they hold everywhere; none when the kernel or a job is.
+async fn invited_by(ctx: &PluginHostContext) -> Option<(String, Vec<String>)> {
+    let id = ctx.audit.actor.id().filter(|_| ctx.audit.actor.kind() == "user")?.to_string();
+    let roles = match ctx.services.as_ref() {
+        Some(services) => crate::roles::roles_of_cached(&services.cache, &ctx.database, &ctx.db, &id).await,
+        None => crate::roles::roles_of(&ctx.db, &id).await,
+    }
+    .unwrap_or_default();
+    Some((id, roles))
 }
 
 fn refuse_password(payload: &JsonValue) -> Result<(), HostError> {
@@ -399,6 +469,18 @@ async fn queue_email(
     plain: &str,
     html: &str,
 ) -> MailResult {
+    queue_email_with(ctx, to, None, subject, plain, html).await
+}
+
+/// Queue one email, with a `Reply-To` when given (`mail::reply` uses it).
+pub(super) async fn queue_email_with(
+    ctx: &PluginHostContext,
+    to: &str,
+    reply_to: Option<String>,
+    subject: &str,
+    plain: &str,
+    html: &str,
+) -> MailResult {
     let Some(scheduler) = ctx
         .services
         .as_ref()
@@ -417,7 +499,7 @@ async fn queue_email(
     }
     let message = Message::Email {
         to: to.to_string(),
-        reply_to: None,
+        reply_to,
         subject: subject.to_string(),
         text: Some(plain.to_string()),
         html: Some(html.to_string()),
@@ -513,5 +595,18 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_plugin_can_give_only_its_own_roles() {
+        let ctx = dummy_ctx(&["org::scoped_role"]);
+        let someone_elses = json!({ "user": "users:a", "role": "hr.manager", "scope": "company", "key": "k" });
+        let error = scoped_role(&ctx, &someone_elses).await.unwrap_err();
+        assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
+        let no_key = json!({ "user": "users:a", "role": format!("{}.portal", ctx.plugin_name), "scope": "company" });
+        let error = scoped_role(&ctx, &no_key).await.unwrap_err();
+        assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
+        let none = dummy_ctx(&[]);
+        assert!(scoped_role(&none, &json!({})).await.is_err(), "needs the capability");
     }
 }

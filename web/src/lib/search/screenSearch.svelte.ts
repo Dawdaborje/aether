@@ -52,14 +52,17 @@ class ScreenSearch {
 		buildScreenIndex({
 			apps: appsStore.apps ?? [],
 			palette: appsStore.palette,
-			manage: manageNavItems(
-				authSession.isDeveloper,
-				authSession.canManageUsers,
-				authSession.canManageOrg,
-				authSession.isOrgDeveloper,
-				authSession.canManageRoles,
-				pluginNavItems(appsStore.navLinks)
-			)
+			manage: [
+				...manageNavItems(
+					authSession.isDeveloper,
+					authSession.canManageUsers,
+					authSession.canManageOrg,
+					authSession.isOrgDeveloper,
+					authSession.canManageRoles
+				),
+				// Plugin pages stay findable in search.
+				...pluginNavItems(appsStore.navLinks)
+			]
 		})
 	);
 

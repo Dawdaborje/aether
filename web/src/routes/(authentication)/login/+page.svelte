@@ -220,20 +220,16 @@
 		<!-- Brand panel: desktop only -->
 		<aside
 			data-part="auth.aside"
-		class="relative hidden flex-col justify-between overflow-hidden bg-[#161616] p-12 text-[#f4f4f4] lg:flex"
+			class="relative hidden flex-col justify-between overflow-hidden bg-[#050a1a] p-12 text-[#f4f4f4] lg:flex"
+			style="background-image: url({resolve('/aether-sky.svg')}); background-size: cover; background-position: center;"
 			aria-hidden="true"
 		>
-			<div
-				class="absolute inset-0 opacity-[0.07]"
-				style="background-image: linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px); background-size: 48px 48px;"
-			></div>
-			<div
-				class="absolute -bottom-40 -left-40 size-[34rem] rounded-full bg-primary opacity-40 blur-[120px]"
-			></div>
-			<p class="relative text-sm font-semibold tracking-[0.2em] uppercase">
-				{brandingStore.appName}
-			</p>
-			<img src={resolve('/login-hero.svg')} alt="" class="relative w-full max-w-md" />
+			<div class="relative flex items-center gap-3">
+				{#if brandingStore.logoUrl}
+					<img src={brandingStore.logoUrl} alt="" class="size-10 object-contain" />
+				{/if}
+				<p class="text-sm font-semibold tracking-[0.2em] uppercase">{brandingStore.appName}</p>
+			</div>
 			<div class="relative max-w-md space-y-4">
 				<h2 class="text-5xl leading-[1.05] font-light tracking-tight">
 					{brandingStore.loginHeadline}

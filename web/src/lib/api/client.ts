@@ -1,4 +1,3 @@
-
 const CSRF_COOKIE = 'aether_csrf';
 const CSRF_HEADER = 'X-CSRF-Token';
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -52,6 +51,15 @@ export async function apiFetch(
 	const send = () =>
 		fetchFn(input, { ...init, credentials: 'include', cache: 'no-store', headers });
 	const response = await send();
+	// An installation that is not set up refuses everything else: go to the setup page.
+	if (
+		response.status === 503 &&
+		response.headers.get('x-aether-setup') &&
+		typeof location !== 'undefined' &&
+		!location.pathname.startsWith('/web/setup')
+	) {
+		location.assign('/web/setup');
+	}
 	if (!csrf || (await csrfReason(response)) !== 'token') return response;
 
 	// A stale or missing token (the page sat open past the cookie's lifetime, or cookies were

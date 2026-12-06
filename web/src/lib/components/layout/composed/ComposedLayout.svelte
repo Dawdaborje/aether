@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
 	import { appsStore } from '$lib/apps/appsStore.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
 	import ScreenSearchPalette from '$lib/search/ScreenSearchPalette.svelte';
@@ -15,6 +16,10 @@
 
 	const shell = setShellState(new ShellState());
 
+	afterNavigate(() => {
+		shell.sidebarOpen = false;
+	});
+
 	/** The navigation the layout reads: the `source` of its first `app-menu` or `nav` block. */
 	const navSource = $derived.by((): NavSource => {
 		for (const region of Object.values(def.regions ?? {})) {
@@ -22,7 +27,13 @@
 				const source = block.props?.source;
 				if ((block.type === 'app-menu' || block.type === 'nav') && typeof source === 'string') {
 					// `footer` is a second list the block reads itself; it never picks the layout's navigation.
-					if (source === 'desk' || source === 'manage' || source === 'theme') return source;
+					if (
+						source === 'desk' ||
+						source === 'system-administration' ||
+						source === 'manage' ||
+						source === 'theme'
+					)
+						return source;
 				}
 			}
 		}
@@ -61,6 +72,15 @@
 	{#if regions.topbar}<Region name="topbar" region={regions.topbar} />{/if}
 	{#if regions.subbar}<Region name="subbar" region={regions.subbar} />{/if}
 	<div class="flex min-h-0 flex-1">
+		{#if (sideLeft?.overlay || sideRight?.overlay) && shell.sidebarOpen}
+			<button
+				type="button"
+				tabindex="-1"
+				aria-label="Close sidebar"
+				onclick={() => (shell.sidebarOpen = false)}
+				class="fixed inset-x-0 top-12 bottom-0 z-30 cursor-default bg-foreground/20 md:hidden"
+			></button>
+		{/if}
 		{#if sideLeft}<Region name="sidebar" region={sideLeft} />{/if}
 		<!-- Scrolls for ordinary pages; full-height children (e.g. models studio) manage their own panes. -->
 		<main

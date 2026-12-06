@@ -136,7 +136,7 @@ plugin cannot shape a query beyond what the structured commands allow.
 [server]
 trusted_proxies = ["10.0.0.1"]   # only these may set X-Forwarded-For
 request_timeout_secs = 30        # answer 504 after this long (default 30; 0 = no limit)
-# csrf_trusted_origins = ["http://localhost:5173"]  # Vite / other non-same-origin UIs
+# csrf_trusted_origins = ["http://localhost:7856"]  # Vite / other non-same-origin UIs
 
 [audit]
 ip = "full"                      # "full" | "truncated" | "hashed"
@@ -198,3 +198,46 @@ screen, the login page included, while `is_development_mode` is on. It reads the
 At start-up the server warns when the database user is `root` with the password `root`
 while the server or the database is reachable from the network, and when
 `is_development_mode` is on while the server listens on a network address.
+
+## Roles given for one scope
+
+A role is normally held everywhere in the organization. An administrator with `roles.manage` can instead give it for one
+scope of a plugin that provides scopes (`[data] isolation = "<plugin>.<scope>"`, see the plugin manifest), for example
+one company: the grant is stored with the scope `<plugin>.<scope>:<key>` (`company.company:abc`) in
+`org_user_roles.scope` (empty means the whole organization).
+
+- The role counts only while the person is **working in** that scope: the provider plugin's `rule_scope_<scope>_current`
+  answers which key that is. In any other scope they do not hold it. Record rules, page and app roles, `context::get`
+  and hooks all see the same roles.
+- A scoped grant never gives an organization-wide right: the organization's permissions, its administrator and role-holder
+  lists, `org_admin` and `user_manager` ignore it (those two cannot be given for a scope at all).
+- If the provider cannot say which scope the person works in, the scoped roles count for nothing.
+- Giving or taking one away: `POST /api/ui/organizations/{db}/members/{user}/roles` with `{ role, scope }`,
+  `DELETE .../roles/{role}?scope=...`, and `GET .../scoped-roles` to list them. Organization-wide grants and revokes
+  never touch scoped ones, and the other way round.
+- Cost: a person with scoped grants costs one provider call on pages and app lists (written to the plugin call audit);
+  everyone else costs nothing extra.
+
+## Which plugins a scope has
+
+A plugin that keeps its data in a provided scope (`[data] isolation = "<plugin>.<scope>"`) can be left out of a scope.
+The provider answers `rule_scope_<scope>_plugins` with a list of plugin names, or nothing when it limits none. While a
+person works in a scope whose list leaves the plugin out, the plugin is missing from the launcher and its pages, and
+its calls are refused with 403. Plugins that keep their data for the whole organization are never limited.
+
+## Who may work in which company, and customers
+
+The scope a plugin provides that people work in one at a time (companies) is named in the provider's manifest
+(`[plugin.meta] working_scope = "company"`). The kernel does not read the provider's tables: it asks
+`rule_scope_<scope>_choices`, passing `{ user, roles }` (the roles held everywhere), and expects a list of
+`{ id, name, is_default }`. That function must answer from its arguments and its own data only, because the kernel asks
+it while it works out `context::get`. The kernel keeps the person's remembered choice and picks the current one: the
+remembered one if it is still offered, else the default, else the first. The shell's company switcher and
+`context::get().company` come from this.
+
+A role whose name ends in `.portal` (for example `company.portal`) is for people outside the staff. Someone who holds only
+such roles opens the pages and apps that name one of their roles, or `member`, and nothing by default: not the
+pages of plugins that name no roles, and not the plugin that gave them the role. A person who also holds a staff role is
+staff.
+
+A plugin that keeps its data in a scope is also left out when a plugin it depends on, kept in the same scope, is left out.

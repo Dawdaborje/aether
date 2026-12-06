@@ -460,6 +460,18 @@ pub async fn prepare_call(
         })?;
 
     let manifest = &loaded.manifest;
+    // A plugin that keeps its data per scope (a company) can be left out of a scope by the scope's provider.
+    if matches!(identity.actor, Actor::User(_))
+        && !function.starts_with(crate::kernel::host::guard::SCOPE_PREFIX)
+        && !function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX)
+        && let Some(spec) = manifest.provided_scope()
+        && scope_blocks(state, identity, spec, plugin_name).await
+    {
+        return Err(CallError::new(
+            StatusCode::FORBIDDEN,
+            "this plugin is not enabled where you are working",
+        ));
+    }
     let (granted, mut models) = if anonymous {
         let models = anonymous_grants(manifest, &loaded.schemas, &public_models);
         let readable = models.values().any(|grant| grant.can_read);
@@ -502,7 +514,8 @@ pub async fn prepare_call(
     // The kernel's own jobs are not held to a person's rules, and neither are the small
     // functions (`rule_var_*`) that answer a rule's variables: they would need the rules they feed.
     let bypass_rules = matches!(identity.actor, Actor::System(_))
-        || function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX);
+        || function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX)
+        || function.starts_with(crate::kernel::host::guard::SCOPE_PREFIX);
     let host = PluginHostContext::new(
         plugin_name,
         granted,
@@ -772,6 +785,37 @@ impl crate::kernel::PluginCaller for NestedCalls {
         translator.translate(plugin, key, params, &chain)
     }
 
+    async fn working_choices(&self) -> Option<Vec<crate::company_context::CompanyChoice>> {
+        let Actor::User(user) = &self.identity.actor else {
+            return None;
+        };
+        let key = "working.choices";
+        if let Some(cached) = self.identity.rule_cache.get(key) {
+            return serde_json::from_value(cached).ok();
+        }
+        let choices = working_choices(&self.state, &self.identity.org_db, user).await;
+        self.identity.rule_cache.set(key, serde_json::to_value(&choices).unwrap_or(Value::Null));
+        choices
+    }
+
+    async fn installed(&self) -> Vec<Value> {
+        let (Ok(org), Ok(core)) = (self.state.org(&self.identity.org_db).await, self.state.core().await) else {
+            return Vec::new();
+        };
+        let Ok(rows) = installed::list_cached(&self.state.cache, &self.identity.org_db, &org).await else {
+            return Vec::new();
+        };
+        let layout = crate::app_dir::AppDir::new(&self.state.config.app_dir);
+        let mut out = Vec::new();
+        for row in rows.iter().filter(|row| row.is_enabled) {
+            let facts = crate::plugin_manager::scope_plugins::facts(&core, &layout, &row.plugin_name, &row.version)
+                .await
+                .unwrap_or_default();
+            out.push(json!({ "name": row.plugin_name, "label": facts.label, "scope": facts.scope, "dependencies": facts.dependencies }));
+        }
+        out
+    }
+
     async fn available(&self, plugin: &str) -> bool {
         let Ok(org) = self.state.org(&self.identity.org_db).await else {
             return false;
@@ -826,6 +870,155 @@ pub async fn run_system_call_as(
     request_id: &str,
 ) -> Result<Value, SystemCallError> {
     run_system_call_from(state, org_db, actor_name, None, "kernel", plugin, function, payload, request_id).await
+}
+
+/// The plugin that provides the scope people work in one at a time (companies), and that scope's name: the first
+/// installed plugin naming one in `[plugin.meta] working_scope`.
+pub async fn working_provider(state: &AppState, org_db: &str) -> Option<(String, String)> {
+    let org = state.org(org_db).await.ok()?;
+    let core = state.core().await.ok()?;
+    let rows = installed::list_cached(&state.cache, org_db, &org).await.ok()?;
+    let layout = crate::app_dir::AppDir::new(&state.config.app_dir);
+    let mut found = Vec::new();
+    for row in rows.iter().filter(|row| row.is_enabled) {
+        if let Some(facts) = crate::plugin_manager::scope_plugins::facts(&core, &layout, &row.plugin_name, &row.version).await
+            && let Some(scope) = facts.working_scope
+        {
+            found.push((row.plugin_name.clone(), scope));
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
+/// The companies `user` may work in: what the scope provider's `rule_scope_<scope>_choices` answers for them and their
+/// organization-wide roles. `None` when no plugin provides a scope or the provider cannot answer.
+pub async fn working_choices(state: &AppState, org_db: &str, user: &str) -> Option<Vec<crate::company_context::CompanyChoice>> {
+    let (provider, scope) = working_provider(state, org_db).await?;
+    let org = state.org(org_db).await.ok()?;
+    let roles = crate::roles::roles_of_cached(&state.cache, org_db, &org, user).await.unwrap_or_default();
+    let function = format!("{}{scope}_choices", crate::kernel::host::guard::SCOPE_PREFIX);
+    match run_system_call(state, org_db, &provider, &function, json!({ "user": user, "roles": roles }), "working-scope").await {
+        Ok(answer) => serde_json::from_value(answer).ok(),
+        Err(error) => {
+            log::warn!("{org_db}: `{provider}.{function}`: {}", error.message);
+            None
+        }
+    }
+}
+
+/// Whether the scope the caller works in leaves `plugin` out: `spec` (`<plugin>.<scope>`) is the scope the plugin keeps
+/// its data in, and that scope's provider says which plugins it has. Asked once per request. A provider that cannot
+/// answer limits nothing (the data stays scoped regardless).
+pub async fn scope_blocks(state: &AppState, identity: &Identity, spec: &str, plugin: &str) -> bool {
+    let Some((provider, name)) = spec.split_once('.') else {
+        return false;
+    };
+    if provider == plugin || !matches!(identity.actor, Actor::User(_)) {
+        return false;
+    }
+    let key = format!("scope.{spec}.plugins");
+    let answer = match identity.rule_cache.get(&key) {
+        Some(answer) => answer,
+        None => {
+            let function = crate::plugin_manager::scope_plugins::function_for(name);
+            let caller = NestedCalls { state: state.clone(), identity: identity.clone(), event_depth: 0 };
+            let answer = match crate::kernel::PluginCaller::call(&caller, provider, &function, json!({}), vec![format!("{provider}.{function}")]).await {
+                Ok(answer) => answer,
+                Err(error) => {
+                    log::warn!("{}: `{provider}.{function}`: {error:?}", identity.org_db);
+                    Value::Null
+                }
+            };
+            identity.rule_cache.set(&key, answer.clone());
+            answer
+        }
+    };
+    use crate::plugin_manager::scope_plugins::{facts, is_blocked};
+    if is_blocked(&answer, plugin) {
+        return true;
+    }
+    // A plugin whose dependency, kept in the same scope, is left out cannot work either.
+    let (Ok(org), Ok(core)) = (state.org(&identity.org_db).await, state.core().await) else {
+        return false;
+    };
+    let Ok(rows) = installed::list_cached(&state.cache, &identity.org_db, &org).await else {
+        return false;
+    };
+    let layout = crate::app_dir::AppDir::new(&state.config.app_dir);
+    let Some(own) = rows.iter().find(|row| row.plugin_name == plugin && row.is_enabled) else {
+        return false;
+    };
+    let Some(own) = facts(&core, &layout, plugin, &own.version).await else {
+        return false;
+    };
+    for dependency in own.dependencies.iter().filter(|dependency| dependency.as_str() != provider) {
+        let Some(row) = rows.iter().find(|row| &row.plugin_name == dependency && row.is_enabled) else {
+            continue;
+        };
+        let same_scope = facts(&core, &layout, dependency, &row.version).await.and_then(|f| f.scope).as_deref() == Some(spec);
+        if same_scope && is_blocked(&answer, dependency) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The plugins of `installed` (name, version) that the scope the caller works in leaves out.
+pub async fn scope_hidden(state: &AppState, identity: &Identity, installed: &[(String, String)]) -> std::collections::HashSet<String> {
+    let mut hidden = std::collections::HashSet::new();
+    if !matches!(identity.actor, Actor::User(_)) {
+        return hidden;
+    }
+    let Ok(core) = state.core().await else {
+        return hidden;
+    };
+    let layout = crate::app_dir::AppDir::new(&state.config.app_dir);
+    for (plugin, version) in installed {
+        if let Some(spec) = crate::plugin_manager::scope_plugins::provided_scope(&core, &layout, plugin, version).await
+            && scope_blocks(state, identity, &spec, plugin).await
+        {
+            hidden.insert(plugin.clone());
+        }
+    }
+    hidden
+}
+
+/// A person's roles for what they work on now: the ones they hold everywhere, plus the ones given for a scope
+/// (`<plugin>.<scope>:<key>`) that is the scope they are working in, as the plugin providing the scope says. A scope whose
+/// provider cannot say counts for nothing. Only people who were given a scoped role cost the extra call, which is
+/// recorded in the plugin call audit under them.
+pub async fn effective_roles(
+    state: &AppState,
+    org_name: &str,
+    org: &crate::databases::Db,
+    user: &str,
+) -> Result<Vec<String>, surrealdb::Error> {
+    let mut names = crate::roles::roles_of_cached(&state.cache, org_name, org, user).await?;
+    let grants = crate::roles::scoped_grants_cached(&state.cache, org_name, org, user).await?;
+    if grants.is_empty() {
+        return Ok(names);
+    }
+    let mut working: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    for (role, scope) in grants {
+        let Some((spec, key)) = crate::roles::split_scope(&scope) else {
+            continue;
+        };
+        if !working.contains_key(spec) {
+            let (plugin, name) = spec.split_once('.').unwrap_or_default();
+            let now = run_user_call(state, org_name, user, plugin, &format!("rule_scope_{name}_current"), json!({}), "scoped-roles")
+                .await
+                .ok()
+                .and_then(|answer| answer.as_str().filter(|key| !key.is_empty()).map(str::to_string));
+            working.insert(spec.to_string(), now);
+        }
+        if working.get(spec).and_then(|now| now.as_deref()) == Some(key) {
+            names.push(role);
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 /// The context `plugin` runs in for `user`: their model grants, record and field rules and roles, the
@@ -1001,8 +1194,9 @@ pub async fn record_readable(
     let Some(grant) = prepared.host.model(model) else {
         return Ok(false);
     };
-    // Nothing limits reading: no need to ask the database.
-    if !grant.rules.as_ref().is_some_and(|rules| rules.limits(crate::data_model::Operation::Read)) {
+    // Nothing limits reading (no rule, no data scope): no need to ask the database.
+    let scoped = grant.schema.as_ref().is_some_and(|schema| schema.scope.is_some());
+    if !scoped && !grant.rules.as_ref().is_some_and(|rules| rules.limits(crate::data_model::Operation::Read)) {
         return Ok(true);
     }
     let mut host = prepared.host.clone();

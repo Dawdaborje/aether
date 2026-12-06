@@ -289,8 +289,8 @@ API (developers only): `GET /api/ui/models`, `POST /api/ui/models/{plugin}/plan`
 
 ## Not yet
 
-`file` fields, one-to-many child lines, a data migration for unsafe type changes (shipped
-by the plugin), and per-organization custom fields on top of a plugin's models.
+A data migration for unsafe type changes (shipped by the plugin), and per-organization custom
+fields on top of a plugin's models. (`image` and `file` fields and one-to-many `child` rows are built.)
 
 ## Extending and inheriting models (design, decided; not built yet)
 

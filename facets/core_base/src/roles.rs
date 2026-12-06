@@ -26,6 +26,11 @@ pub const USER_MANAGER: &str = "user_manager";
 /// pages meant for customers, who are members of the organization without a role.
 pub const MEMBER: &str = "member";
 
+/// A role for people outside the staff, such as a customer's `company.portal`: its name ends in `.portal`.
+pub fn is_external(role: &str) -> bool {
+    role.rsplit_once('.').is_some_and(|(_, last)| last == "portal")
+}
+
 /// Prefix for organization-defined roles (`custom.shift_lead`).
 pub const CUSTOM_PREFIX: &str = "custom.";
 
@@ -55,6 +60,8 @@ pub enum RoleError {
     UnknownModel(String),
     #[error("`{0}` is not an operation (use read, create, write or delete)")]
     UnknownOperation(String),
+    #[error("a role can be given for one scope as `<plugin>.<scope>:<key>`, not `{0}`")]
+    BadScope(String),
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,6 +143,20 @@ pub async fn grant_by_id(
     core_user_id: &str,
     role: &str,
 ) -> Result<(), RoleError> {
+    grant_in(db, core_user_id, role, "").await
+}
+
+async fn grant_in(
+    db: &Surreal<Client>,
+    core_user_id: &str,
+    role: &str,
+    scope: &str,
+) -> Result<(), RoleError> {
+    if role == ORG_ADMIN || role == USER_MANAGER {
+        if !scope.is_empty() {
+            return Err(RoleError::BadScope(format!("`{role}` is an organization-wide role")));
+        }
+    }
     if role == ORG_ADMIN {
         ensure_org_admin(db).await?;
     } else if role == USER_MANAGER {
@@ -165,14 +186,81 @@ pub async fn grant_by_id(
         ));
     };
     db.query(
-        "UPSERT org_user_roles SET org_user = $user, role = $role, deleted_at = NONE, deleted_by = NONE \
-         WHERE org_user = $user AND role = $role;",
+        "UPSERT org_user_roles SET org_user = $user, role = $role, scope = $scope, deleted_at = NONE, deleted_by = NONE \
+         WHERE org_user = $user AND role = $role AND scope = $scope;",
     )
         .bind(("user", user_id))
         .bind(("role", role_id))
+        .bind(("scope", scope.to_string()))
         .await?
         .check()?;
     Ok(())
+}
+
+/// Give the person a role in one scope only (`<plugin>.<scope>:<key>`, for example `company.company:abc`): it counts
+/// while that scope is the one they work in, and never as an organization-wide right.
+pub async fn grant_scoped(db: &Surreal<Client>, core_user_id: &str, role: &str, scope: &str) -> Result<(), RoleError> {
+    check_scope(scope)?;
+    grant_in(db, core_user_id, role, scope).await
+}
+
+/// Take a role given for one scope away again.
+pub async fn revoke_scoped(db: &Surreal<Client>, core_user_id: &str, role: &str, scope: &str) -> Result<(), RoleError> {
+    check_scope(scope)?;
+    revoke_in(db, core_user_id, role, scope).await
+}
+
+/// `<plugin>.<scope>:<key>`: the scope the provider plugin names and the key within it.
+pub fn split_scope(scope: &str) -> Option<(&str, &str)> {
+    let (spec, key) = scope.split_once(':')?;
+    let (plugin, name) = spec.split_once('.')?;
+    let plain = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    (plain(plugin) && plain(name) && !key.is_empty() && key.len() <= 128 && !key.chars().any(char::is_whitespace)).then_some((spec, key))
+}
+
+fn check_scope(scope: &str) -> Result<(), RoleError> {
+    split_scope(scope).map(|_| ()).ok_or_else(|| RoleError::BadScope(scope.to_string()))
+}
+
+/// A person's grants limited to a scope, as `(role, scope)`, served from the warm set when present.
+pub async fn scoped_grants_cached(
+    cache: &crate::cache::Cache,
+    org: &str,
+    db: &Surreal<Client>,
+    core_user_id: &str,
+) -> Result<Vec<(String, String)>, surrealdb::Error> {
+    let key = format!("{org}#scoped");
+    let pack = |rows: &[(String, String)]| rows.iter().map(|(role, scope)| format!("{role}\t{scope}")).collect::<Vec<_>>();
+    if let Ok(Some(rows)) = cache.warm_get_roles(&key, core_user_id) {
+        return Ok(rows.iter().filter_map(|row| row.split_once('\t')).map(|(r, s)| (r.to_string(), s.to_string())).collect());
+    }
+    let rows = scoped_grants(db, core_user_id).await?;
+    let _ = cache.warm_set_roles(&key, core_user_id, &pack(&rows));
+    Ok(rows)
+}
+
+/// Forget a person's cached scoped grants (after one was given or taken away).
+pub fn forget_scoped(cache: &crate::cache::Cache, org: &str, core_user_id: &str) {
+    let _ = cache.warm_invalidate_roles(&format!("{org}#scoped"), core_user_id);
+}
+
+/// A person's grants limited to a scope, as `(role, scope)`.
+pub async fn scoped_grants(db: &Surreal<Client>, core_user_id: &str) -> Result<Vec<(String, String)>, surrealdb::Error> {
+    #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+    struct Row {
+        role: String,
+        scope: String,
+    }
+    let mut response = db
+        .query(
+            "SELECT role.name AS role, scope FROM org_user_roles \
+             WHERE org_user.core_user_id = $user AND deleted_at = NONE AND org_user.deleted_at = NONE AND scope != '';",
+        )
+        .bind(("user", core_user_id.to_string()))
+        .await?
+        .check()?;
+    let rows: Vec<Row> = response.take(0)?;
+    Ok(rows.into_iter().map(|row| (row.role, row.scope)).collect())
 }
 
 /// Take a role away (soft-delete). Taking a role the person does not have is harmless.
@@ -181,14 +269,24 @@ pub async fn revoke_by_id(
     core_user_id: &str,
     role: &str,
 ) -> Result<(), RoleError> {
+    revoke_in(db, core_user_id, role, "").await
+}
+
+async fn revoke_in(
+    db: &Surreal<Client>,
+    core_user_id: &str,
+    role: &str,
+    scope: &str,
+) -> Result<(), RoleError> {
     db.query(
         "LET $r = (SELECT VALUE id FROM roles WHERE name = $role LIMIT 1)[0]; \
          LET $u = (SELECT VALUE id FROM org_users WHERE core_user_id = $user AND deleted_at = NONE LIMIT 1)[0]; \
          UPDATE org_user_roles SET deleted_at = time::now() \
-         WHERE role = $r AND org_user = $u AND deleted_at = NONE;",
+         WHERE role = $r AND org_user = $u AND scope = $scope AND deleted_at = NONE;",
     )
     .bind(("role", role.to_string()))
     .bind(("user", core_user_id.to_string()))
+    .bind(("scope", scope.to_string()))
     .await?
     .check()?;
     Ok(())
@@ -246,6 +344,10 @@ pub fn allows_in_plugin(
     if !required.is_empty() {
         return allows(user_roles, required);
     }
+    // Someone who holds only external roles (a customer) opens what names a role or `member`, and nothing by default.
+    if !user_roles.is_empty() && user_roles.iter().all(|role| is_external(role)) {
+        return false;
+    }
     let prefix = format!("{plugin}.");
     let offered: Vec<&String> = org_roles.iter().filter(|r| r.starts_with(&prefix)).collect();
     if offered.is_empty() {
@@ -274,6 +376,30 @@ pub fn allows(user_roles: &[String], required: &[String]) -> bool {
     required
         .iter()
         .any(|need| user_roles.iter().any(|have| have == need))
+}
+
+#[cfg(test)]
+mod external_role_tests {
+    use super::*;
+
+    #[test]
+    fn a_customer_sees_only_what_names_a_role_of_theirs_or_member() {
+        let customer = vec!["company.portal".to_string()];
+        let staff = vec!["hr.manager".to_string()];
+        let none: Vec<String> = Vec::new();
+        // A page with no roles in a plugin with no roles: open to staff, not to a customer.
+        assert!(allows_in_plugin(&staff, &none, "calendar", &[]));
+        assert!(!allows_in_plugin(&customer, &none, "calendar", &[]));
+        // Not even the plugin that gave them the role, unless the page names it.
+        assert!(!allows_in_plugin(&customer, &none, "company", &["company.portal".into()]));
+        assert!(allows_in_plugin(&customer, &["company.portal".to_string()], "company", &[]));
+        // Pages written for customers keep working.
+        assert!(allows_in_plugin(&customer, &[MEMBER.to_string()], "helpdesk_portal", &[]));
+        // A person with a portal role and a staff role is staff.
+        let both = vec!["company.portal".to_string(), "hr.manager".to_string()];
+        assert!(allows_in_plugin(&both, &none, "calendar", &[]));
+        assert!(is_external("company.portal") && !is_external("custom.portal_admin") && !is_external("portal"));
+    }
 }
 
 #[cfg(test)]
@@ -367,7 +493,7 @@ async fn roles_of_uncached(
         .query(
             "SELECT VALUE role.name FROM org_user_roles \
              WHERE org_user.core_user_id = $user AND deleted_at = NONE \
-               AND org_user.deleted_at = NONE;",
+               AND org_user.deleted_at = NONE AND scope = '';",
         )
         .bind(("user", core_user_id.to_string()))
         .await?
@@ -630,6 +756,14 @@ pub struct RoleHolder {
     pub display_name: String,
 }
 
+/// Someone who holds a role for one scope only (`<plugin>.<scope>:<key>`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScopedHolder {
+    pub user_id: String,
+    pub display_name: String,
+    pub scope: String,
+}
+
 /// A role with the people who hold it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RoleSummary {
@@ -637,7 +771,10 @@ pub struct RoleSummary {
     pub label: String,
     pub description: Option<String>,
     pub is_system: bool,
+    /// Who holds it everywhere in the organization.
     pub holders: Vec<RoleHolder>,
+    /// Who holds it for one scope only (one company).
+    pub scoped_holders: Vec<ScopedHolder>,
 }
 
 /// True when `name` is an organization-defined custom role.
@@ -698,6 +835,7 @@ pub async fn create_custom(
         description,
         is_system: false,
         holders: Vec::new(),
+        scoped_holders: Vec::new(),
     })
 }
 
@@ -821,12 +959,14 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
         role: String,
         user_id: Option<String>,
         who: Option<String>,
+        #[serde(default)]
+        scope: Option<String>,
     }
     let mut response = db
         .query(
             "SELECT name, label, description, is_system FROM roles ORDER BY name; \
              SELECT role.name AS role, org_user.core_user_id AS user_id, \
-                    org_user.display_name AS who \
+                    org_user.display_name AS who, scope \
              FROM org_user_roles \
              WHERE deleted_at = NONE AND org_user.deleted_at = NONE;",
         )
@@ -848,9 +988,21 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
                     || (row.name.contains('.') && !is_custom_role(&row.name))
             });
             RoleSummary {
+                scoped_holders: held
+                    .iter()
+                    .filter(|h| h.role == row.name && h.scope.as_deref().is_some_and(|scope| !scope.is_empty()))
+                    .filter_map(|h| {
+                        let user_id = h.user_id.clone()?;
+                        Some(ScopedHolder {
+                            display_name: h.who.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| user_id.clone()),
+                            scope: h.scope.clone().unwrap_or_default(),
+                            user_id,
+                        })
+                    })
+                    .collect(),
                 holders: held
                     .iter()
-                    .filter(|h| h.role == row.name)
+                    .filter(|h| h.role == row.name && h.scope.as_deref().unwrap_or_default().is_empty())
                     .filter_map(|h| {
                         let user_id = h.user_id.clone()?;
                         Some(RoleHolder {

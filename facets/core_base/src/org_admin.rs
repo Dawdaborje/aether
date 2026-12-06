@@ -35,6 +35,9 @@ pub enum OrganizationError {
     #[error("enter the organization's email address")]
     InvalidOrganizationEmail,
 
+    #[error("{0}")]
+    InvalidRegion(String),
+
     #[error("user username, email, and password are required")]
     MissingUserCredentials,
 
@@ -732,6 +735,12 @@ pub struct OrganizationProfile {
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logo_url: Option<String>,
+    /// ISO 3166-1 alpha-2 country the organization is established in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// ISO 4217 currency its books are kept in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_user_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -751,6 +760,10 @@ struct OrgProfileRow {
     description: Option<String>,
     #[serde(default)]
     email: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
+    #[serde(default)]
+    currency: Option<String>,
     logo_file: Option<String>,
     owner_user_id: Option<String>,
     #[serde(default)]
@@ -817,6 +830,44 @@ pub struct OrganizationUpdate<'a> {
     /// Replaces the organization's email; it cannot be cleared.
     pub email: Option<&'a str>,
     pub description: Option<Option<&'a str>>,
+    /// Replaces the country (ISO 3166-1 alpha-2); it cannot be cleared.
+    pub country: Option<&'a str>,
+    /// Replaces the currency (ISO 4217); it cannot be cleared.
+    pub currency: Option<&'a str>,
+}
+
+/// Set the country and currency together (first-run setup); each is checked like an update's.
+pub async fn set_region(
+    db: &Surreal<Client>,
+    namespace: &str,
+    db_name: &str,
+    country: &str,
+    currency: &str,
+) -> Result<(), OrganizationError> {
+    let country = region_code(country, 2, "country")?;
+    let currency = region_code(currency, 3, "currency")?;
+    db.use_ns(namespace).await?;
+    db.use_db("core").await?;
+    db.query(
+        "UPDATE organizations SET country = $country, currency = $currency, date_updated = time::now() \
+         WHERE db_name = $org;",
+    )
+    .bind(("country", country))
+    .bind(("currency", currency))
+    .bind(("org", db_name.to_string()))
+    .await?
+    .check()?;
+    Ok(())
+}
+
+/// A country (2 letters) or currency (3 letters) code, upper-cased; anything else is refused.
+fn region_code(value: &str, length: usize, what: &str) -> Result<String, OrganizationError> {
+    let code = value.trim().to_ascii_uppercase();
+    if code.len() == length && code.chars().all(|c| c.is_ascii_alphabetic()) {
+        Ok(code)
+    } else {
+        Err(OrganizationError::InvalidRegion(format!("Choose a valid {what}.")))
+    }
 }
 
 fn logo_url_for(db_name: &str, logo_file: Option<&str>) -> Option<String> {
@@ -863,6 +914,8 @@ async fn profile_from_row(
         name: row.name,
         description: row.description,
         email: row.email,
+        country: row.country,
+        currency: row.currency,
         owner_user_id: row.owner_user_id,
         owner_login,
         member_count,
@@ -881,7 +934,7 @@ pub async fn list_profiles(
     db.use_db("core").await?;
     let mut response = db
         .query(
-            "SELECT name, db_name, description, email, logo_file, owner_user_id, \
+            "SELECT name, db_name, description, email, country, currency, logo_file, owner_user_id, \
              disabled_at, date_created, date_updated FROM organizations ORDER BY name;",
         )
         .await?
@@ -904,7 +957,7 @@ pub async fn get_profile(
     db.use_db("core").await?;
     let mut response = db
         .query(
-            "SELECT name, db_name, description, email, logo_file, owner_user_id, \
+            "SELECT name, db_name, description, email, country, currency, logo_file, owner_user_id, \
              disabled_at, date_created, date_updated FROM organizations WHERE db_name = $org LIMIT 1;",
         )
         .bind(("org", db_name.to_string()))
@@ -959,6 +1012,20 @@ pub async fn update_profile(
             "UPDATE organizations SET email = $email, date_updated = time::now() WHERE db_name = $org;",
         )
         .bind(("email", email.trim().to_string()))
+        .bind(("org", db_name.to_string()))
+        .await?
+        .check()?;
+    }
+    for (column, value, length, what) in [
+        ("country", update.country, 2, "country"),
+        ("currency", update.currency, 3, "currency"),
+    ] {
+        let Some(value) = value else { continue };
+        let code = region_code(value, length, what)?;
+        db.query(format!(
+            "UPDATE organizations SET {column} = $code, date_updated = time::now() WHERE db_name = $org;"
+        ))
+        .bind(("code", code))
         .bind(("org", db_name.to_string()))
         .await?
         .check()?;

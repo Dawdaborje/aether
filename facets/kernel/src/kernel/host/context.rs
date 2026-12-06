@@ -123,6 +123,18 @@ pub trait PluginCaller: Send + Sync {
         false
     }
 
+    /// The companies (or other working scope) the caller may work in, as the scope's provider answers. `None` when no
+    /// plugin provides one, or there is no organization to ask.
+    async fn working_choices(&self) -> Option<Vec<crate::company_context::CompanyChoice>> {
+        None
+    }
+
+    /// The plugins installed and enabled for this call's organization, as `{ name, label, scope, dependencies }`
+    /// (`scope` is the provided scope the plugin keeps its data in, or null). Empty where there is no organization.
+    async fn installed(&self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+
     /// `i18n::t`: the text of `key` in `plugin`'s catalogs, in the caller's language or in `locale`
     /// when one is named. `None` when this call has no catalogs to ask (a background job).
     async fn translate(

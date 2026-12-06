@@ -11,7 +11,7 @@
 //! * [`ip`] decides which client address a request came from and how it is
 //!   stored.
 
-pub use aether_core_base::access::{api_token, chain, ratelimit};
+pub use aether_core_base::access::{api_token, chain, nexus_auth, nexus_store, ratelimit};
 pub mod chain_service;
 pub mod identity;
 pub mod ip;

@@ -7,6 +7,7 @@
 	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import type { Pathname } from '$app/types';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import ConfirmDialog from '$lib/components/dialogs/ConfirmDialog.svelte';
@@ -32,6 +33,7 @@
 		type PlatformUser
 	} from '$lib/org/api';
 	import MemberRoles from './MemberRoles.svelte';
+	import MemberScopedRoles from './MemberScopedRoles.svelte';
 	import MemberRolesCell from './MemberRolesCell.svelte';
 
 	let {
@@ -42,7 +44,7 @@
 		db: string;
 		userId: string;
 		/** Where to return after remove, or when the member is missing. */
-		listHref: string;
+		listHref: Pathname;
 	} = $props();
 
 	const client = useQueryClient();
@@ -257,10 +259,6 @@
 									<dt class="text-muted-foreground">Email</dt>
 									<dd class="mt-0.5 font-medium">{member.email || platform?.email || '—'}</dd>
 								</div>
-								<div>
-									<dt class="text-muted-foreground">User id</dt>
-									<dd class="mt-0.5 font-mono text-xs break-all">{member.user_id}</dd>
-								</div>
 							</dl>
 						</section>
 
@@ -380,8 +378,8 @@
 									disabled={working || member.is_owner}
 									onclick={() =>
 										run(async () => {
-											const members = await setMemberActive(db, member.user_id, true);
-											member = members.find((m) => m.user_id === member.user_id) ?? member;
+											const members = await setMemberActive(db, userId, true);
+											member = members.find((m) => m.user_id === userId) ?? member;
 											notice = 'Member reactivated in this organization.';
 										})}
 								>
@@ -468,6 +466,7 @@
 								member = { ...target, roles: (target.roles ?? []).filter((r) => r !== name) };
 							})}
 					/>
+					<MemberScopedRoles {db} userId={member.user_id} catalog={roles} />
 				</Tabs.Content>
 
 				<Tabs.Content value="password">
@@ -486,7 +485,7 @@
 								disabled={working || newPassword.length < 8}
 								onclick={() =>
 									run(async () => {
-										await setMemberPassword(db, member.user_id, newPassword);
+										await setMemberPassword(db, userId, newPassword);
 										newPassword = '';
 										notice = 'Password updated.';
 									})}
@@ -503,7 +502,7 @@
 									disabled={working}
 									onclick={() =>
 										run(async () => {
-											const result = await sendMemberPasswordReset(db, member.user_id);
+											const result = await sendMemberPasswordReset(db, userId);
 											if (result.email_sent) {
 												notice = 'Reset link emailed.';
 												resetUrl = null;

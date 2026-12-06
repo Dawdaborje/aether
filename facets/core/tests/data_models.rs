@@ -3745,3 +3745,190 @@ async fn save_hooks_refuse_fill_in_and_switch_off_when_they_keep_failing() -> Te
     kernel_command(&ctx, "db::create", json!({ "model": "note", "data": { "title": "after" } })).await?;
     Ok(())
 }
+
+mod provided_scopes {
+    use std::sync::Arc;
+
+    use aether_core::data_model::schemas_scoped;
+    use aether_core::kernel::PluginCaller;
+
+    use super::*;
+
+    /// A plugin providing the scope `desk.branch` for one person: the branches they may see, and the one they work in.
+    struct Branches(&'static [&'static str], &'static str);
+
+    #[async_trait::async_trait]
+    impl PluginCaller for Branches {
+        async fn call(
+            &self,
+            _plugin: &str,
+            function: &str,
+            _payload: Value,
+            _trail: Vec<String>,
+        ) -> Result<Value, HostError> {
+            match function {
+                "rule_scope_branch_allowed" => Ok(json!(self.0)),
+                "rule_scope_branch_current" => Ok(json!(self.1)),
+                "rule_scope_branch_default" => Ok(json!("north")),
+                other => Err(HostError::Message(format!("no scope function {other}"))),
+            }
+        }
+    }
+
+    fn note_model() -> ModelDef {
+        let mut model: ModelDef = serde_json::from_value(json!({
+            "name": "note",
+            "fields": [{ "name": "title", "type": "string" }]
+        }))
+        .unwrap_or_else(|error| panic!("{error}"));
+        sync_ids(&mut model);
+        model
+    }
+
+    fn ctx_for(
+        world: &World,
+        model: &ModelDef,
+        scoped: bool,
+        provider: Branches,
+        bypass: bool,
+    ) -> PluginHostContext {
+        let grants: HashMap<String, ModelGrant> =
+            schemas_scoped(std::slice::from_ref(model), |_| scoped.then(|| "desk.branch".to_string()))
+                .into_iter()
+                .map(|(name, schema)| {
+                    let mut grant = ModelGrant::from_access(
+                        &name,
+                        &["read".into(), "write".into()],
+                        Some(&schema.table),
+                    );
+                    grant.schema = Some(schema);
+                    (name, grant)
+                })
+                .collect();
+        let mut ctx = PluginHostContext::new(
+            "desk",
+            ["db::query".to_string(), "db::mutate".to_string()].into_iter().collect(),
+            grants,
+            world.session.clone(),
+            DbScope::new(NAMESPACE, &world.org),
+            NotificationHub::default(),
+            CallInfo::new(
+                AuditContext {
+                    actor: Actor::User("users:ann".into()),
+                    request_id: "r".into(),
+                    ip: None,
+                    user_agent: None,
+                },
+                "f",
+            ),
+        )
+        .with_plugin_calls(Vec::new(), Vec::new(), Arc::new(provider));
+        ctx.bypass_rules = bypass;
+        ctx
+    }
+
+    async fn titles(ctx: &PluginHostContext) -> Result<Vec<String>, HostError> {
+        let reply = kernel_command(ctx, "db::find", json!({ "model": "note" })).await?;
+        let mut found: Vec<String> = reply["data"]
+            .as_array()
+            .map(|rows| rows.iter().filter_map(|r| r["title"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        found.sort();
+        Ok(found)
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+    async fn records_stay_in_the_scope_they_were_made_in() -> TestResult {
+        let Some(world) = World::new("scopes").await? else {
+            return Ok(());
+        };
+        let model = note_model();
+        world.apply(std::slice::from_ref(&model)).await?;
+        let make = |ctx: &PluginHostContext, title: &'static str| {
+            let data = json!({ "model": "note", "data": { "title": title } });
+            let ctx = ctx.clone();
+            async move { kernel_command(&ctx, "db::create", data).await }
+        };
+        let north = ctx_for(&world, &model, true, Branches(&["north"], "north"), false);
+        let south = ctx_for(&world, &model, true, Branches(&["south"], "south"), false);
+        let both = ctx_for(&world, &model, true, Branches(&["north", "south"], "north"), false);
+        // Records made before the model was scoped are claimed by the default scope (`north`) the first time the model
+        // is used in a scope.
+        let before = ctx_for(&world, &model, false, Branches(&[], ""), false);
+        make(&before, "old").await?;
+        make(&north, "n1").await?;
+        make(&south, "s1").await?;
+
+        assert_eq!(titles(&north).await?, ["n1", "old"]);
+        assert_eq!(titles(&south).await?, ["s1"]);
+        assert_eq!(titles(&both).await?, ["n1", "old", "s1"]);
+        // Not scoped, or not held to rules (the kernel's own jobs): everything.
+        assert_eq!(titles(&before).await?.len(), 3);
+        let kernel = ctx_for(&world, &model, true, Branches(&["north"], "north"), true);
+        assert_eq!(titles(&kernel).await?.len(), 3);
+
+        // A person cannot reach another scope's record by id, change it or delete it.
+        let south_id = kernel_command(&south, "db::find", json!({ "model": "note", "filter": { "title": "s1" } })).await?["data"][0]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let seen = kernel_command(&north, "db::get", json!({ "model": "note", "id": south_id })).await;
+        assert!(matches!(seen, Ok(ref v) if v["data"].is_null()) || seen.is_err(), "{seen:?}");
+        let changed = kernel_command(&north, "db::update", json!({ "model": "note", "id": south_id, "data": { "title": "hijacked" } })).await;
+        assert!(changed.is_err() || changed.as_ref().is_ok_and(|v| v["data"].is_null()), "{changed:?}");
+        assert_eq!(titles(&south).await?, ["s1"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+    async fn a_role_given_for_a_scope_counts_only_while_that_scope_is_worked_in() -> TestResult {
+        let Some(world) = World::new("scoped_roles").await? else {
+            return Ok(());
+        };
+        let model = note_model();
+        world.apply(std::slice::from_ref(&model)).await?;
+        world
+            .session
+            .query(
+                "UPSERT org_users SET core_user_id = 'users:ann', display_name = 'ann', is_active = true WHERE core_user_id = 'users:ann'; \
+                 UPSERT roles SET name = 'desk.accountant', label = 'accountant' WHERE name = 'desk.accountant'; \
+                 UPSERT roles SET name = 'desk.viewer', label = 'viewer' WHERE name = 'desk.viewer';",
+            )
+            .await?
+            .check()?;
+        aether_core::roles::grant_by_id(&world.session, "users:ann", "desk.viewer").await?;
+        aether_core::roles::grant_scoped(&world.session, "users:ann", "desk.accountant", "desk.branch:north").await?;
+        let roles_in = |branch: &'static str| {
+            let ctx = ctx_for(&world, &model, true, Branches(&["north", "south"], branch), false);
+            async move {
+                let reply = kernel_command(&ctx, "context::get", json!({})).await?;
+                let roles = reply.get("roles").or_else(|| reply["data"].get("roles")).cloned().unwrap_or_default();
+                Ok::<Vec<String>, HostError>(roles.as_array().into_iter().flatten().filter_map(|r| r.as_str().map(str::to_string)).collect())
+            }
+        };
+        assert_eq!(roles_in("north").await?, ["desk.accountant", "desk.viewer"]);
+        assert_eq!(roles_in("south").await?, ["desk.viewer"], "the scoped role is not held in another scope");
+        // A scoped role never counts as an organization-wide one.
+        assert_eq!(aether_core::roles::roles_of(&world.session, "users:ann").await?, ["desk.viewer"]);
+        // The role pages list who holds a role everywhere apart from who holds it in one scope only.
+        let listed = aether_core::roles::list(&world.session).await?;
+        let accountant = listed.iter().find(|role| role.name == "desk.accountant").ok_or("role missing")?;
+        assert!(accountant.holders.is_empty());
+        assert_eq!(accountant.scoped_holders.len(), 1);
+        assert_eq!(accountant.scoped_holders[0].scope, "desk.branch:north");
+        let viewer = listed.iter().find(|role| role.name == "desk.viewer").ok_or("role missing")?;
+        assert_eq!(viewer.holders.len(), 1);
+        assert!(viewer.scoped_holders.is_empty());
+        // Taking the organization-wide role away leaves the scoped one alone, and the other way round.
+        aether_core::roles::revoke_by_id(&world.session, "users:ann", "desk.viewer").await?;
+        assert_eq!(roles_in("north").await?, ["desk.accountant"]);
+        aether_core::roles::revoke_scoped(&world.session, "users:ann", "desk.accountant", "desk.branch:north").await?;
+        assert!(roles_in("north").await?.is_empty());
+        // A scope is `<plugin>.<scope>:<key>`, and the organization-wide kernel roles cannot be limited to one.
+        assert!(aether_core::roles::grant_scoped(&world.session, "users:ann", "desk.viewer", "north").await.is_err());
+        assert!(aether_core::roles::grant_scoped(&world.session, "users:ann", "org_admin", "desk.branch:north").await.is_err());
+        Ok(())
+    }
+}

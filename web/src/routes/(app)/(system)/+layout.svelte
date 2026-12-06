@@ -15,7 +15,7 @@
 	// `/desk/settings` is for org owner / org_admin.
 	// Being a developer opens none of those: they go by the roles held, like anyone's.
 	// The rest of `/desk` (Apps, Organizations, Schedules, Mantle, Health, Bridges, Studio) is for
-	// developers only; `/desk/users` is for nobody.
+	// developers only; `/system-administration/users` is for nobody.
 	// Legacy desk URLs (`/organizations`, …) stay reachable so they can 308 to `/desk/…`.
 	const onApps = $derived(routeId.startsWith('/(app)/(system)/apps'));
 	// `/manuals` is the end-user help, for every signed-in member; the server decides what each one sees.
@@ -42,12 +42,15 @@
 			routeId.startsWith('/(app)/(system)/desk/settings/')
 	);
 	const onDesk = $derived(routeId.startsWith('/(app)/(system)/desk'));
+	// System administration (the organization and its people) was part of the desk and keeps its rules.
+	const onAdministration = $derived(routeId.startsWith('/(app)/(system)/system-administration'));
 	const under = (prefix: string) => routeId === prefix || routeId.startsWith(`${prefix}/`);
-	const onClosedDesk = $derived(under('/(app)/(system)/desk/users'));
+	// Only the list is closed: a member's detail page is opened from an organization's Members tab.
+	const onClosedDesk = $derived(routeId === '/(app)/(system)/system-administration/users');
 	// An organization's people, roles and schedules in the desk: the same permissions as `/users`, …
-	const onOrgMembers = $derived(under('/(app)/(system)/desk/organizations/[db]/members'));
-	const onOrgRoles = $derived(under('/(app)/(system)/desk/organizations/[db]/roles'));
-	const onOrgSchedules = $derived(under('/(app)/(system)/desk/organizations/[db]/schedules'));
+	const onOrgMembers = $derived(under('/(app)/(system)/system-administration/organizations/[db]/members'));
+	const onOrgRoles = $derived(under('/(app)/(system)/system-administration/organizations/[db]/roles'));
+	const onOrgSchedules = $derived(under('/(app)/(system)/system-administration/organizations/[db]/schedules'));
 	const onOrgManagement = $derived(onOrgMembers || onOrgRoles || onOrgSchedules);
 	const onLegacyDesk = $derived(
 		[
@@ -65,7 +68,7 @@
 			(onUsers && authSession.canManageUsers) ||
 			(onRoles && authSession.canManageRoles) ||
 			(onSchedules && authSession.isOrgDeveloper) ||
-			(onDeskSettings && authSession.canManageOrg) ||
+			(onDeskSettings && (authSession.canManageOrg || authSession.isDeveloper)) ||
 			(onOrgMembers && authSession.isDeveloper && authSession.canManageUsers) ||
 			(onOrgRoles && authSession.isDeveloper && authSession.canManageRoles) ||
 			(onOrgSchedules && authSession.isDeveloper && authSession.isOrgDeveloper) ||
@@ -73,7 +76,7 @@
 				!onDeskSettings &&
 				!onClosedDesk &&
 				!onOrgManagement &&
-				(onDesk || onLegacyDesk))
+				(onDesk || onAdministration || onLegacyDesk))
 	);
 
 	$effect(() => {

@@ -188,7 +188,10 @@ pub async fn run_server(
         "core".into(),
         (*state.config).clone(),
         state.config_path.clone(),
+        state.clone(),
     );
+    setup.refresh().await;
+    let setup_gate = setup.clone();
     let mut app = Router::new()
         .merge(super::setup::routes(setup))
         .merge(core_routes())
@@ -208,6 +211,7 @@ pub async fn run_server(
             state.clone(),
             aether_authentication::csrf::csrf_protect,
         ))
+        .layer(axum::middleware::from_fn_with_state(setup_gate, super::setup::gate))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             aether_core::request_log::log_requests,

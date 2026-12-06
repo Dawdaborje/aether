@@ -86,7 +86,8 @@ run `aether --migrate` first.
 On a fresh install `aether --serve` applies the schema and seeds itself, then shows a
 **setup page** at `/web/setup` that asks for the organization's name and the administrator's
 username and password (see [Organizations](organizations.md)). `aether --init` does the same
-from the command line. After upgrading Aether,
+from the command line. Until setup has finished every other page and API call is refused (see
+[Organizations](organizations.md#while-setup-is-pending)). After upgrading Aether,
 apply new migrations with `aether --migrate` (migrations only — no
 re-seed and no new developer account). It brings the core database and every
 organization database up to date; `aether --migrate core` does only the core

@@ -32,6 +32,7 @@
 		type OrgRole,
 		type OwnershipTransfer
 	} from '$lib/org/api';
+	import { companyStore } from '$lib/company/companyStore.svelte';
 	import TransferOwnershipDialog from './TransferOwnershipDialog.svelte';
 	import MemberNameCell from './MemberNameCell.svelte';
 	import MemberRolesCell from './MemberRolesCell.svelte';
@@ -41,7 +42,7 @@
 		title = 'Members',
 		/**
 		 * Where row clicks go.
-		 * - `desk` (default): `/desk/users/{id}?org={db}` — full page outside org tabs
+		 * - `desk` (default): `/system-administration/users/{id}?org={db}` — full page outside org tabs
 		 * - `org`: `/users/{id}` — non-desk managers
 		 */
 		detailMode = 'desk',
@@ -92,6 +93,12 @@
 	let login = $state('');
 	let username = $state('');
 	let email = $state('');
+	/** Companies the invited person is given access to (when the organization uses companies). */
+	let companyIds = $state<string[]>([]);
+	const inviteExtra = $derived(companyIds.length ? { companies: companyIds } : undefined);
+	function toggleCompany(id: string, on: boolean) {
+		companyIds = on ? [...companyIds, id] : companyIds.filter((value) => value !== id);
+	}
 	let query = $state(textParam(page.url.searchParams, 'q'));
 	syncFilters(() => ({ q: query }));
 	let inviteNotice = $state<{
@@ -111,12 +118,13 @@
 	}
 
 	const invite = createMutation(() => ({
-		mutationFn: (input: { email: string; username?: string }) =>
+		mutationFn: (input: { email: string; username?: string; extra?: { companies?: string[] } }) =>
 			inviteOrganizationMember(db, input),
 		onSuccess: (result) => client.setQueryData(['org', db, 'members'], result.members)
 	}));
 	const addExisting = createMutation(() => ({
-		mutationFn: (login: string) => addOrganizationMember(db, { mode: 'existing', login }),
+		mutationFn: (input: { login: string; extra?: { companies?: string[] } }) =>
+			addOrganizationMember(db, { mode: 'existing', ...input }),
 		onSuccess: (next) => client.setQueryData(['org', db, 'members'], next as OrgMember[])
 	}));
 
@@ -227,7 +235,8 @@
 			if (mode === 'invite') {
 				const result = await invite.mutateAsync({
 					email: email.trim(),
-					username: username.trim() || undefined
+					username: username.trim() || undefined,
+					extra: inviteExtra
 				});
 				if (result.temporary_password) {
 					inviteNotice = {
@@ -239,8 +248,9 @@
 				}
 				username = '';
 				email = '';
+				companyIds = [];
 			} else {
-				await addExisting.mutateAsync(login.trim());
+				await addExisting.mutateAsync({ login: login.trim(), extra: inviteExtra });
 				login = '';
 			}
 		} catch (error) {
@@ -256,7 +266,7 @@
 			void goto(resolve(`/users/${id}`));
 			return;
 		}
-		void goto(`${resolve(`/desk/users/${id}`)}?org=${encodeURIComponent(db)}`);
+		void goto(`${resolve(`/system-administration/users/${id}`)}?org=${encodeURIComponent(db)}`);
 	}
 </script>
 
@@ -353,7 +363,30 @@
 				Existing user
 			</button>
 		</div>
+		{#snippet companyPicker()}
+			{#if companyStore.available && companyStore.companies.length > 0}
+				<fieldset class="space-y-1 text-sm">
+					<legend class="text-muted-foreground">Companies (optional)</legend>
+					<div class="flex flex-wrap gap-x-4 gap-y-1">
+						{#each companyStore.companies as company (company.id)}
+							<label class="flex items-center gap-1.5">
+								<input
+									type="checkbox"
+									checked={companyIds.includes(company.id)}
+									onchange={(event) => toggleCompany(company.id, event.currentTarget.checked)}
+								/>
+								{company.name}
+							</label>
+						{/each}
+					</div>
+					<p class="text-xs text-muted-foreground">
+						Without a choice the person works in the default company only.
+					</p>
+				</fieldset>
+			{/if}
+		{/snippet}
 		{#if mode === 'existing'}
+			{@render companyPicker()}
 			<div class="flex flex-wrap items-end gap-2">
 				<label class="min-w-[14rem] flex-1 space-y-1 text-sm">
 					<span class="text-muted-foreground">Username or email</span>
@@ -374,6 +407,7 @@
 					<Input bind:value={username} autocomplete="off" />
 				</label>
 			</div>
+			{@render companyPicker()}
 			<p class="text-xs text-muted-foreground">
 				A temporary password is generated and emailed (plain + HTML). You will also see it once here
 				if email is not configured.

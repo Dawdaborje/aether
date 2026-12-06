@@ -1149,3 +1149,39 @@ async fn an_event_reaches_the_plugins_that_listen_and_only_those() -> TestResult
     assert_eq!(kept["data"]["removed"], false);
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_member_joining_is_announced_to_the_plugins_that_listen_for_it() -> TestResult {
+    let Some(db) = connect().await? else {
+        return Ok(());
+    };
+    let (org, session) = fresh_org(&db, "member_added").await?;
+    for (name, enabled) in [("company", true), ("paused", false)] {
+        session
+            .query("CREATE installed_plugins SET plugin_name = $name, version = '1', is_enabled = $enabled;")
+            .bind(("name", name.to_string()))
+            .bind(("enabled", enabled))
+            .await?
+            .check()?;
+    }
+    for plugin in ["company", "paused", "ghost"] {
+        session
+            .query("CREATE event_subscriptions SET plugin = $plugin, event = 'aether.member_added', function_name = 'on_member_added', source = 'manifest';")
+            .bind(("plugin", plugin.to_string()))
+            .await?
+            .check()?;
+    }
+    aether_core::plugin_events::member_added(&session, &org, "users:ann", "ann@example.com", &json!({ "companies": ["a"] }), Some(("users:boss", &["org_admin".to_string()]))).await;
+    let mut response = session.query("SELECT plugin, function_name, payload FROM jobs;").await?.check()?;
+    let jobs: Vec<Value> = response.take(0)?;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0]["plugin"], "company");
+    assert_eq!(jobs[0]["function_name"], "on_member_added");
+    assert_eq!(jobs[0]["payload"]["event"], "aether.member_added");
+    assert_eq!(jobs[0]["payload"]["payload"]["user_id"], "users:ann");
+    assert_eq!(jobs[0]["payload"]["payload"]["extra"], json!({ "companies": ["a"] }));
+    assert_eq!(jobs[0]["payload"]["payload"]["invited_by"], "users:boss");
+    assert_eq!(jobs[0]["payload"]["payload"]["invited_by_roles"], json!(["org_admin"]));
+    Ok(())
+}

@@ -78,35 +78,17 @@
 			<NotificationBell />
 		{/if}
 		{#if companyStore.available && companyStore.currentName}
-			<DropdownMenu.Root>
-				<DropdownMenu.Trigger
-					disabled={!companyStore.canSwitch || companyStore.switching}
-					aria-label="Company"
-					title="Working company"
-					class="flex h-8 max-w-44 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-sidebar-foreground/85 transition outline-none enabled:cursor-pointer enabled:hover:bg-sidebar-accent enabled:hover:text-sidebar-accent-foreground disabled:cursor-default data-[state=open]:bg-sidebar-accent"
-				>
-					<span class="truncate">{companyStore.currentName}</span>
-					{#if companyStore.canSwitch}<AppIcon
-							name="chevron-down"
-							class="size-3 shrink-0 opacity-60"
-						/>{/if}
-				</DropdownMenu.Trigger>
-				{#if companyStore.canSwitch}
-					<DropdownMenu.Content align="end" class="min-w-52">
-						{#each companyStore.companies as company (company.id)}
-							<DropdownMenu.Item
-								disabled={companyStore.switching || company.id === companyStore.current?.id}
-								onclick={() => void companyStore.choose(company.id)}
-							>
-								<span class="flex-1 truncate">{company.name}</span>
-								{#if company.is_default}
-									<span class="text-xs text-muted-foreground">Default</span>
-								{/if}
-							</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.Content>
-				{/if}
-			</DropdownMenu.Root>
+			<button
+				type="button"
+				disabled={!companyStore.canSwitch}
+				onclick={() => companyStore.openSwitcher()}
+				aria-label="Switch company"
+				title={companyStore.canSwitch ? 'Switch company' : 'Working company'}
+				class="flex h-8 max-w-44 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-sidebar-foreground/85 transition outline-none enabled:cursor-pointer enabled:hover:bg-sidebar-accent enabled:hover:text-sidebar-accent-foreground disabled:cursor-default"
+			>
+				<span class="truncate">{companyStore.currentName}</span>
+				{#if companyStore.canSwitch}<AppIcon name="chevron-down" class="size-3 shrink-0 opacity-60" />{/if}
+			</button>
 		{/if}
 		{#if orgStore.currentName && !orgStore.isSingle}
 			<span

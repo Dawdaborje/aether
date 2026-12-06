@@ -35,7 +35,7 @@ describe('apiFetch CSRF', () => {
 
 	it('attaches X-CSRF-Token on POST when the cookie is present', async () => {
 		document.cookie = `${__csrfTest.CSRF_COOKIE}=tok123; Path=/`;
-		const fetchFn = vi.fn(async () => new Response('ok'));
+		const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('ok'));
 		await apiFetch('/api/auth/logout', { method: 'POST' }, fetchFn);
 		expect(fetchFn).toHaveBeenCalledOnce();
 		const init = fetchFn.mock.calls[0][1] as RequestInit;
@@ -46,7 +46,7 @@ describe('apiFetch CSRF', () => {
 	});
 
 	it('bootstraps the cookie via GET /api/auth/methods when missing', async () => {
-		const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+		const fetchFn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
 			const url = String(input);
 			if (url.includes('/api/auth/methods')) {
 				document.cookie = `${__csrfTest.CSRF_COOKIE}=bootstrapped; Path=/`;
@@ -90,7 +90,7 @@ describe('apiFetch CSRF', () => {
 
 	it('does not send a CSRF header on GET', async () => {
 		document.cookie = `${__csrfTest.CSRF_COOKIE}=tok123; Path=/`;
-		const fetchFn = vi.fn(async () => new Response('ok'));
+		const fetchFn = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('ok'));
 		await apiFetch('/api/auth/me', {}, fetchFn);
 		const headers = new Headers((fetchFn.mock.calls[0][1] as RequestInit).headers);
 		expect(headers.get(__csrfTest.CSRF_HEADER)).toBeNull();

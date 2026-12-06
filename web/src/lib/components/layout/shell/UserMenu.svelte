@@ -4,17 +4,29 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import UserAvatar from '$lib/components/auth/UserAvatar.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
-	import { appsStore } from '$lib/apps/appsStore.svelte';
-	import { iconRef } from '$lib/icons';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
-	import { navHref } from '../nav';
 	import { themeStore } from '$lib/theme/themeStore.svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { companyStore } from '$lib/company/companyStore.svelte';
 
 	let { tone = 'light' }: { tone?: 'light' | 'on-primary' } = $props();
 
 	const user = $derived(authSession.me?.user ?? null);
 	const name = $derived(user?.display_name || user?.username || user?.email || 'Account');
+
+	/** Something to show between the common entries and the theme row. */
+	const hasWorkspaceLinks = $derived(
+		authSession.isDeveloper ||
+			authSession.canManageUsers ||
+			authSession.canManageOrg ||
+			authSession.isOrgDeveloper
+	);
+
+	const themeModes = [
+		{ mode: 'light', icon: 'sun', label: 'Light' },
+		{ mode: 'dark', icon: 'moon', label: 'Dark' },
+		{ mode: 'system', icon: 'monitor', label: 'System' }
+	] as const;
 
 	async function signOut() {
 		await authSession.signOut();
@@ -46,7 +58,7 @@
 				</button>
 			{/snippet}
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end" class="h-(--account-menu-height) w-64">
+		<DropdownMenu.Content align="end" class="max-h-(--account-menu-height) w-64">
 			<DropdownMenu.Label class="space-y-0.5 font-normal">
 				<p class="text-sm font-medium">{name}</p>
 				{#if user.email}<p class="text-xs text-muted-foreground">{user.email}</p>{/if}
@@ -58,77 +70,73 @@
 			<DropdownMenu.Item onclick={() => goto(resolve('/profile'))}>
 				<AppIcon name="user" /> Profile
 			</DropdownMenu.Item>
+			{#if companyStore.canSwitch}
+				<DropdownMenu.Item onclick={() => companyStore.openSwitcher()}>
+					<AppIcon name="building-2" />
+					<span class="flex min-w-0 flex-1 flex-col">
+						<span>Switch company</span>
+						{#if companyStore.currentName}
+							<span class="truncate text-xs text-muted-foreground">{companyStore.currentName}</span>
+						{/if}
+					</span>
+				</DropdownMenu.Item>
+			{/if}
 			<DropdownMenu.Item onclick={() => goto(resolve('/manuals'))}>
 				<AppIcon name="book" />
 				{m.manuals_title()}
 			</DropdownMenu.Item>
-			{#if authSession.canManageUsers}
-				<DropdownMenu.Item onclick={() => goto(resolve('/users'))}>
-					<AppIcon name="users" /> Users
+			<!-- Only the places to go from here: a developer's tools are in the desk's own sidebar. -->
+			{#if hasWorkspaceLinks}
+				<DropdownMenu.Separator />
+			{/if}
+			{#if authSession.isDeveloper}
+				<DropdownMenu.Item onclick={() => goto(resolve('/system-administration'))}>
+					<AppIcon name="building-2" /> Administration
 				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/roles'))}>
-					<AppIcon name="shield" /> Roles
+				<DropdownMenu.Item onclick={() => goto(resolve('/desk'))}>
+					<AppIcon name="wrench" /> Desk
 				</DropdownMenu.Item>
+			{:else}
+				{#if authSession.canManageUsers}
+					<DropdownMenu.Item onclick={() => goto(resolve('/users'))}>
+						<AppIcon name="users" /> Users
+					</DropdownMenu.Item>
+					<DropdownMenu.Item onclick={() => goto(resolve('/roles'))}>
+						<AppIcon name="shield" /> Roles
+					</DropdownMenu.Item>
+				{/if}
+				{#if authSession.isOrgDeveloper}
+					<DropdownMenu.Item onclick={() => goto(resolve('/schedules'))}>
+						<AppIcon name="clock" /> Schedules
+					</DropdownMenu.Item>
+				{/if}
 			{/if}
 			{#if authSession.canManageOrg}
 				<DropdownMenu.Item onclick={() => goto(resolve('/desk/settings'))}>
 					<AppIcon name="settings" /> Settings
 				</DropdownMenu.Item>
 			{/if}
-			{#if authSession.isDeveloper}
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk'))}>
-					<AppIcon name="wrench" /> Desk
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk/organizations'))}>
-					<AppIcon name="building-2" /> Organizations
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk/apps'))}>
-					<AppIcon name="layout-grid" /> Apps
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk/schedules'))}>
-					<AppIcon name="clock" /> Schedules
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk/mantle'))}>
-					<AppIcon name="flame" /> Mantle
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk/bridges'))}>
-					<AppIcon name="plug" /> Bridges
-				</DropdownMenu.Item>
-				<DropdownMenu.Item onclick={() => goto(resolve('/desk/health'))}>
-					<AppIcon name="heart-pulse" /> System health
-				</DropdownMenu.Item>
-			{/if}
-			{#each appsStore.navLinks as link (link.plugin)}
-				{@const LinkIcon = iconRef(link.icon)}
-				<DropdownMenu.Item onclick={() => goto(navHref(link.href))}>
-					{#if LinkIcon}<AppIcon name={LinkIcon} />{/if}
-					{link.label}
-				</DropdownMenu.Item>
-			{/each}
-			{#if authSession.isOrgDeveloper && !authSession.isDeveloper}
-				<DropdownMenu.Item onclick={() => goto(resolve('/schedules'))}>
-					<AppIcon name="clock" /> Schedules
-				</DropdownMenu.Item>
-			{/if}
 			<DropdownMenu.Separator />
-			<DropdownMenu.Group>
-				<DropdownMenu.GroupHeading>Appearance</DropdownMenu.GroupHeading>
-				<DropdownMenu.RadioGroup
-					value={themeStore.userMode ?? 'system'}
-					onValueChange={(v) =>
-						themeStore.setUserMode(v === 'system' ? null : (v as 'light' | 'dark'))}
-				>
-					<DropdownMenu.RadioItem value="light" class="cursor-pointer">
-						<AppIcon name="sun" /> Light
-					</DropdownMenu.RadioItem>
-					<DropdownMenu.RadioItem value="dark" class="cursor-pointer">
-						<AppIcon name="moon" /> Dark
-					</DropdownMenu.RadioItem>
-					<DropdownMenu.RadioItem value="system" class="cursor-pointer">
-						<AppIcon name="monitor" /> System
-					</DropdownMenu.RadioItem>
-				</DropdownMenu.RadioGroup>
-			</DropdownMenu.Group>
+			<div class="flex items-center justify-between px-2 py-1.5">
+				<span class="text-xs text-muted-foreground">Theme</span>
+				<div role="group" aria-label="Theme" class="flex gap-1">
+					{#each themeModes as option (option.mode)}
+						{@const active = (themeStore.userMode ?? 'system') === option.mode}
+						<button
+							type="button"
+							title={option.label}
+							aria-label={option.label}
+							aria-pressed={active}
+							onclick={() => themeStore.setUserMode(option.mode === 'system' ? null : option.mode)}
+							class="grid size-7 place-items-center rounded-md outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring {active
+								? 'bg-accent text-foreground'
+								: 'text-muted-foreground'}"
+						>
+							<AppIcon name={option.icon} size={14} />
+						</button>
+					{/each}
+				</div>
+			</div>
 			<DropdownMenu.Separator />
 			<DropdownMenu.Item onclick={signOut}>Sign out</DropdownMenu.Item>
 		</DropdownMenu.Content>

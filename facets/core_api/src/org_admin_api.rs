@@ -99,6 +99,10 @@ pub fn routes() -> Router<AppState> {
             post(grant_role),
         )
         .route(
+            "/api/ui/organizations/{db}/members/{user_id}/scoped-roles",
+            get(scoped_roles),
+        )
+        .route(
             "/api/ui/organizations/{db}/members/{user_id}/roles/{role}",
             delete(revoke_role),
         )
@@ -122,10 +126,15 @@ enum MemberBody {
     },
     Existing {
         login: String,
+        /// Opaque to the kernel: told to the plugins that listen to `aether.member_added`.
+        #[serde(default)]
+        extra: Option<Value>,
     },
     Invite {
         email: String,
         username: Option<String>,
+        #[serde(default)]
+        extra: Option<Value>,
     },
 }
 
@@ -146,6 +155,12 @@ struct UpdateBody {
     /// When set, replaces the organization's email.
     #[serde(default)]
     email: Option<String>,
+    /// When set, replaces the country (ISO 3166-1 alpha-2).
+    #[serde(default)]
+    country: Option<String>,
+    /// When set, replaces the currency (ISO 4217).
+    #[serde(default)]
+    currency: Option<String>,
     /// When the key is present, replaces description (`""` clears it).
     #[serde(default)]
     description: Option<String>,
@@ -172,6 +187,15 @@ struct TransferBody {
 #[derive(Debug, Deserialize)]
 struct RoleBody {
     role: String,
+    /// Give the role for one scope only (`<plugin>.<scope>:<key>`, for example one company).
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopeQuery {
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -224,6 +248,7 @@ fn map_org_error(error: OrganizationError) -> Response {
         ),
         OrganizationError::InvalidLogo(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
         OrganizationError::EmptyOrganizationName
+        | OrganizationError::InvalidRegion(_)
         | OrganizationError::InvalidOrganizationEmail
         | OrganizationError::MissingUserCredentials => (StatusCode::BAD_REQUEST, error.to_string()),
         OrganizationError::NotOwner => (
@@ -498,6 +523,8 @@ async fn update_one(
                 .as_deref()
                 .map(str::trim)
                 .filter(|v| !v.is_empty()),
+            country: body.country.as_deref(),
+            currency: body.currency.as_deref(),
             description,
         },
     )
@@ -697,6 +724,35 @@ async fn members(
     }
 }
 
+/// Tell the plugins that listen (`aether.member_added`) that `login` (a username or email) is now in the organization,
+/// with what the inviter attached.
+async fn announce_member(state: &AppState, org_db: &str, login: &str, extra: Option<&Value>, inviter: &str) {
+    let session = state.fresh_session();
+    let Ok(members) = list_members(&session, &state.namespace, org_db).await else {
+        return;
+    };
+    let Some(member) = members
+        .iter()
+        .find(|m| m.username.as_deref() == Some(login) || m.email.as_deref() == Some(login))
+    else {
+        return;
+    };
+    let Ok(org) = state.org(org_db).await else {
+        return;
+    };
+    let extra = extra.filter(|value| value.is_object()).cloned().unwrap_or(Value::Null);
+    let inviter_roles = roles::roles_of_cached(&state.cache, org_db, &org, inviter).await.unwrap_or_default();
+    aether_core::plugin_events::member_added(
+        &org,
+        org_db,
+        &member.user_id,
+        member.email.as_deref().unwrap_or_default(),
+        &extra,
+        Some((inviter, inviter_roles.as_slice())),
+    )
+    .await;
+}
+
 async fn add_org_member(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -709,7 +765,7 @@ async fn add_org_member(
     };
     let session = state.fresh_session();
     match &body {
-        MemberBody::Invite { email, username } => {
+        MemberBody::Invite { email, username, extra } => {
             if !email.contains('@') || email.chars().any(char::is_whitespace) {
                 return failure(StatusCode::BAD_REQUEST, "Enter a valid email address.");
             }
@@ -726,6 +782,7 @@ async fn add_org_member(
                 Err(error) => return map_org_error(error),
             };
             bust_membership_warm(&state.cache, &session, &state.namespace, &db, &login_name).await;
+            announce_member(&state, &db, &login_name, extra.as_ref(), &actor.user_id).await;
             let mut email_sent = false;
             let mut email_error = None;
             if !temporary_password.is_empty() {
@@ -818,7 +875,7 @@ async fn add_org_member(
                 Err(error) => map_org_error(error),
             }
         }
-        MemberBody::Existing { login } => {
+        MemberBody::Existing { login, extra } => {
             if login.trim().is_empty() {
                 return failure(
                     StatusCode::BAD_REQUEST,
@@ -835,6 +892,7 @@ async fn add_org_member(
                         login.trim(),
                     )
                     .await;
+                    announce_member(&state, &db, login.trim(), extra.as_ref(), &actor.user_id).await;
                     match list_members(&session, &state.namespace, &db).await {
                         Ok(members) => {
                             Json(json!({ "ok": true, "members": members })).into_response()
@@ -1663,6 +1721,9 @@ async fn grant_role(
     if role.is_empty() {
         return failure(StatusCode::BAD_REQUEST, "Enter a role name.");
     }
+    if let Some(scope) = body.scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty()) {
+        return change_scoped_role(&state, &db, &user_id, role, scope, true).await;
+    }
     let session = state.fresh_session();
     let may_admin = match can_manage_admin_role(
         &session,
@@ -1681,6 +1742,57 @@ async fn grant_role(
             Json(json!({ "ok": true })).into_response()
         }
         Err(error) => map_org_error(error),
+    }
+}
+
+/// Give or take away a role for one scope (`<plugin>.<scope>:<key>`). The caller was checked for `roles.manage`.
+async fn change_scoped_role(state: &AppState, db: &str, user_id: &str, role: &str, scope: &str, give: bool) -> Response {
+    let org = match state.org(db).await {
+        Ok(org) => org,
+        Err(error) => {
+            log::error!("scoped role: organization `{db}`: {error}");
+            return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
+        }
+    };
+    let result = if give {
+        roles::grant_scoped(&org, user_id, role, scope).await
+    } else {
+        roles::revoke_scoped(&org, user_id, role, scope).await
+    };
+    match result {
+        Ok(()) => {
+            roles::forget_scoped(&state.cache, db, user_id);
+            Json(json!({ "ok": true })).into_response()
+        }
+        Err(error) => failure(StatusCode::BAD_REQUEST, error.to_string()),
+    }
+}
+
+/// The roles a member was given for one scope only: `[{ role, scope }]`.
+async fn scoped_roles(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((db, user_id)): Path<(String, String)>,
+) -> Response {
+    if let Err(response) = require_can_manage(state.databases(), &headers, &db, roles::permission::ROLES_MANAGE).await {
+        return response;
+    }
+    let org = match state.org(&db).await {
+        Ok(org) => org,
+        Err(error) => {
+            log::error!("scoped roles: organization `{db}`: {error}");
+            return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
+        }
+    };
+    match roles::scoped_grants(&org, &user_id).await {
+        Ok(rows) => Json(json!({
+            "grants": rows.into_iter().map(|(role, scope)| json!({ "role": role, "scope": scope })).collect::<Vec<_>>()
+        }))
+        .into_response(),
+        Err(error) => {
+            log::error!("scoped roles of `{user_id}`: {error}");
+            failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
+        }
     }
 }
 
@@ -1734,6 +1846,7 @@ async fn revoke_role(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((db, user_id, role)): Path<(String, String, String)>,
+    Query(query): Query<ScopeQuery>,
 ) -> Response {
     let actor = match require_can_manage(state.databases(), &headers, &db, roles::permission::ROLES_MANAGE).await {
         Ok(actor) => actor,
@@ -1742,6 +1855,9 @@ async fn revoke_role(
     let role = role.trim();
     if role.is_empty() {
         return failure(StatusCode::BAD_REQUEST, "Enter a role name.");
+    }
+    if let Some(scope) = query.scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty()) {
+        return change_scoped_role(&state, &db, &user_id, role, scope, false).await;
     }
     let session = state.fresh_session();
     let may_admin = match can_manage_admin_role(

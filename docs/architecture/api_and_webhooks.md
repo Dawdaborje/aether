@@ -9,7 +9,7 @@ order: 40
 
 **Status: built**, apart from the few things listed under "Not built": [API tokens](#api-tokens), the [record API](#record-api)
 with its generated OpenAPI description, outgoing [webhooks](#webhooks) and [inbound hooks](#inbound-hooks).
-**Not built:** plugin commands to manage webhooks (`webhooks::*`), the `Idempotency-Key` header, an IP allow-list per token,
+**Not built:** plugin commands to manage webhooks (`webhooks::*`), an IP allow-list per token,
 "recent second factor" before making a token, verification by a provider-specific bridge (Stripe, GitHub) for inbound hooks,
 and a hook that queues its work and answers `202` at once. Choices are marked *Decide*
 in the last section.
@@ -105,7 +105,13 @@ GET    /api/v1/{plugin}/openapi.json
 - A list is ordered by id and paged with `after` (the previous page's `next`), so a record added meanwhile is never skipped
   or repeated. `limit` is 1 to 200 (default 50). `fields` picks columns (the `id` is always there).
 - Errors are `{ "error": { "code", "message" } }` with the code `unauthenticated`, `denied`, `token_scope`, `not_found`,
-  `invalid`, `rate_limited` or `internal`.
+  `invalid`, `conflict`, `rate_limited` or `internal`.
+- **Idempotency.** A `POST` may send `Idempotency-Key: <1 to 200 visible characters>`. The first call with a key runs and its
+  `201` answer is kept for 24 hours; the same key with the same body again returns that answer (header
+  `Idempotent-Replayed: true`) and makes no second record. The same key with a different model or body is `422 invalid`; the same
+  key while the first call is still running is `409 conflict`. A create that is refused frees its key, so the retry runs. Keys
+  belong to the person (or token owner) who sent them. `PATCH` and `DELETE` do not need one: repeating them is safe. Table
+  `api_idempotency` (migration `051`); expired rows are deleted the next time a key is used.
 - A browser session works too, with its CSRF token. A visitor (anonymous) never does.
 - **OpenAPI:** `GET /api/v1/{plugin}/openapi.json` is **generated** from the plugin's model files and `[[api]]` blocks, and
   describes what the *calling credential* can do: only the operations the plugin offers, the token's scopes and the

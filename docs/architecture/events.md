@@ -116,3 +116,22 @@ cannot run for ever.
 `event_subscriptions` in every organization database (migration `021_event_subscriptions`), filled from the
 catalog's `plugins.event_listeners` (core migration `026_plugin_event_listeners`) when a plugin is installed or
 upgraded, plus the ones added while running.
+
+## Events the kernel announces
+
+The kernel itself announces a few events under the source `aether`. A plugin listens to them like any other event, but
+needs no entry in `dependencies` (`[[events]] name = "aether.member_added"`, `direction = "listen"`, `handler = "..."`,
+with the capability `events::subscribe`).
+
+| Event | When | Payload |
+|---|---|---|
+| `aether.member_added` | A person joined the organization: an invite was accepted, or an existing account was invited or added | `{ user_id, email, org, extra, invited_by, invited_by_roles }` |
+
+`extra` is whatever the inviter attached to the invite (`extra` in the member request, or in `org::invite`'s payload).
+The kernel does not read it; the plugin that understands it acts on it. For example, the `company` plugin gives the new
+person access to the companies listed in `extra.companies`. The handler runs as the kernel, in the background, and may
+run twice for one person, so it must tolerate repeats.
+
+`invited_by` is who asked (null when the kernel or a command line did) and `invited_by_roles` the roles they hold
+everywhere, so a plugin can refuse to give more than the inviter could give. The `company` plugin does this: an
+administrator may name any company, anyone else only companies they have access to themselves.

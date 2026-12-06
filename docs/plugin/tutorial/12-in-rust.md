@@ -32,7 +32,7 @@ Compare it with `script = "main.rhai"` in chapter 1.
 ## What you need
 
 - Rust, with the WebAssembly target: `rustup target add wasm32-unknown-unknown`.
-- The Aether Rust SDK, the `sdks/rust` folder of the SDK repository. It is used by path, so point to wherever you keep it.
+- The Aether Rust SDK, the `aether_sdk_rs` repository on GitHub. The starter depends on it by its git URL, so Cargo fetches it.
 - `make`, for the two commands that build the file.
 
 `aether --gen plugin --plugin-path plugins/tasks --plugin-language rust` writes a starter with the files below. Start from
@@ -51,7 +51,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-aether-sdk = { path = "../../../../../sdks/rust" }
+aether-sdk = { git = "https://github.com/Dawdaborje/aether_sdk_rs" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

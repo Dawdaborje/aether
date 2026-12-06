@@ -44,6 +44,20 @@ export const deskLayout: LayoutDef = {
 	}
 };
 
+/** System administration: the default layout reading the administration navigation. */
+export const administrationLayout: LayoutDef = {
+	...defaultLayout,
+	name: 'system-administration',
+	label: 'System administration',
+	regions: {
+		topbar: topbarBlocks,
+		sidebar: {
+			width: '14rem',
+			blocks: [{ type: 'app-menu', props: { source: 'system-administration' } }]
+		}
+	}
+};
+
 /**
  * An app-switcher layout: a full-width launcher behind the grid button, the open app's name,
  * and that app's menus along the top bar (a group opens as a dropdown). No sidebar.

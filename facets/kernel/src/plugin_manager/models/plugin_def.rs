@@ -21,6 +21,10 @@ pub struct PluginMeta {
     pub kind: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
+    /// The scope this plugin provides that people work in one at a time (companies): the shell offers its choices from
+    /// `rule_scope_<scope>_choices`. Only one installed plugin should name one.
+    #[serde(default)]
+    pub working_scope: Option<String>,
 }
 
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -354,6 +358,7 @@ impl PluginEventDef {
                     ));
                 }
                 if source != plugin.name
+                    && source != crate::plugin_events::KERNEL_SOURCE
                     && !plugin
                         .dependencies
                         .iter()
@@ -635,6 +640,117 @@ pub struct PluginManifest {
     /// The function that decides who may read the files the plugin guards (`[media_guard]`); see [`PluginMediaGuardDef`].
     #[serde(default)]
     pub media_guard: Option<PluginMediaGuardDef>,
+    /// Who the plugin's data belongs to (`[data]`); see [`PluginDataDef`]. Absent: the organization.
+    #[serde(default)]
+    pub data: Option<PluginDataDef>,
+}
+
+impl PluginManifest {
+    /// The provided scope (`<plugin>.<scope>`) the plugin keeps its data in (`[data]`), if it names one.
+    pub fn provided_scope(&self) -> Option<&str> {
+        self.data
+            .as_ref()
+            .map(|data| data.isolation.as_str())
+            .filter(|isolation| isolation.contains('.') && !BUILT_IN_ISOLATIONS.contains(isolation))
+    }
+
+    /// The provided scope (`<plugin>.<scope>`) the plugin keeps `model`'s records in (`[data]`), if any.
+    pub fn data_scope(&self, model: &str) -> Option<String> {
+        self.data.as_ref().and_then(|d| d.scope_of(model)).map(str::to_string)
+    }
+}
+
+/// How far the plugin's data is shared: `platform`, `organization` (the default), `user`, or a scope another plugin
+/// provides, written `<plugin>.<scope>`. Only declared for now, except for provided scopes, which the kernel enforces.
+pub const BUILT_IN_ISOLATIONS: [&str; 3] = ["platform", "organization", "user"];
+
+/// The models a `[data]` declaration covers: the string `"all"`, or a list of model names.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum DataModels {
+    Keyword(String),
+    Named(Vec<String>),
+}
+
+impl Default for DataModels {
+    fn default() -> Self {
+        Self::Keyword("all".into())
+    }
+}
+
+/// The scope of the plugin's data.
+///
+/// ```toml
+/// [data]
+/// isolation = "tenancy.branch"   # platform | organization (default) | user | <plugin>.<scope>
+/// applies_to_models = "all"      # or ["employee", "payslip"]; default "all"
+/// ```
+///
+/// `<plugin>.<scope>` is a scope the named plugin (one of this plugin's dependencies) provides with the functions
+/// `scope_<scope>_allowed` (the keys the caller may see) and `scope_<scope>_current` (the key new records get).
+/// The kernel keeps each record of a covered model to the scope it was made in. It knows nothing else about the scope.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginDataDef {
+    #[serde(default = "default_isolation")]
+    pub isolation: String,
+    #[serde(default)]
+    pub applies_to_models: DataModels,
+}
+
+fn default_isolation() -> String {
+    "organization".into()
+}
+
+impl Default for PluginDataDef {
+    fn default() -> Self {
+        Self { isolation: default_isolation(), applies_to_models: DataModels::default() }
+    }
+}
+
+impl PluginDataDef {
+    /// The provided scope (`<plugin>.<scope>`) `model`'s records belong to, when the plugin declared one for it.
+    pub fn scope_of(&self, model: &str) -> Option<&str> {
+        let covered = match &self.applies_to_models {
+            DataModels::Keyword(_) => true,
+            DataModels::Named(names) => names.iter().any(|n| n == model),
+        };
+        (covered && !BUILT_IN_ISOLATIONS.contains(&self.isolation.as_str())).then_some(self.isolation.as_str())
+    }
+
+    fn check_isolation(&self) -> Result<(), String> {
+        if BUILT_IN_ISOLATIONS.contains(&self.isolation.as_str()) {
+            return Ok(());
+        }
+        let ident = |part: &str| {
+            !part.is_empty()
+                && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        };
+        match self.isolation.split_once('.') {
+            Some((plugin, scope)) if ident(plugin) && ident(scope) => Ok(()),
+            _ => Err("`isolation` is platform, organization, user, or `<plugin>.<scope>`".into()),
+        }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        self.check_isolation()?;
+        match &self.applies_to_models {
+            DataModels::Keyword(word) if word == "all" => Ok(()),
+            DataModels::Keyword(_) => Err("`applies_to_models` is \"all\" or a list of model names".into()),
+            DataModels::Named(names) if names.is_empty() => {
+                Err("`applies_to_models` lists no model; use \"all\" or name at least one".into())
+            }
+            DataModels::Named(names) => match names
+                .iter()
+                .find(|n| n.is_empty() || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            {
+                Some(bad) => Err(format!("`{bad}` is not a model name")),
+                None => Ok(()),
+            },
+        }
+    }
 }
 
 /// The plugin's say over who may read the stored files it has put under its guard with `media::protect`. The kernel
@@ -1762,6 +1878,8 @@ pub enum ManifestError {
 
     #[error("`[media_guard]`: {0}")]
     MediaGuard(String),
+    #[error("`[data]`: {0}")]
+    Data(String),
 
     #[error(
         "`[[models]]` is no longer supported: define each model in `models/<name>.json` \
@@ -1962,6 +2080,9 @@ impl PluginManifest {
             return Err(ManifestError::MediaGuard(
                 "`function` names one of the plugin's functions".into(),
             ));
+        }
+        if let Some(data) = &manifest.data {
+            data.validate().map_err(ManifestError::Data)?;
         }
         let mut topics = std::collections::HashSet::new();
         for room in &manifest.sfu {
@@ -2180,6 +2301,41 @@ mod command_tests {
             parse("[media_guard]\nfunction = \"a b\"\n"),
             Err(ManifestError::MediaGuard(_))
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_data_scope_is_read_and_checked() -> Result<(), ManifestError> {
+        assert!(parse("").is_ok_and(|m| m.data.is_none()));
+        let all = parse("[data]\nisolation = \"branches.branch\"\n")?;
+        assert_eq!(all.data_scope("note").as_deref(), Some("branches.branch"));
+        let some = parse("[data]\nisolation = \"user\"\napplies_to_models = [\"note\"]\n")?;
+        assert_eq!(some.data_scope("note"), None, "built-in scopes are not provided ones");
+        let named = parse("[data]\nisolation = \"a.b\"\napplies_to_models = [\"note\"]\n")?;
+        assert_eq!(named.data_scope("note").as_deref(), Some("a.b"));
+        assert_eq!(named.data_scope("other"), None);
+        for bad in [
+            "[data]\nisolation = \"planet\"\n",
+            "[data]\nisolation = \"A.b\"\n",
+            "[data]\napplies_to_models = \"some\"\n",
+            "[data]\napplies_to_models = []\n",
+            "[data]\napplies_to_models = [\"a b\"]\n",
+            "[data]\nscope = \"x.y\"\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_plugin_may_listen_to_the_kernels_own_events_without_a_dependency() -> Result<(), ManifestError> {
+        let listen = |event: &str| {
+            parse(&format!(
+                "capabilities = [\"events::subscribe\"]\n[[events]]\nname = \"{event}\"\ndirection = \"listen\"\nhandler = \"h\"\n"
+            ))
+        };
+        assert!(listen("aether.member_added").is_ok());
+        assert!(listen("other.member_added").is_err(), "another plugin still needs a dependency");
         Ok(())
     }
 

@@ -188,7 +188,7 @@ impl PageAccess {
 ```
 
 `resolve_with` keeps its refusals, logging and visitor creation, and calls `may_open` for the yes/no. Existing page
-tests must pass unchanged. The same code exists in `aether_enterprise` (identical today) and gets the same refactor.
+tests must pass unchanged. The same code exists in `enterprise` (identical today) and gets the same refactor.
 
 **Rules.** The org's enabled plugins come from `installed::list_cached` filtered by `is_enabled`. The kernel
 counts as always enabled.
@@ -336,7 +336,7 @@ this) and Escape closes it. Glossary letters are links. Manual headings keep the
 
 ## Build order
 
-Each step is mirrored in `aether_enterprise` in the same change, per the workspace rule. Run the same checks in both
+Each step is mirrored in `enterprise` in the same change, per the workspace rule. Run the same checks in both
 repos.
 
 | Step | Deliverable | Tests |

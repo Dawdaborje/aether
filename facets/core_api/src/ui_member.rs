@@ -89,7 +89,7 @@ pub async fn roles(state: &AppState, member: &Member) -> Result<Vec<String>, Res
         .org(&member.org_db)
         .await
         .map_err(|error| database_error("roles: organization", error))?;
-    aether_core::roles::roles_of_cached(&state.cache, &member.org_db, &org, &member.user_id)
+    aether_core::plugin_manager::api::effective_roles(state, &member.org_db, &org, &member.user_id)
         .await
         .map_err(|error| database_error("roles", error))
 }

@@ -33,9 +33,13 @@
 	// - everyone else (including `/apps`) gets the organization's active theme.
 	//   The desk is for developers only, so a theme that names it falls back to
 	//   the default layout for other users.
+	const inAdministration = $derived(
+		page.route.id?.startsWith('/(app)/(system)/system-administration') ?? false
+	);
 	const name = $derived.by(() => {
 		if (requested) return requested;
 		if (!authSession.isUser) return 'bare';
+		if (inAdministration) return 'system-administration';
 		const themed = themeStore.theme.layout;
 		return themed === 'desk' && !authSession.isDeveloper ? 'default' : themed;
 	});

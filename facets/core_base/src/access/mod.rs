@@ -4,6 +4,8 @@
 pub mod api_token;
 pub mod audit;
 pub mod chain;
+pub mod nexus_auth;
+pub mod nexus_store;
 pub mod ratelimit;
 
 /// Answers to rule variables (`$hr.employee`), kept for one request so a rule is not worked out

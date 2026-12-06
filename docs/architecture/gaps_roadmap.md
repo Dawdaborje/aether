@@ -7,7 +7,8 @@ order: 190
 ---
 # Closing the framework gaps: roadmap (proposal)
 
-**Status: proposal, nothing built.** This page is the index of the design proposals below. Each linked page
+**Status: index. Five of the fourteen are built or mostly built (History, Audit chain, API and webhooks, Import and
+export, Inbound mail); Customization is partly built; the rest are proposals with no code.** This page is the index of the design proposals below. Each linked page
 marks its open choices *Decide*; the last section here collects the cross-cutting ones.
 
 **Decisions:** the proposed answers in every *Decide* table have been accepted as the working choices. Building
@@ -42,24 +43,26 @@ the anchors of the [audit chain](audit_chain.md), and later offline sync. It is 
 
 ## The proposals
 
-| Doc | Closes |
-|---|---|
-| [History](history.md) | point-in-time reads, undo, restore, later offline sync |
-| [Audit chain](audit_chain.md) | tamper-evident audit, `--audit-verify` |
-| [API and webhooks](api_and_webhooks.md) | API tokens, record REST + OpenAPI, outbound and inbound webhooks |
-| [Import and export](import_export.md) | CSV/XLSX importer with dry run, exports (built) |
-| [Inbound mail](inbound_mail.md) | email into records |
-| [Auth hardening](auth_hardening.md) | TOTP, passkeys, SAML, per-organization sign-in policy |
-| [Field encryption](field_encryption.md) | per-field encryption with customer-held keys |
-| [Sharing](sharing.md) | share a record with a person or a link, with expiry |
-| [Automation](automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals |
-| [Verification](verification.md) | static checks, previews, upgrade pre-flight |
-| [Print](print.md) | print templates and PDF |
-| [Views and reports](views_reports.md) | pivot, graph, gantt, map, tree; saved reports |
-| [Customization](customization.md) | per-organization fields, layouts and hooks |
-| [Federation](federation.md) | signed, consented exchange between organizations |
+| Doc | Closes | State |
+|---|---|---|
+| [History](history.md) | point-in-time reads, undo, restore, later offline sync | built (offline sync not) |
+| [Audit chain](audit_chain.md) | tamper-evident audit, `--audit-verify` | built (the key in a KMS not) |
+| [API and webhooks](api_and_webhooks.md) | API tokens, record REST + OpenAPI, outbound and inbound webhooks | built (`webhooks::*` commands and a per-token IP allow-list not) |
+| [Import and export](import_export.md) | CSV/XLSX importer with dry run, exports (built) | built (`aether import` CLI, locale export not) |
+| [Inbound mail](inbound_mail.md) | email into records | mostly built (`mail::reply`, `mail::unmatched` not) |
+| [Auth hardening](auth_hardening.md) | TOTP, passkeys, SAML, per-organization sign-in policy | proposal, no code |
+| [Field encryption](field_encryption.md) | per-field encryption with customer-held keys | proposal, no code |
+| [Sharing](sharing.md) | share a record with a person or a link, with expiry | proposal, no code |
+| [Automation](automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals | proposal, no code |
+| [Verification](verification.md) | static checks, previews, upgrade pre-flight | proposal, no code |
+| [Print](print.md) | print templates and PDF | proposal, no code |
+| [Views and reports](views_reports.md) | pivot, graph, gantt, map, tree; saved reports | proposal; `tree` and `pivot` still show as a list, no `gantt`, `graph`, `map` or saved reports |
+| [Customization](customization.md) | per-organization fields, layouts and hooks | partly built (theme edits, saved views, overlays) |
+| [Federation](federation.md) | signed, consented exchange between organizations | proposal, no code |
 
 ## Build order
+
+The order for what is still unbuilt, with sizes and exit tests, is in the [Build plan](build_plan.md).
 
 1. **Substrate**: History, then Audit chain.
 2. **Integration edge**: API and webhooks, Import and export, Inbound mail.

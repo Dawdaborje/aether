@@ -588,7 +588,7 @@ async fn a_transaction_applies_every_write_or_none() -> TestResult {
     )
     .await;
     assert!(matches!(bad, Err(HostError::InvalidPayload(_) | HostError::Refused(_))), "{bad:?}");
-    let many: Vec<Value> = (0..51)
+    let many: Vec<Value> = (0..501)
         .map(|_| json!({ "op": "delete", "model": "message", "id": "x" }))
         .collect();
     assert!(

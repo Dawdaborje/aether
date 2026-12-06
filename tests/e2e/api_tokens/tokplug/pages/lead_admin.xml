@@ -1,0 +1,5 @@
+<page route="/leads/admin" title="Lead admin" roles="boss">
+  <view type="list" model="lead">
+    <column field="title"/>
+  </view>
+</page>

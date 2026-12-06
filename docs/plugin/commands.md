@@ -68,6 +68,8 @@ refusal is an error with a message (a script can `try`/`catch` it).
 | `org::members` | `org::members` | `org.members` | done: active login accounts in this organization (`id`, `display_name`). With `{ role: "<this plugin>.<name>" }` only the accounts that hold that role of the calling plugin, and organization admins (who hold every plugin role); another plugin's role is refused |
 | `org::create_member` | `org::create_member` | `org.create_member` | done: create a login with a generated password, or add an existing account, in this organization. Payload `{ email, username?, display_name? }`. Returns `{ user_id, username, created, temporary_password, email_sent }`. The plugin cannot set the password. `temporary_password` is empty when the email already had an account |
 | `org::invite` | `org::invite` | `org.invite` | done: email a link so a new person sets their own password (`auth.account_invite`, 7 days), or add an existing account. Same payload. Returns `{ status: "invited", expires_at, email_sent, url }` or `{ status: "joined", user_id, username, email_sent }`. The URL is returned once because mail may be unconfigured |
+| `org::plugins` | `org::plugins` | `org.plugins` | done: the plugins installed and enabled here, each `{ name, label, scope, dependencies }` (`scope` is the provided scope it keeps its data in, or null). For a plugin that decides which of them a scope has |
+| `org::scoped_role` | `org::scoped_role` | `org.scoped_role` | done: give a person one of the calling plugin's own roles for one key of a scope the plugin provides, or take it away. Payload `{ user, role: "<plugin>.<name>", scope: "<scope>", key, give? }`; the role counts only while the person works in that key. A plugin can touch only its own roles and its own scopes |
 | `fs::read`, `fs::stat` | `fs::read` | `fs::read/read_base64/stat` | done: the plugin's folder on disk, see [File watches](../architecture/watch.md) |
 | `fs::write`, `fs::rename` | `fs::write` | `fs::write/write_base64/rename` | done |
 | `fs::list` | `fs::list` | `fs::list` | done |
@@ -293,7 +295,8 @@ Designed in [the gaps roadmap](../architecture/gaps_roadmap.md). None of these e
 | Command | Capability | Design |
 |---|---|---|
 | `webhooks::subscribe`, `unsubscribe`, `list`, `deliveries` | `webhooks::manage` | [API and webhooks](../architecture/api_and_webhooks.md) |
-| `mail::routes`, `reply`, `unmatched`, `assign` | `mail::manage`, `mail::send` | [Inbound mail](../architecture/inbound_mail.md) |
+| `mail::reply`, `mail::unmatched` | `mail::reply`, `mail::unmatched` | done: see [Inbound mail](../architecture/inbound_mail.md) |
+| `mail::routes`, `assign` | `mail::manage` | [Inbound mail](../architecture/inbound_mail.md) |
 | `auth::require_recent_mfa`, `auth::mfa_state` | `auth::step_up`, `auth::read` | [Auth hardening](../architecture/auth_hardening.md) |
 | `encryption::status`, `rotate`, `destroy_key` | `encryption::read`, `encryption::manage` | [Field encryption](../architecture/field_encryption.md) |
 | `sharing::share`, `revoke`, `list`, `link` | `sharing::manage` | [Sharing](../architecture/sharing.md) |

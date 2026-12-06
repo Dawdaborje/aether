@@ -79,22 +79,31 @@ impl Language {
         }
     }
 
+    /// The repository of this language's Aether SDK, which a generated plugin depends on.
+    pub fn sdk_url(self) -> Option<&'static str> {
+        match self {
+            Self::Go => Some("https://github.com/Dawdaborje/aether_sdk_go"),
+            Self::Rust => Some("https://github.com/Dawdaborje/aether_sdk_rs"),
+            Self::TypeScript | Self::JavaScript => Some("https://github.com/Dawdaborje/aether_sdk_ts"),
+            Self::Python => Some("https://github.com/Dawdaborje/aether_sdk_py"),
+            Self::Rhai | Self::Lua => None,
+        }
+    }
+
     /// Toolchain requirements and the command that produces `plugin.wasm`.
     fn build_notes(self) -> &'static str {
         match self {
             Self::Go => "Requires [TinyGo](https://tinygo.org) on your `PATH`.",
             Self::Rust => "Requires the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`).",
-            Self::TypeScript => "Requires `esbuild` and the [extism-js](https://github.com/extism/js-pdk) compiler on your `PATH`.",
-            Self::JavaScript => "Requires the [extism-js](https://github.com/extism/js-pdk) compiler on your `PATH`.",
-            Self::Python => "Requires the [extism-py](https://github.com/extism/python-pdk) compiler on your `PATH`.",
+            Self::TypeScript | Self::JavaScript => "Requires Node.js with `npm` and the [extism-js](https://github.com/extism/js-pdk) compiler on your `PATH`; `make` installs the rest (`esbuild`, the SDK) with `npm install`.",
+            Self::Python => "Requires `pip` and the [extism-py](https://github.com/extism/python-pdk) compiler on your `PATH`; `make` installs the SDK with `pip`.",
             Self::Rhai | Self::Lua => "Nothing to install: the script is read by Aether itself.",
         }
     }
 
     /// Language-specific files: sources, `Makefile`, `.gitignore`. `make` (the
-    /// default `build` target) writes `out/plugin.wasm`. Plugins deliberately
-    /// declare no dependencies yet; the per-language SDKs will be added once
-    /// they exist.
+    /// default `build` target) writes `out/plugin.wasm`. Each compiled language
+    /// depends on its SDK straight from its repository (see [`Language::sdk_url`]).
     pub fn files(self, name: &str) -> Vec<TemplateFile> {
         let render = |template: &str| template.replace("__NAME__", name);
         let file = |path, template: &str| TemplateFile {
@@ -120,21 +129,24 @@ impl Language {
                 gitignore("target/\n"),
             ],
             Self::TypeScript => vec![
+                file("package.json", NODE_PACKAGE),
                 file("src/main.ts", TS_MAIN),
                 file("src/main.d.ts", JS_INTERFACE),
                 file("Makefile", TS_MAKEFILE),
                 gitignore(""),
             ],
             Self::JavaScript => vec![
+                file("package.json", NODE_PACKAGE),
                 file("src/main.js", JS_MAIN),
                 file("src/main.d.ts", JS_INTERFACE),
                 file("Makefile", JS_MAKEFILE),
                 gitignore(""),
             ],
             Self::Python => vec![
+                file("pyproject.toml", PY_PROJECT),
                 file("src/main.py", PY_MAIN),
                 file("Makefile", PY_MAKEFILE),
-                gitignore("__pycache__/\n"),
+                gitignore("__pycache__/\nsrc/aethersdk/\nsrc/*.dist-info/\n"),
             ],
             Self::Rhai => vec![
                 file("main.rhai", RHAI_MAIN),
@@ -159,6 +171,17 @@ impl Language {
             .replace("__LABEL__", label)
             .replace("__LANGUAGE__", self.label())
             .replace("__BUILD__", self.build_notes())
+            .replace("__SDK__", &self.sdk_notes())
+    }
+
+    fn sdk_notes(self) -> String {
+        match self.sdk_url() {
+            Some(url) => format!(
+                "The plugin depends on the Aether {} SDK, fetched from <{url}> when you build. The sample export `hello` shows how to use it.",
+                self.label()
+            ),
+            None => String::new(),
+        }
     }
 }
 
@@ -177,8 +200,7 @@ make clean  # removes build output
 
 `out/plugin.wasm` is the artifact named by `wasm_file` in `plugin.toml`.
 
-This plugin has no dependencies yet. The sample export `hello` is a
-placeholder; the Aether SDK for __LANGUAGE__ will be added once it is ready.
+__SDK__
 
 ## Use
 
@@ -198,11 +220,17 @@ go 1.24
 
 const GO_MAIN: &str = r#"package main
 
-// hello is a placeholder export. The Aether Go SDK will provide input and
-// output helpers; until then it only reports success.
+import aethersdk "github.com/dawdaborje/aether_sdk_go"
+
+// client reaches the kernel through the SDK: give aethersdk.New the plugin host's
+// `aether::command` function (client.DB, client.Cache, client.Notify, ...).
+var client = aethersdk.New(nil)
+
+// hello is a sample export; it only reports success.
 //
 //go:wasmexport hello
 func hello() int32 {
+	_ = client
 	return 0
 }
 
@@ -213,6 +241,7 @@ func main() {}
 const GO_MAKEFILE: &str = ".DEFAULT_GOAL := build
 
 build:
+\tgo mod tidy
 \tmkdir -p out
 \ttinygo build -target wasip1 -buildmode=c-shared -o out/plugin.wasm ./src
 
@@ -230,13 +259,19 @@ license = "Apache-2.0"
 
 [lib]
 crate-type = ["cdylib"]
+
+[dependencies]
+aether-sdk = { git = "https://github.com/Dawdaborje/aether_sdk_rs" }
 "#;
 
-const RUST_LIB: &str = r#"// `hello` is a placeholder export. The Aether Rust SDK will provide input and
-// output helpers; until then it only reports success.
-#[no_mangle]
-pub extern "C" fn hello() -> i32 {
-    0
+const RUST_LIB: &str = r#"use aether_sdk::prelude::*;
+
+handler! {
+    /// Exported as `hello`; the sample only greets.
+    fn hello(_: Empty) -> Value {
+        let who = context::current()?;
+        Ok(json!({ "message": "Hello from __NAME__", "actor": who.actor.id }))
+    }
 }
 "#;
 
@@ -254,18 +289,49 @@ clean:
 .PHONY: build clean
 ";
 
-const TS_MAIN: &str = r#"// `hello` is a placeholder export. The Aether TypeScript SDK will provide
-// input and output helpers; until then it only reports success.
-export function hello(): number {
-  return 0;
+const NODE_PACKAGE: &str = r#"{
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "aethersdk": "github:Dawdaborje/aether_sdk_ts"
+  },
+  "devDependencies": {
+    "@extism/js-pdk": "^1.1.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
 }
+"#;
+
+const TS_MAIN: &str = r#"/// <reference types="@extism/js-pdk" />
+import { context, extismEntrypoint, installExtismCommandHost } from "aethersdk";
+
+declare const module: { exports: Record<string, unknown> };
+
+// The kernel's `aether::command` host function, declared in main.d.ts.
+const { command } = Host.getFunctions() as { command(requestOffset: number): number };
+installExtismCommandHost(command, Memory);
+
+// Exported as `hello`; the sample only greets.
+const hello = extismEntrypoint(async () => {
+  const who = await context.current();
+  return { message: "Hello from __NAME__", actor: who.actor.id };
+}, Host);
+
+module.exports = { hello };
 "#;
 
 const TS_MAKEFILE: &str = ".DEFAULT_GOAL := build
 
-build:
+node_modules: package.json
+\tnpm install
+\ttouch node_modules
+
+build: node_modules
 \tmkdir -p out
-\tesbuild src/main.ts --bundle --format=cjs --target=es2020 --outfile=out/main.js
+\t./node_modules/.bin/esbuild src/main.ts --bundle --format=cjs --target=es2020 --outfile=out/main.js
 \textism-js out/main.js -i src/main.d.ts -o out/plugin.wasm
 
 clean:
@@ -278,22 +344,39 @@ clean:
 const JS_INTERFACE: &str = "declare module 'main' {
   export function hello(): I32;
 }
+
+declare module 'extism:host' {
+  interface aether {
+    command(requestOffset: I64): I64;
+  }
+}
 ";
 
-const JS_MAIN: &str = r#"// `hello` is a placeholder export. The Aether JavaScript SDK will provide
-// input and output helpers; until then it only reports success.
-function hello() {
-  return 0;
-}
+const JS_MAIN: &str = r#"import { context, extismEntrypoint, installExtismCommandHost } from "aethersdk";
+
+// The kernel's `aether::command` host function, declared in main.d.ts.
+const { command } = Host.getFunctions();
+installExtismCommandHost(command, Memory);
+
+// Exported as `hello`; the sample only greets.
+const hello = extismEntrypoint(async () => {
+  const who = await context.current();
+  return { message: "Hello from __NAME__", actor: who.actor.id };
+}, Host);
 
 module.exports = { hello };
 "#;
 
 const JS_MAKEFILE: &str = ".DEFAULT_GOAL := build
 
-build:
+node_modules: package.json
+\tnpm install
+\ttouch node_modules
+
+build: node_modules
 \tmkdir -p out
-\textism-js src/main.js -i src/main.d.ts -o out/plugin.wasm
+\t./node_modules/.bin/esbuild src/main.js --bundle --format=cjs --target=es2020 --outfile=out/main.js
+\textism-js out/main.js -i src/main.d.ts -o out/plugin.wasm
 
 clean:
 \trm -rf out
@@ -301,18 +384,38 @@ clean:
 .PHONY: build clean
 ";
 
-const PY_MAIN: &str = r#"# The Aether Python SDK will provide the plugin entry points and input/output
-# helpers. Until it exists this module only defines a placeholder.
+const PY_PROJECT: &str = r#"[project]
+name = "__NAME__"
+version = "0.1.0"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = ["aethersdk @ git+https://github.com/Dawdaborje/aether_sdk_py"]
+"#;
+
+const PY_MAIN: &str = r#"import extism
+from aethersdk import context, extism_
 
 
-def hello():
-    return 0
+# The kernel's `aether::command` host function.
+@extism.import_fn("aether", "command")
+def command(request: str) -> str: ...
+
+
+extism_.install(command)
+
+
+# Exported as `hello`; the sample only greets.
+@extism_.export
+def hello(_input):
+    who = context.current()
+    return {"message": "Hello from __NAME__", "actor": who.actor.id}
 "#;
 
 const PY_MAKEFILE: &str = ".DEFAULT_GOAL := build
 
 build:
 \tmkdir -p out
+\tpip install --quiet --target src 'aethersdk @ git+https://github.com/Dawdaborje/aether_sdk_py'
 \textism-py src/main.py -o out/plugin.wasm
 
 clean:
@@ -503,10 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_plugins_declare_no_dependencies() {
-        let paths = |language: Language| -> Vec<&'static str> {
-            language.files("company").iter().map(|f| f.path).collect()
-        };
+    fn compiled_languages_depend_on_their_sdk_repository() {
         let content = |language: Language, path: &str| {
             language
                 .files("company")
@@ -516,17 +616,19 @@ mod tests {
                 .unwrap_or_default()
         };
 
-        assert!(!content(Language::Rust, "Cargo.toml").contains("[dependencies]"));
-        assert!(!content(Language::Go, "go.mod").contains("require"));
-        for language in [Language::TypeScript, Language::JavaScript, Language::Python] {
-            let listed = paths(language);
-            assert!(!listed.contains(&"package.json"), "{language:?}");
-            assert!(!listed.contains(&"tsconfig.json"), "{language:?}");
+        assert!(content(Language::Rust, "Cargo.toml").contains("aether-sdk = { git = \"https://github.com/Dawdaborje/aether_sdk_rs\" }"));
+        assert!(content(Language::Go, "src/main.go").contains("github.com/dawdaborje/aether_sdk_go"));
+        for language in [Language::TypeScript, Language::JavaScript] {
+            assert!(content(language, "package.json").contains("\"aethersdk\": \"github:Dawdaborje/aether_sdk_ts\""), "{language:?}");
         }
+        assert!(content(Language::Python, "pyproject.toml").contains("git+https://github.com/Dawdaborje/aether_sdk_py"));
         for language in WASM_LANGUAGES {
-            for file in language.files("company") {
-                assert!(!file.content.contains("extism_pdk") && !file.content.contains("go-pdk") && !file.content.contains("@extism/js-pdk"), "{language:?} {}", file.path);
-            }
+            let url = language.sdk_url().unwrap_or_default();
+            assert!(language.readme("company", "Company").contains(url), "{language:?}");
+        }
+        for language in [Language::Rhai, Language::Lua] {
+            assert!(language.sdk_url().is_none());
+            assert!(language.files("company").iter().all(|f| f.path != "package.json" && f.path != "Cargo.toml"));
         }
     }
 

@@ -25,6 +25,7 @@ use surrealdb::types::{RecordId, SurrealValue};
 use aether_core::access::{audit::Actor, identity::identify};
 use aether_core::data_model::definition::{ModelDef, fill_template, template_fields};
 use aether_core::data_model::rules::{Operation, RuleSet};
+use aether_core::plugin_manager::models::plugin_def::PluginManifest;
 use aether_core::plugin_manager::{installed, revisions, surface};
 use aether_core::state::AppState;
 use std::net::SocketAddr;
@@ -71,6 +72,8 @@ struct Readable {
     template: Option<String>,
     /// The column searched for options, from `title_field` (or the template's first field).
     search_column: String,
+    /// The scope keys the caller may see, when the model's plugin keeps its records per scope (`[data]`).
+    scope: Option<Vec<String>>,
 }
 
 impl Readable {
@@ -81,6 +84,16 @@ impl Readable {
             .map(|(name, column)| format!("{column} AS `{name}`"))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    /// ` AND (...)` keeping the rows to the caller's scopes (and those made before the model was scoped); empty when
+    /// the model is not scoped. The keys are bound as `$scope`.
+    fn scope_sql(&self) -> &'static str {
+        if self.scope.is_some() {
+            " AND (_scope IS NONE OR _scope IN $scope)"
+        } else {
+            ""
+        }
     }
 
     fn title_of(&self, row: &Value) -> Option<String> {
@@ -95,6 +108,54 @@ impl Readable {
         };
         (!title.trim().is_empty()).then_some(title)
     }
+}
+
+/// The scope (`<plugin>.<scope>`) the plugin keeps `model`'s records in, from its `plugin.toml` `[data]`.
+async fn data_scope(
+    layout: &aether_core::app_dir::AppDir,
+    plugin: &str,
+    revision: Option<&str>,
+    version: &str,
+    model: &str,
+) -> Option<String> {
+    let index = revisions::read_index(layout, plugin, revision.unwrap_or(version))
+        .await
+        .ok()??;
+    let entry = index.files.get("plugin.toml")?;
+    let path = layout
+        .root()
+        .join(revisions::relative_path(plugin, entry, "plugin.toml"));
+    let text = tokio::fs::read_to_string(path).await.ok()?;
+    PluginManifest::parse(&text).ok()?.data_scope(model)
+}
+
+/// The keys of the scope `spec` (`<plugin>.<scope>`) the person may see, as the plugin that provides it answers. `None`
+/// when it names no list (the provider is not set up): nothing is limited.
+async fn allowed_scopes(
+    state: &AppState,
+    identity: &aether_core::access::identity::Identity,
+    user_id: &str,
+    spec: &str,
+) -> Result<Option<Vec<String>>, String> {
+    let (plugin, name) = spec
+        .split_once('.')
+        .ok_or_else(|| format!("`{spec}` is not `<plugin>.<scope>`"))?;
+    let answer = aether_core::plugin_manager::api::run_user_call(
+        state,
+        &identity.org_db,
+        user_id,
+        plugin,
+        &format!("rule_scope_{name}_allowed"),
+        json!({}),
+        &identity.audit.request_id,
+    )
+    .await
+    .map_err(|error| format!("{error:?}"))?;
+    Ok(answer.as_array().map(|keys| {
+        keys.iter()
+            .filter_map(|key| key.as_str().map(str::to_string))
+            .collect()
+    }))
 }
 
 /// Find `target` for a caller and check they may read titles of it. `Ok(None)`: not available
@@ -125,6 +186,13 @@ async fn readable(
         return Ok(None);
     };
     let core = state.core().await.map_err(|e| e.to_string())?;
+    // A plugin the company the person works in does not have shows nothing.
+    let layout = aether_core::app_dir::AppDir::new(&state.config.app_dir);
+    if let Some(spec) = aether_core::plugin_manager::scope_plugins::provided_scope(&core, &layout, &plugin, &version).await
+        && aether_core::plugin_manager::api::scope_blocks(state, identity, &spec, &plugin).await
+    {
+        return Ok(None);
+    }
     let models = surface::models_cached(&state.cache, &core, &plugin, &version)
         .await
         .map_err(|e| e.to_string())?;
@@ -169,7 +237,7 @@ async fn readable(
     };
 
     let roles =
-        aether_core::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
+        aether_core::plugin_manager::api::effective_roles(state, &identity.org_db, &org, user_id)
             .await
             .map_err(|e| e.to_string())?;
     let layout = aether_core::app_dir::AppDir::new(&state.config.app_dir);
@@ -186,12 +254,24 @@ async fn readable(
     {
         return Ok(None);
     }
+    // A scoped model shows only the records of the person's scopes; if the provider cannot say, show none.
+    let scope = match data_scope(&layout, &plugin, revision.as_deref(), &version, &model_name).await {
+        None => None,
+        Some(spec) => match allowed_scopes(state, identity, user_id, &spec).await {
+            Ok(keys) => keys,
+            Err(error) => {
+                log::warn!("record titles of `{target}`: scope `{spec}`: {error}");
+                return Ok(None);
+            }
+        },
+    };
     Ok(Some(Readable {
         org,
         table,
         columns,
         template: model.title_template.clone(),
         search_column,
+        scope,
     }))
 }
 
@@ -246,14 +326,16 @@ async fn titles(
         };
         // `table` and the columns come from the stored model definition, never from the request.
         let sql = format!(
-            "SELECT <string> id AS id, {} FROM {} WHERE id IN $ids;",
+            "SELECT <string> id AS id, {} FROM {} WHERE id IN $ids{};",
             model.select(),
-            model.table
+            model.table,
+            model.scope_sql()
         );
-        let mut response = model
-            .org
-            .query(sql)
-            .bind(("ids", wanted))
+        let mut query = model.org.query(sql).bind(("ids", wanted));
+        if let Some(keys) = &model.scope {
+            query = query.bind(("scope", keys.clone()));
+        }
+        let mut response = query
             .await
             .and_then(|r| r.check())
             .map_err(|e| e.to_string())?;
@@ -316,13 +398,14 @@ async fn options(
             return Ok(Vec::new());
         };
         let needle = body.q.trim().to_lowercase();
-        let filter = if needle.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "WHERE string::lowercase(<string> {}) CONTAINS $q",
-                model.search_column
-            )
+        let filter = match (needle.is_empty(), model.scope.is_some()) {
+            (true, false) => String::new(),
+            (true, true) => "WHERE (_scope IS NONE OR _scope IN $scope)".to_string(),
+            (false, _) => format!(
+                "WHERE string::lowercase(<string> {}) CONTAINS $q{}",
+                model.search_column,
+                model.scope_sql()
+            ),
         };
         let sql = format!(
             "SELECT <string> id AS id, {} FROM {} {filter} ORDER BY {} LIMIT {limit};",
@@ -331,6 +414,9 @@ async fn options(
             model.search_column
         );
         let mut query = model.org.query(sql);
+        if let Some(keys) = &model.scope {
+            query = query.bind(("scope", keys.clone()));
+        }
         if !needle.is_empty() {
             query = query.bind(("q", needle));
         }

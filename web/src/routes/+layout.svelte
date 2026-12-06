@@ -31,7 +31,7 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
+	<link rel="icon" href={brandingStore.faviconUrl || favicon} />
 	<title>{brandingStore.appName}</title>
 </svelte:head>
 

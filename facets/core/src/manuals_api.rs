@@ -113,6 +113,8 @@ async fn view(state: &AppState, identity: &Identity, locales: &[String]) -> Resu
         .filter(|row| row.is_enabled)
         .map(|row| (row.plugin_name, row.version))
         .collect();
+    let left_out = crate::plugin_manager::api::scope_hidden(state, identity, &enabled).await;
+    let enabled: Vec<(String, String)> = enabled.into_iter().filter(|(name, _)| !left_out.contains(name)).collect();
     let core = state.core().await.map_err(|e| internal("core", e))?;
     let (manuals, all_pages) = futures::try_join!(
         futures::future::try_join_all(enabled.iter().map(|(n, v)| surface::manuals_cached(&state.cache, &core, n, v))),

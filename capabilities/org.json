@@ -9,6 +9,16 @@
       "description": "List active members of this organization (id and display name). Maps to kernel command org::members."
     },
     {
+      "code": "plugins",
+      "name": "List installed plugins",
+      "description": "List the plugins installed and enabled in this organization (name, label, the scope each keeps its data in, and its dependencies). Maps to kernel command org::plugins."
+    },
+    {
+      "code": "scoped_role",
+      "name": "Give a role for one scope",
+      "description": "Give a person one of the plugin's own roles for one key of a scope the plugin provides, or take it away. The role counts only while the person works in that key. Maps to kernel command org::scoped_role."
+    },
+    {
       "code": "create_member",
       "name": "Create a login",
       "description": "Create an account with a generated password, or add an existing account, in this organization. Maps to kernel command org::create_member. The plugin cannot choose the password."

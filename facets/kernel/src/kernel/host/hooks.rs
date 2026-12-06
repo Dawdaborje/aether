@@ -129,17 +129,7 @@ pub fn hook_context(ctx: &PluginHostContext, grant: &ModelGrant, hook: &Hook) ->
 }
 
 async fn actor(ctx: &PluginHostContext) -> JsonValue {
-    let roles = match ctx.audit.actor.id() {
-        Some(user) if ctx.audit.actor.kind() == "user" => match ctx.services.as_ref() {
-            Some(services) => {
-                crate::roles::roles_of_cached(&services.cache, &ctx.database, &ctx.db, user)
-                    .await
-                    .unwrap_or_default()
-            }
-            None => crate::roles::roles_of(&ctx.db, user).await.unwrap_or_default(),
-        },
-        _ => Vec::new(),
-    };
+    let roles = super::guard::roles(ctx).await.cloned().unwrap_or_default();
     json!({ "id": ctx.audit.actor.id(), "kind": ctx.audit.actor.kind(), "roles": roles })
 }
 

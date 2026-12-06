@@ -162,7 +162,7 @@ Host command limits, as found: HTTP (request and response 1 MiB, timeout 30 s, 5
 **Progress (2026-10-18).** The repository had no CI. `.github/workflows/ci.yml` now has two jobs:
 
 - `unit`: `cargo test --workspace --lib --locked`. No database.
-- `database`: starts `surrealdb/surrealdb:v3.1.3` (memory), then runs every integration test in `aether_core` with `AETHER_TEST_DB` set and `--include-ignored`, one test at a time.
+- `database`: starts `surrealdb/surrealdb:v4.0.2` (memory), then runs every integration test in `aether_core` with `AETHER_TEST_DB` set and `--include-ignored`, one test at a time.
 
 Checked locally against a throwaway memory SurrealDB (3.1.3), not yet on GitHub: 552 tests pass (443 unit and 109 database tests across 12 files). With two tests at once, a notifications test and a roles test each failed once, with a SurrealDB write conflict that "can be retried", and both passed when rerun, so CI runs them one at a time. That conflict may be a real missing retry in the code and is worth a look. The workflow file itself has not run on GitHub; the first run may need small fixes.
 

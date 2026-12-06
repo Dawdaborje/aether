@@ -15,9 +15,11 @@
 			icon: iconRef(group.icon) ?? 'settings'
 		})),
 		// Choosing the theme is for developers; adjusting it needs `ui.customize` (the server checks both).
+		...(authSession.canCustomize || authSession.isDeveloper
+			? [{ label: 'Appearance', href: `${base}/desk/settings/appearance`, icon: 'palette' }]
+			: []),
 		...(authSession.canCustomize
 			? [
-					{ label: 'Appearance', href: `${base}/desk/settings/appearance`, icon: 'palette' },
 					{ label: 'Customization', href: `${base}/desk/settings/customization`, icon: 'layout' },
 					// Hooks also need `hook.manage`; the server says so when it is missing.
 					{ label: 'Save hooks', href: `${base}/desk/settings/hooks`, icon: 'zap' }
@@ -26,7 +28,7 @@
 	]);
 </script>
 
-<nav aria-label="Settings" class="md:sticky md:top-20 md:self-start">
+<nav aria-label="Settings" class="md:sticky md:top-4 md:self-start">
 	<ul class="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
 		{#each links as link (link.href)}
 			{@const active = page.url.pathname === link.href}

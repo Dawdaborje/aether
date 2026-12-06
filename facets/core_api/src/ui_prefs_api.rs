@@ -22,6 +22,9 @@ pub const APP_NAME_KEY: &str = "app_name";
 /// The login page's headline and the line under it (General settings).
 pub const LOGIN_HEADLINE_KEY: &str = "login.headline";
 pub const LOGIN_SUBTITLE_KEY: &str = "login.subtitle";
+/// The application's logo and favicon (General settings): an image address each.
+pub const LOGO_KEY: &str = "branding.logo";
+pub const FAVICON_KEY: &str = "branding.favicon";
 pub const DEFAULT_LOGIN_HEADLINE: &str = "Welcome back";
 pub const DEFAULT_LOGIN_SUBTITLE: &str = "Sign in to pick up where you left off.";
 /// Shown when no name is set.
@@ -101,6 +104,8 @@ async fn branding(State(state): State<AppState>, headers: HeaderMap) -> Response
     };
     let login_headline = login_text(LOGIN_HEADLINE_KEY, DEFAULT_LOGIN_HEADLINE).await;
     let login_subtitle = login_text(LOGIN_SUBTITLE_KEY, DEFAULT_LOGIN_SUBTITLE).await;
+    let logo_url = image_setting(&state, LOGO_KEY, org.as_ref()).await;
+    let favicon_url = image_setting(&state, FAVICON_KEY, org.as_ref()).await;
     // Public like the name, so the login page can warn too: a server left in development mode
     // sends its session cookies without the Secure flag, and people should be able to see that.
     let development_mode = state
@@ -112,6 +117,8 @@ async fn branding(State(state): State<AppState>, headers: HeaderMap) -> Response
         "app_name": name.unwrap_or_else(|| DEFAULT_APP_NAME.to_string()),
         "login_headline": login_headline,
         "login_subtitle": login_subtitle,
+        "logo_url": logo_url,
+        "favicon_url": favicon_url,
         "development_mode": development_mode,
     }))
     .into_response();
@@ -121,6 +128,20 @@ async fn branding(State(state): State<AppState>, headers: HeaderMap) -> Response
         axum::http::HeaderValue::from_static("no-store, private"),
     );
     response
+}
+
+/// An image address set in General settings: a path on this server or an http(s) address. Anything
+/// else (a `javascript:` or `data:` value, spaces) is ignored, so a setting can never inject script.
+async fn image_setting(
+    state: &AppState,
+    key: &str,
+    org: Option<&aether_core::tenancy::OrgRef>,
+) -> Option<String> {
+    let value = get_setting_text(state, key, org).await.ok().flatten()?;
+    let value = value.trim();
+    let local = value.starts_with('/') && !value.starts_with("//");
+    let remote = value.starts_with("https://") || value.starts_with("http://");
+    ((local || remote) && !value.contains(char::is_whitespace)).then(|| value.to_string())
 }
 
 async fn require_active_session(state: &Databases, headers: &HeaderMap) -> Result<(), Response> {

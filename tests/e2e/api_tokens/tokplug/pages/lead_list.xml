@@ -1,0 +1,8 @@
+<page route="/leads" title="Leads" roles="staff">
+  <view type="list" model="lead">
+    <column field="title"/>
+    <column field="status"/>
+    <column field="amount"/>
+    <column field="secret"/>
+  </view>
+</page>

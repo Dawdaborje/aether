@@ -100,6 +100,8 @@ pub async fn kernel_command(
         "hook::enable" => super::hook_cmd::switch(ctx, &payload, true).await,
         "hook::disable" => super::hook_cmd::switch(ctx, &payload, false).await,
         "org::members" => super::org::members(ctx, &payload).await,
+        "org::plugins" => super::org::plugins(ctx).await,
+        "org::scoped_role" => super::org::scoped_role(ctx, &payload).await,
         "org::create_member" => super::org::create_member(ctx, &payload).await,
         "org::invite" => super::org::invite(ctx, &payload).await,
         "magic_link::create" => super::magic_link::create(ctx, &payload).await,
@@ -145,46 +147,22 @@ pub async fn kernel_command(
         // the request it is already serving.
         "context::get" => {
             // The roles an administrator gave this person. Visitors and anonymous callers have none.
-            let roles = match ctx.audit.actor.id() {
-                Some(user) if ctx.audit.actor.kind() == "user" => {
-                    if let Some(services) = ctx.services.as_ref() {
-                        crate::roles::roles_of_cached(&services.cache, &ctx.database, &ctx.db, user)
-                            .await
-                            .map_err(HostError::Db)?
-                    } else {
-                        crate::roles::roles_of(&ctx.db, user)
-                            .await
-                            .map_err(HostError::Db)?
-                    }
-                }
-                _ => Vec::new(),
-            };
+            let roles = super::guard::roles(ctx).await?.clone();
             // Working company (shell context). Shared masters such as party are not filtered by it.
             let company = match ctx.audit.actor.id() {
                 Some(user) if ctx.audit.actor.kind() == "user" => {
-                    match crate::company_context::resolve_current(&ctx.db, user).await {
-                        Ok(current) => current
-                            .map(|c| {
-                                serde_json::json!({
-                                    "id": c.id,
-                                    "name": c.name,
-                                    "is_default": c.is_default,
-                                })
-                            })
-                            .unwrap_or(serde_json::Value::Null),
-                        Err(crate::company_context::CompanyContextError::Unavailable) => {
-                            serde_json::Value::Null
+                    let choices = match &ctx.caller {
+                        Some(caller) => caller.working_choices().await,
+                        None => None,
+                    };
+                    match choices {
+                        Some(choices) => {
+                            let preferred = crate::company_context::preferred_id(&ctx.db, user).await.unwrap_or_default();
+                            crate::company_context::pick(&choices, preferred.as_deref())
+                                .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "is_default": c.is_default }))
+                                .unwrap_or(serde_json::Value::Null)
                         }
-                        Err(crate::company_context::CompanyContextError::Database(message))
-                            if message.contains("does not exist")
-                                || message.to_lowercase().contains("company") =>
-                        {
-                            serde_json::Value::Null
-                        }
-                        Err(error) => {
-                            log::warn!("{}: context::get company: {error}", ctx.database);
-                            serde_json::Value::Null
-                        }
+                        None => serde_json::Value::Null,
                     }
                 }
                 _ => serde_json::Value::Null,
@@ -210,10 +188,14 @@ pub async fn kernel_command(
                 name: String,
                 #[serde(default)]
                 email: Option<String>,
+                #[serde(default)]
+                country: Option<String>,
+                #[serde(default)]
+                currency: Option<String>,
             }
             let row = match ctx.services.as_ref().and_then(|services| services.core.clone()) {
                 Some(core) => core
-                    .query("SELECT name, email FROM organizations WHERE db_name = $db LIMIT 1;")
+                    .query("SELECT name, email, country, currency FROM organizations WHERE db_name = $db LIMIT 1;")
                     .bind(("db", ctx.database.clone()))
                     .await
                     .ok()
@@ -222,13 +204,13 @@ pub async fn kernel_command(
                     .and_then(|rows| rows.into_iter().next()),
                 None => None,
             };
-            let (name, email) = match row {
-                Some(row) => (row.name, row.email),
-                None => (ctx.database.clone(), None),
+            let (name, email, country, currency) = match row {
+                Some(row) => (row.name, row.email, row.country, row.currency),
+                None => (ctx.database.clone(), None, None, None),
             };
             Ok(serde_json::json!({
                 "ok": true,
-                "data": { "db_name": ctx.database, "name": name, "email": email },
+                "data": { "db_name": ctx.database, "name": name, "email": email, "country": country, "currency": currency },
             }))
         }
         "notify::send" => {
@@ -290,6 +272,8 @@ pub async fn kernel_command(
         "export::run" => super::import::export_run(ctx, &payload).await,
         "export::status" => super::import::export_status(ctx, &payload).await,
         "mail::thread" => super::mail::mail_thread(ctx, &payload).await,
+        "mail::reply" => super::mail::mail_reply(ctx, &payload).await,
+        "mail::unmatched" => super::mail::mail_unmatched(ctx, &payload).await,
         "history::list" => super::history::history_list(ctx, &payload).await,
         "history::diff" => super::history::history_diff(ctx, &payload).await,
         "history::redact" => super::history::history_redact(ctx, &payload).await,
@@ -556,6 +540,8 @@ mod tests {
             "magic_link::revoke",
             "magic_link::inspect",
             "org::members",
+            "org::plugins",
+            "org::scoped_role",
             "org::create_member",
             "org::invite",
             "events::emit",
@@ -574,6 +560,8 @@ mod tests {
             "export::run",
             "export::status",
             "mail::thread",
+            "mail::reply",
+            "mail::unmatched",
             "history::list",
             "history::diff",
             "history::restore",

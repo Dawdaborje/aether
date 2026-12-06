@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::chain::{AuditKey, Chain, ChainReport, SealOptions, seal, verify};
+use crate::notifications::{Audience, Level, NewNotification};
 use crate::state::AppState;
 
 /// How often the organizations are looked at for new rows.
@@ -21,6 +22,10 @@ const VERIFY_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const FIRST_VERIFY_DELAY: Duration = Duration::from_secs(10 * 60);
 /// Rows one pass seals per chain, at most, so one busy organization cannot hold up the others.
 const MAX_BATCHES_PER_PASS: u32 = 20;
+
+/// How long an alert stays on screen. The check runs daily, so a chain that is still broken
+/// tomorrow alerts again.
+const ALERT_TTL_SECS: u64 = 3 * 24 * 60 * 60;
 
 pub const ENABLED_SETTING: &str = "audit.chain";
 pub const CHECKPOINT_ROWS_SETTING: &str = "audit.checkpoint_rows";
@@ -177,7 +182,77 @@ pub async fn verify_organization(
     Ok(reports)
 }
 
-/// Check the chains once a day and log what is wrong, loudly. Returns the task so shutdown can
+/// What to tell administrators when a check found a broken chain: a title and a body, or `None`
+/// when every chain is sound.
+fn failure_notice(reports: &[ChainReport]) -> Option<(String, String)> {
+    let broken: Vec<&ChainReport> = reports.iter().filter(|report| !report.ok).collect();
+    let first = broken.first()?;
+    let names = broken.iter().map(|report| report.chain.as_str()).collect::<Vec<_>>().join(", ");
+    let mut body = format!("The daily check found that the audit trail does not match its seals ({names}).");
+    if let Some(failure) = first.failures.first() {
+        let row = failure.seq.map(|seq| format!(" at row {seq}")).unwrap_or_default();
+        body.push_str(&format!(" First problem: {}{row}: {}.", failure.rule, failure.detail));
+    }
+    Some(("Audit chain check failed".to_string(), body))
+}
+
+/// The people who hold the organization's administrator role (`users:…`).
+pub async fn administrators(
+    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+) -> Result<Vec<String>, surrealdb::Error> {
+    let mut response = db
+        .query(
+            "SELECT VALUE org_user.core_user_id FROM org_user_roles \
+             WHERE role.name = $role AND deleted_at = NONE AND org_user.deleted_at = NONE AND scope = '';",
+        )
+        .bind(("role", crate::roles::ORG_ADMIN))
+        .await?
+        .check()?;
+    let mut ids: Vec<String> = response.take(0)?;
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+/// Tell the organization's administrators that a chain is broken. The log line stays; this is in
+/// addition, so a failure here (no administrator, the notification store down) loses nothing.
+async fn alert_administrators(
+    state: &AppState,
+    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    db_name: &str,
+    reports: &[ChainReport],
+) {
+    let Some((title, body)) = failure_notice(reports) else {
+        return;
+    };
+    let actors = match administrators(db).await {
+        Ok(actors) if !actors.is_empty() => actors,
+        Ok(_) => {
+            log::warn!("Audit chain broken in `{db_name}` but the organization has no administrator to tell");
+            return;
+        }
+        Err(error) => {
+            log::warn!("Audit chain alert for `{db_name}`: the administrators could not be read: {error}");
+            return;
+        }
+    };
+    let chains: Vec<&str> = reports.iter().filter(|report| !report.ok).map(|report| report.chain.as_str()).collect();
+    let notice = NewNotification {
+        source: "kernel".into(),
+        level: Level::Error,
+        title,
+        body: Some(body),
+        link: None,
+        payload: Some(json!({ "chains": chains })),
+        audience: Audience::Actors { actors },
+        expires_in_secs: Some(ALERT_TTL_SECS),
+    };
+    if let Err(error) = state.notify(db_name, notice).await {
+        log::warn!("Audit chain alert for `{db_name}` could not be sent: {error}");
+    }
+}
+
+/// Check the chains once a day, log what is wrong, loudly, and tell the administrators. Returns the task so shutdown can
 /// stop it.
 pub fn spawn_verifier(state: &AppState) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
@@ -207,6 +282,7 @@ pub fn spawn_verifier(state: &AppState) -> tokio::task::JoinHandle<()> {
                                             .unwrap_or_default()
                                     );
                                 }
+                                alert_administrators(&state, &db, &db_name, &reports).await;
                             }
                             Err(error) => log::warn!("Audit verification skipped `{db_name}`: {error}"),
                         }
@@ -217,4 +293,56 @@ pub fn spawn_verifier(state: &AppState) -> tokio::task::JoinHandle<()> {
             tokio::time::sleep(VERIFY_INTERVAL).await;
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::chain::Failure;
+
+    fn report(chain: &str, ok: bool, failures: Vec<Failure>) -> ChainReport {
+        ChainReport {
+            chain: chain.into(),
+            ok,
+            rows_checked: 10,
+            head_seq: 10,
+            unsealed: 0,
+            checkpoints_checked: 1,
+            failures,
+            more_failures: 0,
+        }
+    }
+
+    #[test]
+    fn a_sound_trail_alerts_nobody() {
+        let reports = vec![report("data_access", true, vec![]), report("plugin_calls", true, vec![])];
+        assert!(failure_notice(&reports).is_none());
+        assert!(failure_notice(&[]).is_none());
+    }
+
+    #[test]
+    fn a_broken_chain_is_named_with_its_first_problem() {
+        let broken = report(
+            "plugin_calls",
+            false,
+            vec![Failure { seq: Some(7), rule: "hash".into(), detail: "row 7 was changed".into() }],
+        );
+        let (title, body) = failure_notice(&[report("data_access", true, vec![]), broken]).unwrap();
+        assert_eq!(title, "Audit chain check failed");
+        assert!(body.contains("plugin_calls"));
+        assert!(!body.contains("data_access"), "a sound chain is not named");
+        assert!(body.contains("hash at row 7: row 7 was changed"));
+    }
+
+    #[test]
+    fn a_failure_without_a_row_still_reads_well() {
+        let broken = report(
+            "page_visits",
+            false,
+            vec![Failure { seq: None, rule: "head".into(), detail: "the head is missing".into() }],
+        );
+        let (_, body) = failure_notice(&[broken]).unwrap();
+        assert!(body.contains("head: the head is missing"));
+        assert!(!body.contains("at row"));
+    }
 }

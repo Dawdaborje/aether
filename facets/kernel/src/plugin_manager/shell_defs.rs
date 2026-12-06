@@ -15,7 +15,7 @@ use super::themes::is_identifier;
 pub const LAYOUTS_DIR: &str = "layouts";
 pub const ERRORS_DIR: &str = "errors";
 
-pub const BUILTIN_LAYOUTS: &[&str] = &["default", "desk", "navbar", "custom", "bare"];
+pub const BUILTIN_LAYOUTS: &[&str] = &["default", "desk", "system-administration", "navbar", "custom", "bare"];
 pub const BUILTIN_ERROR_SETS: &[&str] = &["default", "custom"];
 
 const CHROMES: &[&str] = &["top", "sidebar", "custom", "bare"];
