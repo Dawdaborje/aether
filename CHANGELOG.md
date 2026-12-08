@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
 ### Added
 
 - Plugin-defined data isolation (`[data] isolation`): records can belong to the organization (default), one
