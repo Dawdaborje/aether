@@ -96,6 +96,16 @@ plus `op` (`create`, `update`, `delete` or `increment`); 1 to 500 writes.
 ] }
 ```
 
+An `update` may carry `expect`: fields the record must still hold (`null` for empty) for the write to
+happen, checked inside the transaction before the change. When the record no longer matches, the
+transaction fails with "the `<model>` record changed since it was read" and nothing is applied. Use it
+when a value is read, worked on and written back (a stock layer's remaining quantity, a counter's next
+number), so two callers at once cannot both write over each other: the second one reads again and retries.
+
+```json
+{ "op": "update", "model": "stock_layer", "id": "L1", "data": { "remaining_qty": "6" }, "expect": { "remaining_qty": "10" } }
+```
+
 Every write is checked against the plugin's model grants exactly as if sent alone, and each leaves
 its own audit row (and chatter entry) inside the same transaction. If any write fails, none is
 applied. `data` in the answer lists each write's record, in order.

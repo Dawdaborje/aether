@@ -468,6 +468,11 @@ pub struct UpdateRequest {
     pub model: String,
     pub id: String,
     pub data: Map<String, JsonValue>,
+    /// Fields the record must still hold for the write to happen (`null`: the field is empty). Checked in the
+    /// write's own transaction, so a caller that read a record, worked something out and writes it back is
+    /// refused when someone else changed it in between, instead of overwriting their change.
+    #[serde(default)]
+    pub expect: Option<Map<String, JsonValue>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1079,6 +1084,8 @@ pub(super) struct Options {
     /// The write puts the record back to this version (`history::restore`): its version is
     /// labelled so.
     pub(super) restore_of: Option<u64>,
+    /// An update happens only while the record still holds these values (see [`UpdateRequest::expect`]).
+    pub(super) expect: Option<Map<String, JsonValue>>,
 }
 
 pub(super) struct Injection {
@@ -1979,7 +1986,57 @@ async fn plan_update<'a>(
     payload: &JsonValue,
 ) -> Result<Plan<'a>, HostError> {
     let req: UpdateRequest = parse_req(payload)?;
-    plan_update_with(ctx, req.model, req.id, req.data, Options::default()).await
+    let options = Options { expect: req.expect, ..Options::default() };
+    plan_update_with(ctx, req.model, req.id, req.data, options).await
+}
+
+/// The guard of an update with `expect`: refuse it, in the same transaction and before the change, unless the
+/// record still holds every expected value.
+fn expect_unchanged(
+    schema: Option<&crate::data_model::ModelSchema>,
+    expect: &Map<String, JsonValue>,
+    model: &str,
+    binds: &mut Vec<(String, JsonValue)>,
+    extra: &mut Extra,
+) -> Result<(), HostError> {
+    if expect.is_empty() {
+        return Ok(());
+    }
+    // Stored the way a write stores them, so a value read from the record compares equal to what is there.
+    let (set, clear) = match schema {
+        Some(schema) => schema.encode_update(expect)?,
+        None => {
+            let mut set = Map::new();
+            let mut clear = Vec::new();
+            for (key, value) in expect {
+                if value.is_null() {
+                    clear.push(key.clone());
+                } else {
+                    set.insert(key.clone(), value.clone());
+                }
+            }
+            (set, clear)
+        }
+    };
+    let mut terms = Vec::new();
+    for (index, (column, value)) in set.into_iter().enumerate() {
+        validate_field_name(&column)?;
+        terms.push(format!("{column} = $ex{index}"));
+        binds.push((format!("ex{index}"), value));
+    }
+    for column in &clear {
+        validate_field_name(column)?;
+        terms.push(format!("{column} = NONE"));
+    }
+    extra.before.push(format!(
+        "IF array::len((SELECT VALUE id FROM type::record($__table, $__key) WHERE {})) = 0 {{ THROW $ex_changed; }};",
+        terms.join(" AND ")
+    ));
+    binds.push((
+        "ex_changed".to_string(),
+        JsonValue::String(format!("aether: the `{model}` record changed since it was read; read it again and retry")),
+    ));
+    Ok(())
 }
 
 pub(super) async fn plan_update_with<'a>(
@@ -2004,6 +2061,9 @@ pub(super) async fn plan_update_with<'a>(
         extra.mark_restore(from);
     }
     add_record_check(&mut extra, &mut binds, scope, &model, "change");
+    if let Some(expect) = &options.expect {
+        expect_unchanged(grant.schema.as_deref(), expect, &model, &mut binds, &mut extra)?;
+    }
     let body = match &grant.schema {
         Some(schema) => {
             // One statement that sets the changed columns (by id) and clears the ones set to null.
@@ -2274,10 +2334,14 @@ const PER_WRITE_VARIABLES: &[&str] = &[
 ];
 
 fn is_per_write(name: &str) -> bool {
-    PER_WRITE_VARIABLES.contains(&name)
-        || (name.len() > 1
-            && name.starts_with('d')
-            && name[1..].bytes().all(|byte| byte.is_ascii_digit()))
+    let numbered = |prefix: &str| {
+        name.len() > prefix.len()
+            && name.starts_with(prefix)
+            && name[prefix.len()..].bytes().all(|byte| byte.is_ascii_digit())
+    };
+    // `$ex0`… and `$ex_changed` are an update's `expect` guard: two guarded writes in one transaction
+    // must not share them.
+    PER_WRITE_VARIABLES.contains(&name) || name == "ex_changed" || numbered("d") || numbered("ex")
 }
 
 /// `text` with every per-write variable (`$rows`, `$__table`, `$d0`, …) renamed by `suffix`.
@@ -2561,6 +2625,13 @@ mod tests {
         assert_eq!(statements_in("LET $a = 1; IF $a { CREATE x; };"), 2);
         assert_eq!(statements_in("IF $a { CREATE x SET b = 'a;b'; };"), 1);
         assert_eq!(statements_in("CREATE x SET b = 'it\\'s; ok';"), 1);
+    }
+
+    #[test]
+    fn an_expect_guard_gets_its_own_variables_in_a_transaction() {
+        let renamed = rename_variables("WHERE next = $ex0 AND state = $ex12 {{ THROW $ex_changed; }} $ex $exit", "_2");
+        assert!(renamed.contains("$ex0_2") && renamed.contains("$ex12_2") && renamed.contains("$ex_changed_2"));
+        assert!(renamed.contains("$ex ") && renamed.contains("$exit"), "{renamed}");
     }
 
     #[test]
