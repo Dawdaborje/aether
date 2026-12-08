@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use surrealdb::Surreal;
 use surrealdb::types::SurrealValue;
-use surrealdb::engine::remote::ws::Client;
+use surrealdb::engine::any::Any as Client;
 
 use super::definition::{FieldDef, FieldType, ModelDef, SelectOption, new_id};
 

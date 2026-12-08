@@ -13,7 +13,8 @@
 
 use serde::Deserialize;
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use crate::databases::Databases;
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use thiserror::Error;
 
 /// The role of an organization's administrators. It counts as every plugin role.
@@ -1026,14 +1027,9 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
 
 /// The id (`users:abc`) of the account called `login` (a username or an email), looked up in the
 /// core database.
-async fn core_user_id(
-    db: &Surreal<Client>,
-    namespace: &str,
-    login: &str,
-) -> Result<String, RoleError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
-    let mut response = db
+async fn core_user_id(databases: &Databases, login: &str) -> Result<String, RoleError> {
+    let core = databases.platform().await?;
+    let mut response = core
         .query("SELECT VALUE <string> id FROM users WHERE username = $login OR email = $login LIMIT 1;")
         .bind(("login", login.to_string()))
         .await?
@@ -1047,15 +1043,14 @@ async fn core_user_id(
 
 /// Give the user `login` a role in the organization whose database is `organization`.
 pub async fn grant(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &Databases,
     organization: &str,
     login: &str,
     role: &str,
 ) -> Result<(), RoleError> {
-    let user = core_user_id(db, namespace, login).await?;
-    db.use_db(organization).await?;
-    match grant_by_id(db, &user, role).await {
+    let user = core_user_id(databases, login).await?;
+    let db = databases.org(organization).await?;
+    match grant_by_id(&db, &user, role).await {
         Err(RoleError::NotAMember(_, _)) => Err(RoleError::NotAMember(
             login.to_string(),
             organization.to_string(),
@@ -1066,24 +1061,21 @@ pub async fn grant(
 
 /// Take a role away from the user `login`.
 pub async fn revoke(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &Databases,
     organization: &str,
     login: &str,
     role: &str,
 ) -> Result<(), RoleError> {
-    let user = core_user_id(db, namespace, login).await?;
-    db.use_db(organization).await?;
-    revoke_by_id(db, &user, role).await
+    let user = core_user_id(databases, login).await?;
+    let db = databases.org(organization).await?;
+    revoke_by_id(&db, &user, role).await
 }
 
 /// The roles of the organization whose database is `organization`.
 pub async fn list_in(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &Databases,
     organization: &str,
 ) -> Result<Vec<RoleSummary>, RoleError> {
-    db.use_ns(namespace).await?;
-    db.use_db(organization).await?;
-    Ok(list(db).await?)
+    let db = databases.org(organization).await?;
+    Ok(list(&db).await?)
 }

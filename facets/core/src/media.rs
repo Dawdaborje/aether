@@ -71,7 +71,7 @@ impl DbJournal {
             .get()
             .ok_or_else(|| StorageError::Config("the database is not open yet".into()))?;
         databases
-            .core()
+            .platform()
             .await
             .map_err(|error| StorageError::Backend(Box::new(error)))
     }

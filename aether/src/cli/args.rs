@@ -155,6 +155,37 @@ pub struct Args {
     pub migrate: Option<MigrateTarget>,
 
     #[arg(long, action = clap::ArgAction::SetTrue)]
+    /// Move an installation from the old layout (one namespace) to the new one (platform `core`/`main`, one namespace
+    /// per organization). Copies; the old data stays until `--finish`. Needs `--layout-backup`
+    pub migrate_layout: bool,
+
+    #[arg(long, value_name = "NAME", default_value = "aether")]
+    /// With `--migrate-layout` or `--finish`: the namespace the old configuration used (`database.namespace`)
+    pub from_namespace: String,
+
+    #[arg(long, value_name = "DIR")]
+    /// With `--migrate-layout` or `--migrate-scopes`: where the databases are exported before anything is copied
+    pub layout_backup: Option<PathBuf>,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires = "migrate_layout")]
+    /// With `--migrate-layout`: remove the old namespace once the new layout has proved itself. Final
+    pub finish: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires = "org")]
+    /// Move the records of models kept per company (`[data] isolation`) out of the organization's database, where a
+    /// hidden `_scope` column said whose they were, into each company's own database. Copies; the old rows stay until
+    /// `--finish-scopes`. Needs `--org` and `--layout-backup`
+    pub migrate_scopes: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires = "org")]
+    /// Remove the old rows once the company databases have proved themselves. Final
+    pub finish_scopes: bool,
+
+    #[arg(long, value_name = "KEY")]
+    /// With `--migrate-scopes`: the company records that belong to none go to (its key)
+    pub default_company: Option<String>,
+
+    #[arg(long, action = clap::ArgAction::SetTrue)]
     /// Seed reference data into the core database
     pub seed: bool,
 
@@ -276,16 +307,16 @@ pub struct Args {
     pub activate_theme: Option<String>,
 
     #[arg(long)]
-    /// SurrealDB namespace; overrides `namespace` under [database] (required if neither is set)
-    pub db_namespace: Option<String>,
-
-    #[arg(long)]
     /// SurrealDB user; overrides `user` under [database]
     pub db_user: Option<String>,
 
     #[arg(long)]
     /// SurrealDB password; overrides `password` under [database]
     pub db_password: Option<String>,
+
+    #[arg(long)]
+    /// Folder of the embedded database (or `memory`); overrides `path` under [database]
+    pub db_path: Option<String>,
 
     #[arg(long)]
     /// SurrealDB host; overrides `host` under [database]

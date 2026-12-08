@@ -64,7 +64,7 @@ struct Effective {
 }
 
 async fn effective(state: &AppState, org_db: &str, file: &SfuConfig) -> Effective {
-    use crate::application::settings::{Scope, get_setting_plain, get_setting_plain_in};
+    use crate::application::settings::{Scope, get_org_setting_plain, get_setting_plain_in};
     let org = crate::chatter::org_ref(org_db);
     let global = |key: &'static str| async move {
         get_setting_plain_in(state, key, Scope::Global).await.ok().flatten()
@@ -89,7 +89,7 @@ async fn effective(state: &AppState, org_db: &str, file: &SfuConfig) -> Effectiv
     let turn_urls = list(global("meetings.turn_urls").await);
     let on = |value: Option<Value>| value.and_then(|v| v.as_bool()).unwrap_or(true);
     let globally_on = on(global("meetings.enabled").await);
-    let org_on = on(get_setting_plain(state, "meetings.enabled", Some(&org)).await.ok().flatten());
+    let org_on = on(get_org_setting_plain(state, &org, "meetings.enabled").await.ok().flatten());
     Effective {
         public_ips: if public_ips.is_empty() { file.public_ips.clone() } else { public_ips },
         turn_urls: if turn_urls.is_empty() { file.turn_urls.clone() } else { turn_urls },
@@ -99,7 +99,7 @@ async fn effective(state: &AppState, org_db: &str, file: &SfuConfig) -> Effectiv
             max_rooms: number(global("meetings.max_rooms").await).map_or(file.max_rooms, |n| n as usize),
             max_participants: number(global("meetings.max_participants").await).map_or(file.max_participants, |n| n as usize),
         },
-        org_cap: number(get_setting_plain(state, "meetings.max_participants", Some(&org)).await.ok().flatten()).map(|n| n as usize),
+        org_cap: number(get_org_setting_plain(state, &org, "meetings.max_participants").await.ok().flatten()).map(|n| n as usize),
         on: globally_on && org_on,
     }
 }

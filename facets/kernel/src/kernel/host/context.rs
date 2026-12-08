@@ -117,6 +117,19 @@ pub trait PluginCaller: Send + Sync {
         trail: Vec<String>,
     ) -> Result<serde_json::Value, super::error::HostError>;
 
+    /// [`Self::call`] as a dry run (see [`PluginHostContext::dry_run`]): the called function's writes
+    /// are taken back and it has no effect outside the database. A caller that cannot do this refuses,
+    /// so a dry run never becomes a real call.
+    async fn call_dry(
+        &self,
+        plugin: &str,
+        function: &str,
+        _payload: serde_json::Value,
+        _trail: Vec<String>,
+    ) -> Result<serde_json::Value, super::error::HostError> {
+        Err(super::error::HostError::Message(format!("`{plugin}.{function}` cannot be called in a dry run here")))
+    }
+
     /// Whether `plugin` is installed and enabled for the organization of this call. The default
     /// (no organization to ask) is no.
     async fn available(&self, _plugin: &str) -> bool {
@@ -129,8 +142,8 @@ pub trait PluginCaller: Send + Sync {
         None
     }
 
-    /// The plugins installed and enabled for this call's organization, as `{ name, label, scope, dependencies }`
-    /// (`scope` is the provided scope the plugin keeps its data in, or null). Empty where there is no organization.
+    /// The plugins installed and enabled for this call's organization, as `{ name, label, scope, working_scope, dependencies }`
+    /// (`scope` is the provided scope the plugin keeps its data in, or null; `working_scope` the one it provides). Empty where there is no organization.
     async fn installed(&self) -> Vec<serde_json::Value> {
         Vec::new()
     }
@@ -242,11 +255,8 @@ pub struct HostServices {
     pub core: Option<crate::databases::Db>,
     /// Public site origin for links in email (`http://localhost:5173`). Empty when unknown.
     pub public_base: String,
-    /// Opens a database session that may switch between core and an organization.
-    /// Shared sessions must not be switched.
-    pub open_session: Option<
-        std::sync::Arc<dyn Fn() -> Surreal<surrealdb::engine::remote::ws::Client> + Send + Sync>,
-    >,
+    /// The database sessions, for host commands that reach core and an organization.
+    pub databases: Option<crate::databases::Databases>,
     /// The organization's overlays, for `overlay::*`; absent where the HTTP layer is not running.
     pub overlays: Option<std::sync::Arc<dyn OverlayHandle>>,
 }

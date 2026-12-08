@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 use thiserror::Error;
 
 use super::nexus_auth::{self as auth, AuthError, CodeGrant, Family};
@@ -16,6 +16,10 @@ pub const MAX_DEVICES: usize = 20;
 pub enum StoreError {
     #[error(transparent)]
     Auth(#[from] AuthError),
+    /// A refresh token was presented a second time after its grace window: the device was signed out. Says whose, so the
+    /// caller can write the audit row.
+    #[error("a refresh token was used a second time")]
+    Reused(Owner),
     #[error("{0}")]
     Invalid(String),
     #[error("database error: {0}")]
@@ -271,7 +275,7 @@ pub async fn refresh(core: &Surreal<Client>, raw: &str, proof: RefreshProof<'_>,
                 .bind(("device", device))
                 .await?
                 .check()?;
-            return Err(AuthError::ReuseDetected.into());
+            return Err(StoreError::Reused(owner));
         }
         Err(other) => return Err(other.into()),
     }

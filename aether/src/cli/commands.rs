@@ -24,8 +24,6 @@ async fn state_for(ctx: DbContext) -> Result<AppState, String> {
     AppState::new(
         ctx.db.clone(),
         ctx.config,
-        ctx.namespace,
-        ctx.database,
         ctx.config_path,
     )
     .await

@@ -37,7 +37,7 @@ python3 inbound_e2e.py        # AETHER_ORG (default tok_org) is in the hook addr
 python3 nexus_e2e.py          # the native app's API; at most 30 sign-ins a minute, so wait between runs
 ```
 
-`nexus_e2e.py` needs the plugin's pages (`tokplug/pages/`, derived into native pages when the plugin is loaded; `nexus_pages/lead_edit.json` is an edit page no compiler derives yet, copied beside them by `setup.sh`) and the roles `boss` (to `owner`, who may set the field it guards) and `staff` (to `owner` and `bob`) that `setup.sh` grants; on an instance made before that, run `--grant-role tokplug.<role> --username <user> --org tok_org` for each. The refresh checks need the Python package `cryptography`.
+`nexus_e2e.py` needs the plugin's pages (`tokplug/pages/`, derived into native pages when the plugin is loaded; `tokplug/nexus_pages/` holds hand-made pages (an edit page, and one that calls the operations listed under `[[nexus.operations]]`), loaded with the plugin) and the roles `boss` (to `owner`, who may set the field it guards) and `staff` (to `owner` and `bob`) that `setup.sh` grants; on an instance made before that, run `--grant-role tokplug.<role> --username <user> --org tok_org` for each. The refresh checks need the Python package `cryptography`.
 
 After changing the plugin: bump its version, `--load-plugins` it again and `--upgrade-plugin tokplug --org tok_org`.
 

@@ -39,7 +39,7 @@ pub fn key_path(config: &crate::config_manager::models::AetherConfig) -> std::pa
 }
 
 async fn setting(state: &AppState, org: &crate::tenancy::OrgRef, key: &str) -> Option<Value> {
-    crate::application::settings::get_setting(state, key, Some(org))
+    crate::application::settings::get_org_setting(state, org, key)
         .await
         .ok()
         .flatten()
@@ -68,7 +68,7 @@ async fn options(state: &AppState, org: &crate::tenancy::OrgRef) -> SealOptions 
 }
 
 /// The chains of an organization that have rows waiting to be sealed (one cheap query).
-pub async fn pending(db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>) -> Result<Vec<Chain>, surrealdb::Error> {
+pub async fn pending(db: &surrealdb::Surreal<surrealdb::engine::any::Any>) -> Result<Vec<Chain>, surrealdb::Error> {
     let mut response = db
         .query(
             "RETURN array::len(SELECT VALUE id FROM data_access WHERE chain_seq = NONE LIMIT 1); \
@@ -96,44 +96,48 @@ async fn pass(state: &AppState, key: &AuditKey, full: bool) -> Result<u64, surre
         if !enabled(state, &org).await {
             continue;
         }
-        let db = state.org(&db_name).await?;
-        let chains = if full {
-            Chain::ALL.to_vec()
-        } else {
-            match pending(&db).await {
-                Ok(chains) => chains,
-                // An organization not migrated yet has no chain tables: nothing to seal.
-                Err(error) => {
-                    log::debug!("Audit chain skipped `{db_name}`: {error}");
-                    continue;
+        let walked = crate::company_db::all(state.databases(), &db_name)
+            .await
+            .map_err(|error| surrealdb::Error::internal(error.to_string()))?;
+        for (label, db) in walked {
+            let chains = if full {
+                Chain::ALL.to_vec()
+            } else {
+                match pending(&db).await {
+                    Ok(chains) => chains,
+                    // An organization not migrated yet has no chain tables: nothing to seal.
+                    Err(error) => {
+                        log::debug!("Audit chain skipped `{label}`: {error}");
+                        continue;
+                    }
                 }
+            };
+            if chains.is_empty() {
+                continue;
             }
-        };
-        if chains.is_empty() {
-            continue;
-        }
-        let options = options(state, &org).await;
-        for chain in chains {
-            for _ in 0..MAX_BATCHES_PER_PASS {
-                let started = std::time::Instant::now();
-                match seal(&db, &db_name, chain, key, &options).await {
-                    Ok(done) => {
-                        sealed += done.sealed;
-                        if done.sealed < u64::from(options.batch) {
+            let options = options(state, &org).await;
+            for chain in chains {
+                for _ in 0..MAX_BATCHES_PER_PASS {
+                    let started = std::time::Instant::now();
+                    match seal(&db, &label, chain, key, &options).await {
+                        Ok(done) => {
+                            sealed += done.sealed;
+                            if done.sealed < u64::from(options.batch) {
+                                break;
+                            }
+                            // More is waiting: rest as long as the batch took, so a backlog is sealed
+                            // in the gaps between requests instead of in one burst that slows them.
+                            tokio::time::sleep(started.elapsed()).await;
+                        }
+                        Err(error) => {
+                            log::warn!("Audit chain: sealing {} of `{label}` failed: {error}", chain.name());
                             break;
                         }
-                        // More is waiting: rest as long as the batch took, so a backlog is sealed
-                        // in the gaps between requests instead of in one burst that slows them.
-                        tokio::time::sleep(started.elapsed()).await;
-                    }
-                    Err(error) => {
-                        log::warn!("Audit chain: sealing {} of `{db_name}` failed: {error}", chain.name());
-                        break;
                     }
                 }
             }
         }
-    }
+        }
     Ok(sealed)
 }
 
@@ -167,7 +171,7 @@ pub fn spawn_sealer(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
 
 /// Verify every chain of an organization and keep the result in `audit_verifications`.
 pub async fn verify_organization(
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    db: &surrealdb::Surreal<surrealdb::engine::any::Any>,
 ) -> Result<Vec<ChainReport>, super::chain::ChainError> {
     let mut reports = Vec::new();
     for chain in Chain::ALL {
@@ -198,7 +202,7 @@ fn failure_notice(reports: &[ChainReport]) -> Option<(String, String)> {
 
 /// The people who hold the organization's administrator role (`users:…`).
 pub async fn administrators(
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    db: &surrealdb::Surreal<surrealdb::engine::any::Any>,
 ) -> Result<Vec<String>, surrealdb::Error> {
     let mut response = db
         .query(
@@ -218,7 +222,7 @@ pub async fn administrators(
 /// addition, so a failure here (no administrator, the notification store down) loses nothing.
 async fn alert_administrators(
     state: &AppState,
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    db: &surrealdb::Surreal<surrealdb::engine::any::Any>,
     db_name: &str,
     reports: &[ChainReport],
 ) {
@@ -266,25 +270,29 @@ pub fn spawn_verifier(state: &AppState) -> tokio::task::JoinHandle<()> {
                         if !enabled(&state, &org).await {
                             continue;
                         }
-                        let Ok(db) = state.org(&db_name).await else {
+                        let Ok(walked) = crate::company_db::all(state.databases(), &db_name).await else {
                             continue;
                         };
-                        match verify_organization(&db).await {
-                            Ok(reports) => {
-                                for report in reports.iter().filter(|report| !report.ok) {
-                                    log::error!(
-                                        "AUDIT CHAIN BROKEN in `{db_name}` ({}): {}",
-                                        report.chain,
-                                        report
-                                            .failures
-                                            .first()
-                                            .map(|f| format!("{} at row {:?}: {}", f.rule, f.seq, f.detail))
-                                            .unwrap_or_default()
-                                    );
+                        // The administrators are the organization's, whichever database was checked.
+                        let org_db = walked[0].1.clone();
+                        for (label, db) in walked {
+                            match verify_organization(&db).await {
+                                Ok(reports) => {
+                                    for report in reports.iter().filter(|report| !report.ok) {
+                                        log::error!(
+                                            "AUDIT CHAIN BROKEN in `{label}` ({}): {}",
+                                            report.chain,
+                                            report
+                                                .failures
+                                                .first()
+                                                .map(|f| format!("{} at row {:?}: {}", f.rule, f.seq, f.detail))
+                                                .unwrap_or_default()
+                                        );
+                                    }
+                                    alert_administrators(&state, &org_db, &label, &reports).await;
                                 }
-                                alert_administrators(&state, &db, &db_name, &reports).await;
+                                Err(error) => log::warn!("Audit verification skipped `{label}`: {error}"),
                             }
-                            Err(error) => log::warn!("Audit verification skipped `{db_name}`: {error}"),
                         }
                     }
                 }

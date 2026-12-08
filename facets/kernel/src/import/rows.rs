@@ -225,6 +225,10 @@ pub async fn apply_row(ctx: &PluginHostContext, resolved: &Resolved<'_>, row: &R
         }
     };
 
+    if let Some(function) = model.import.as_ref().and_then(|hook| hook.function.as_deref()) {
+        return through_hook(ctx, &model.name, function, row.number, data, existing, &mapping.defaults).await;
+    }
+
     match existing {
         None => {
             let mut full = data.clone();
@@ -238,7 +242,7 @@ pub async fn apply_row(ctx: &PluginHostContext, resolved: &Resolved<'_>, row: &R
                 Ok(reply) => Outcome {
                     row: row.number,
                     action: Action::Create,
-                    record_id: reply.get("data").and_then(|d| d.get("id")).and_then(Value::as_str).map(str::to_string),
+                    record_id: reply.get("data").and_then(|d| d.get("id")).and_then(Value::as_str).filter(|_| !ctx.dry_run).map(str::to_string),
                     message: None,
                     problems: vec![],
                     before: None,
@@ -267,6 +271,66 @@ pub async fn apply_row(ctx: &PluginHostContext, resolved: &Resolved<'_>, row: &R
                 Ok(_) => Outcome { row: row.number, action: Action::Update, record_id: Some(id), message: None, problems: vec![], before: Some(before), after: Some(changed) },
                 Err(error) => Outcome::error(row.number, error.to_string(), vec![]),
             }
+        }
+    }
+}
+
+/// A row of a model whose plugin takes imported rows itself (`ModelDef::import`): its function
+/// decides what to create or change. A row matching a record is unchanged without asking the
+/// function when every value is already on the record; a column the record does not hold (one of
+/// the hook's) is the function's to compare, and it answers `null` when nothing changed.
+async fn through_hook(
+    ctx: &PluginHostContext,
+    model: &str,
+    function: &str,
+    number: usize,
+    mut data: Map<String, Value>,
+    existing: Option<Value>,
+    defaults: &Map<String, Value>,
+) -> Outcome {
+    let (mut before, mut after) = (Map::new(), Map::new());
+    match &existing {
+        None => {
+            for (name, value) in defaults {
+                data.entry(name.clone()).or_insert_with(|| value.clone());
+            }
+            if data.is_empty() {
+                return Outcome::error(number, "the row has nothing to import", vec![]);
+            }
+        }
+        Some(record) => {
+            let mut unknown = false;
+            for (name, value) in &data {
+                match record.get(name) {
+                    Some(current) if same(current, value) => {}
+                    Some(current) => {
+                        before.insert(name.clone(), current.clone());
+                        after.insert(name.clone(), value.clone());
+                    }
+                    None => unknown = true,
+                }
+            }
+            if after.is_empty() && !unknown {
+                let id = record.get("id").and_then(Value::as_str).map(str::to_string);
+                return Outcome { row: number, action: Action::Unchanged, record_id: id, message: None, problems: vec![], before: None, after: None };
+            }
+        }
+    }
+    let input = json!({ "model": model, "row": number, "data": data, "existing": existing, "dry_run": ctx.dry_run });
+    let answer = match crate::kernel::host::plugin_call::call_own(ctx, function, input).await {
+        Ok(answer) => answer,
+        Err(error) => return Outcome::error(number, error.to_string(), vec![]),
+    };
+    let answered_id = answer.get("id").and_then(Value::as_str).filter(|_| !ctx.dry_run).map(str::to_string);
+    match existing {
+        None => Outcome { row: number, action: Action::Create, record_id: answered_id, message: None, problems: vec![], before: None, after: Some(data) },
+        Some(record) if answer.is_null() => {
+            let id = record.get("id").and_then(Value::as_str).map(str::to_string);
+            Outcome { row: number, action: Action::Unchanged, record_id: id, message: None, problems: vec![], before: None, after: None }
+        }
+        Some(record) => {
+            let id = record.get("id").and_then(Value::as_str).map(str::to_string).or(answered_id);
+            Outcome { row: number, action: Action::Update, record_id: id, message: None, problems: vec![], before: Some(before), after: Some(after) }
         }
     }
 }

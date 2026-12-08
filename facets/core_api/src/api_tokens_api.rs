@@ -67,10 +67,10 @@ async fn person(
 }
 
 async fn setting(state: &AppState, org_db: &str, key: &str) -> Option<Value> {
-    aether_core::application::settings::get_setting(
+    aether_core::application::settings::get_org_setting(
         state,
+        &aether_core::chatter::org_ref(org_db),
         key,
-        Some(&aether_core::chatter::org_ref(org_db)),
     )
     .await
     .ok()

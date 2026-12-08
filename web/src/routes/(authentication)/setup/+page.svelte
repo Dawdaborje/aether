@@ -207,8 +207,12 @@
 			done = true;
 			if (admin) {
 				const user = await loginLocal(username.trim(), password);
-				announceSessionChanged();
-				await gotoLanding(user, { replaceState: true });
+				if ('mfa' in user) {
+					await goto(resolve('/login/verify'), { replaceState: true });
+				} else {
+					announceSessionChanged();
+					await gotoLanding(user, { replaceState: true });
+				}
 			} else {
 				await goto(resolve('/login'));
 			}

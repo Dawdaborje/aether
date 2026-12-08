@@ -76,6 +76,13 @@ The job then runs as that account, through the same checks as a call from their 
 grants and record rules, audited under them. A person who has since lost the role, or left the organization, gets
 the refusal they would get in the browser, and the job fails for good rather than retrying.
 
+A plugin that keeps its data in a scope (`[data] isolation = "<plugin>.<scope>"`, one database per company) has its
+jobs stamped with the key the queuing request was working in (`jobs.scope`, `company.company:abc`); the worker runs
+the job in that key, whoever queued it. A recurring task is queued by no request, so it runs once for every key the
+scope's provider lists (`rule_scope_<scope>_keys`), each in its own database: a nightly clean-up of a helpdesk with
+three companies cleans each of them. If one key fails, the others still run and the job is retried; the function
+should therefore be safe to run twice in a key.
+
 `run_as` needs the separate capability `scheduler::run_as`, because it lets the plugin choose whom to act as.
 Grant it only to a plugin that takes the person from a record they own (an alert's owner) and never from input.
 Only plugin jobs can run as a person. Recurring `[[schedule]]` tasks cannot: the task enqueues a job, and that

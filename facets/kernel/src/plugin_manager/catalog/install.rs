@@ -16,15 +16,13 @@ pub struct InstallReport {
 /// Install catalog plugins (and missing dependencies, dependencies first) for
 /// the organization whose database is `org_database`.
 pub async fn install_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     specs: &[PluginSpec],
 ) -> Result<InstallReport, CatalogError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
-    let mut response = db
+    let core = databases.platform().await?;
+    let org = databases.org(org_database).await?;
+    let mut response = core
         .query("SELECT db_name FROM org_databases WHERE db_name = $org LIMIT 1;")
         .bind(("org", org_database.to_string()))
         .await?
@@ -34,8 +32,7 @@ pub async fn install_plugins(
         return Err(CatalogError::OrganizationNotFound(org_database.to_string()));
     }
 
-    db.use_db(org_database).await?;
-    let mut response = db
+    let mut response = org
         .query("SELECT plugin_name, version FROM installed_plugins;")
         .await?
         .check()?;
@@ -45,7 +42,6 @@ pub async fn install_plugins(
         .map(|row| (row.plugin_name, row.version))
         .collect();
 
-    db.use_db(core_database).await?;
     let mut plan = Plan {
         installed: &installed,
         order: Vec::new(),
@@ -54,24 +50,32 @@ pub async fn install_plugins(
         already_installed: Vec::new(),
     };
     for spec in specs {
-        plan.visit(db, spec, true).await?;
+        plan.visit(&core, spec, true).await?;
     }
     let Plan {
         order,
         already_installed,
         ..
     } = plan;
-    check_route_conflicts(db, &installed, &order).await?;
-    let themes = fetch_planned_themes(db, &order).await?;
-    let planned_models = fetch_planned_models(db, &order).await?;
+    check_route_conflicts(&core, &installed, &order).await?;
+    let themes = fetch_planned_themes(&core, &order).await?;
+    let planned_models = fetch_planned_models(&core, &order).await?;
 
-    db.use_db(org_database).await?;
     // Work out what every model needs before changing anything: one that cannot be applied
     // (a new required field with no default over existing records, ...) stops the install.
     let mut model_plans = Vec::with_capacity(order.len());
+    // The models each plugin keeps per company go to the companies' databases, not the organization's.
+    let mut company_models = Vec::with_capacity(order.len());
+    // The models each plugin keeps per person get a hidden owner column.
+    let mut owned_models = Vec::with_capacity(order.len());
     for record in &order {
         let defs = models_of(&planned_models, &record.id);
-        let plans = model_apply::plan_models(db, &record.name, &defs).await?;
+        let data = super::super::company_models::data_of(&core, &record.name, &record.version).await?;
+        let shared = super::super::company_models::platform_models(data.as_ref(), &defs);
+        let (defs, scoped) = super::super::company_models::split(data.as_ref(), defs);
+        company_models.push((scoped, shared));
+        let plans = model_apply::plan_models(&org, &record.name, &defs).await?;
+        owned_models.push((data, defs));
         if let Some((model, problems)) = model_apply::blockers(&plans).into_iter().next() {
             return Err(model_apply::ApplyError::Blocked { model, problems }.into());
         }
@@ -83,7 +87,7 @@ pub async fn install_plugins(
         themes: Vec::new(),
     };
     let mut has_active_theme = {
-        let mut response = db
+        let mut response = org
             .query("SELECT VALUE id FROM ui_theme_config LIMIT 1;")
             .await?
             .check()?;
@@ -96,8 +100,13 @@ pub async fn install_plugins(
             .iter()
             .find(|theme| theme.plugin == record.id)
             .cloned();
-        model_apply::apply_plans(db, &model_plans[index]).await?;
-        db.query(
+        model_apply::apply_plans(&org, &model_plans[index]).await?;
+        let (data, defs) = &owned_models[index];
+        super::super::company_models::define_owner_columns(&org, data.as_ref(), defs).await?;
+        let (scoped, shared) = &company_models[index];
+        super::super::company_models::apply_to_companies(databases, org_database, &org, &record.name, scoped).await?;
+        super::super::company_models::apply_to_platform(databases, &record.name, shared).await?;
+        org.query(
             r#"
             BEGIN TRANSACTION;
             CREATE type::record('installed_plugins', $name) SET
@@ -145,12 +154,12 @@ pub async fn install_plugins(
         .bind(("dependencies", dependencies))
         .await?
         .check()?;
-        sync_schedules(db, &record.name, record.schedules.as_deref()).await?;
-        crate::plugin_files::watch::sync_watches(db, &record.name, record.watches.as_deref())
+        sync_schedules(&org, &record.name, record.schedules.as_deref()).await?;
+        crate::plugin_files::watch::sync_watches(&org, &record.name, record.watches.as_deref())
             .await?;
-        crate::plugin_events::sync_listeners(db, &record.name, record.event_listeners.as_deref())
+        crate::plugin_events::sync_listeners(&org, &record.name, record.event_listeners.as_deref())
             .await?;
-        crate::roles::sync_roles(db, &record.name, record.roles.as_deref()).await?;
+        crate::roles::sync_roles(&org, &record.name, record.roles.as_deref()).await?;
         if let Some(theme) = theme {
             report.themes.push(InstalledTheme {
                 name: theme.name,
@@ -164,9 +173,7 @@ pub async fn install_plugins(
 
     if !report.installed.is_empty() {
         super::super::mantle_signals::emit(
-            db,
-            namespace,
-            core_database,
+            &core,
             super::super::mantle_signals::SignalKind::Installed,
             None,
             None,
@@ -196,15 +203,13 @@ pub struct UpgradeReport {
 /// route another installed plugin serves. A theme the plugin ships is updated in place and
 /// stays active if it was.
 pub async fn upgrade_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     specs: &[PluginSpec],
 ) -> Result<UpgradeReport, CatalogError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
-    let mut response = db
+    let core = databases.platform().await?;
+    let org = databases.org(org_database).await?;
+    let mut response = core
         .query("SELECT db_name FROM org_databases WHERE db_name = $org LIMIT 1;")
         .bind(("org", org_database.to_string()))
         .await?
@@ -214,8 +219,7 @@ pub async fn upgrade_plugins(
         return Err(CatalogError::OrganizationNotFound(org_database.to_string()));
     }
 
-    db.use_db(org_database).await?;
-    let mut response = db
+    let mut response = org
         .query("SELECT plugin_name, version FROM installed_plugins;")
         .await?
         .check()?;
@@ -225,16 +229,14 @@ pub async fn upgrade_plugins(
         .map(|row| (row.plugin_name, row.version))
         .collect();
 
-    db.use_db(core_database).await?;
-    let resolved = resolve_upgrade_specs(db, &installed, specs).await?;
+    let resolved = resolve_upgrade_specs(&core, &installed, specs).await?;
 
     let mut report = UpgradeReport::default();
     for spec in &resolved {
         let Some(from) = installed.get(&spec.name).cloned() else {
             return Err(CatalogError::NotInstalled(spec.name.clone()));
         };
-        db.use_db(core_database).await?;
-        let target = select_catalog_version(db, spec).await?;
+        let target = select_catalog_version(&core, spec).await?;
         if target.version == from {
             report.already_current.push((spec.name.clone(), from));
             continue;
@@ -253,21 +255,26 @@ pub async fn upgrade_plugins(
             .filter(|(name, _)| **name != spec.name)
             .map(|(name, version)| (name.clone(), version.clone()))
             .collect();
-        check_route_conflicts(db, &others, std::slice::from_ref(&target)).await?;
-        check_component_consumers(db, &others, &spec.name, &target).await?;
-        let theme = fetch_planned_themes(db, std::slice::from_ref(&target))
+        check_route_conflicts(&core, &others, std::slice::from_ref(&target)).await?;
+        check_component_consumers(&core, &others, &spec.name, &target).await?;
+        let theme = fetch_planned_themes(&core, std::slice::from_ref(&target))
             .await?
             .into_iter()
             .next();
-        let planned_models = fetch_planned_models(db, std::slice::from_ref(&target)).await?;
+        let planned_models = fetch_planned_models(&core, std::slice::from_ref(&target)).await?;
 
-        db.use_db(org_database).await?;
         // Make the organization's data match the new version's models first. A change that
         // cannot be applied safely stops the upgrade before the version is moved.
         let defs = models_of(&planned_models, &target.id);
-        let plans = model_apply::plan_models(db, &spec.name, &defs).await?;
-        model_apply::apply_plans(db, &plans).await?;
-        db.query(
+        let data = super::super::company_models::data_of(&core, &spec.name, &target.version).await?;
+        let shared = super::super::company_models::platform_models(data.as_ref(), &defs);
+        let (defs, scoped) = super::super::company_models::split(data.as_ref(), defs);
+        let plans = model_apply::plan_models(&org, &spec.name, &defs).await?;
+        model_apply::apply_plans(&org, &plans).await?;
+        super::super::company_models::define_owner_columns(&org, data.as_ref(), &defs).await?;
+        super::super::company_models::apply_to_companies(databases, org_database, &org, &spec.name, &scoped).await?;
+        super::super::company_models::apply_to_platform(databases, &spec.name, &shared).await?;
+        org.query(
             r#"
             BEGIN TRANSACTION;
             UPDATE type::record('installed_plugins', $name) SET version = $version;
@@ -297,17 +304,15 @@ pub async fn upgrade_plugins(
         .bind(("version", target.version.clone()))
         .await?
         .check()?;
-        sync_schedules(db, &spec.name, target.schedules.as_deref()).await?;
-        crate::plugin_files::watch::sync_watches(db, &spec.name, target.watches.as_deref()).await?;
-        crate::plugin_events::sync_listeners(db, &spec.name, target.event_listeners.as_deref())
+        sync_schedules(&org, &spec.name, target.schedules.as_deref()).await?;
+        crate::plugin_files::watch::sync_watches(&org, &spec.name, target.watches.as_deref()).await?;
+        crate::plugin_events::sync_listeners(&org, &spec.name, target.event_listeners.as_deref())
             .await?;
-        crate::roles::sync_roles(db, &spec.name, target.roles.as_deref()).await?;
+        crate::roles::sync_roles(&org, &spec.name, target.roles.as_deref()).await?;
         installed.insert(spec.name.clone(), target.version.clone());
         // Tell a separate `--serve` process to drop warm installed_plugins / pages.
         super::super::mantle_signals::emit(
-            db,
-            namespace,
-            core_database,
+            &core,
             super::super::mantle_signals::SignalKind::Installed,
             Some(&spec.name),
             Some(&target.version),
@@ -315,9 +320,7 @@ pub async fn upgrade_plugins(
         )
         .await;
         super::super::mantle_signals::emit(
-            db,
-            namespace,
-            core_database,
+            &core,
             super::super::mantle_signals::SignalKind::PluginSurface,
             Some(&spec.name),
             Some(&target.version),
@@ -394,13 +397,11 @@ pub(super) async fn fetch_planned_themes(
 
 /// Make an installed theme the organization's active one.
 pub async fn activate_theme(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     theme_name: &str,
 ) -> Result<(), CatalogError> {
-    db.use_ns(namespace).await?;
-    db.use_db(org_database).await?;
+    let db = databases.org(org_database).await?;
     let mut response = db
         .query("SELECT color_mode FROM ui_themes WHERE name = $name LIMIT 1;")
         .bind(("name", theme_name.to_string()))

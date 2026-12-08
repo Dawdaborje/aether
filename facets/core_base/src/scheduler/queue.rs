@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use surrealdb::types::SurrealValue;
 
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 use super::schedule::backoff_secs;
 
@@ -49,6 +49,8 @@ pub struct NewJob {
     pub enqueued_by: Option<String>,
     /// Run as this account instead of as the kernel (plugin jobs only).
     pub run_as: Option<String>,
+    /// `<plugin>.<scope>:<key>`: the key of a scope the job belongs to and runs in.
+    pub scope: Option<String>,
     pub request_id: Option<String>,
 }
 
@@ -67,6 +69,7 @@ impl NewJob {
             unique_key: None,
             enqueued_by: None,
             run_as: None,
+            scope: None,
             request_id: None,
         }
     }
@@ -218,6 +221,7 @@ fn job_content(job: &NewJob) -> Value {
         ("unique_key", job.unique_key.clone().map(Value::from)),
         ("enqueued_by", job.enqueued_by.clone().map(Value::from)),
         ("run_as", job.run_as.clone().map(Value::from)),
+        ("scope", job.scope.clone().map(Value::from)),
         ("request_id", job.request_id.clone().map(Value::from)),
     ] {
         if let Some(value) = value {
@@ -322,6 +326,9 @@ pub struct Job {
     pub backoff_secs: i64,
     pub enqueued_by: Option<String>,
     pub run_as: Option<String>,
+    pub scope: Option<String>,
+    /// The recurring task that queued it, when one did.
+    pub task: Option<String>,
     pub request_id: Option<String>,
 }
 
@@ -347,7 +354,7 @@ pub async fn claim(
             WHERE id IN $due AND {CLAIMABLE}
             RETURN VALUE {{ key: <string> record::id(id), kind: kind, plugin: plugin, function: function_name,
                 payload: payload, queue: queue, attempts: attempts, max_attempts: max_attempts,
-                backoff_secs: backoff_secs, enqueued_by: enqueued_by, run_as: run_as, request_id: request_id }});
+                backoff_secs: backoff_secs, enqueued_by: enqueued_by, run_as: run_as, scope: scope, task: task, request_id: request_id }});
         RETURN $claimed;
         COMMIT TRANSACTION;
     "#

@@ -9,12 +9,10 @@ use super::audit;
 /// is configured.
 pub fn spawn_retention_task(state: &crate::state::AppState) -> Option<tokio::task::JoinHandle<()>> {
     let days = state.config.audit.retention_days?;
-    let db = state.fresh_session();
-    let namespace = state.namespace.clone();
-    let core_database = state.core_database.clone();
+    let databases = state.databases().clone();
     Some(tokio::spawn(async move {
         loop {
-            match audit::purge_expired(&db, &namespace, &core_database, days).await {
+            match audit::purge_expired(&databases, days).await {
                 Ok(report) => log::info!(
                     "Audit retention ({days} days): removed {} page visit(s), {} plugin call(s), {} data access row(s), {} visitor(s) across {} organization(s)",
                     report.page_visits,

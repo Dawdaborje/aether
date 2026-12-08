@@ -62,10 +62,10 @@ async fn list(
         .await
         .map_err(|e| internal("installed", &e))?;
     // An administrator can switch plugin viewers off for the organization (default: on).
-    let allowed = aether_core::application::settings::get_setting(
+    let allowed = aether_core::application::settings::get_org_setting(
         &state,
+        &aether_core::chatter::org_ref(&identity.org_db),
         "viewers.plugin_enabled",
-        Some(&aether_core::chatter::org_ref(&identity.org_db)),
     )
     .await
     .ok()

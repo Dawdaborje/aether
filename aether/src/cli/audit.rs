@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use aether_core::access::chain::{Anchor, Chain, export_anchor, verify as verify_chain};
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 /// Verify every chain of the organization the handle is on. Prints one block per chain and returns
 /// whether all of them are sound.

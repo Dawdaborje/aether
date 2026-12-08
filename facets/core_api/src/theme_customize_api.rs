@@ -104,8 +104,7 @@ async fn editor(
         session.user.id.key.to_sql()
     );
     let allowed = has_permission(
-        &state.fresh_session(),
-        &state.namespace,
+        state.databases(),
         &identity.org_db,
         &user_id,
         UI_CUSTOMIZE,

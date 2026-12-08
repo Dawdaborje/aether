@@ -77,7 +77,7 @@ fn task_error(error: TaskError) -> HostError {
 }
 
 /// The job a request describes, checked as `scheduler::enqueue` checks it.
-fn new_job(
+async fn new_job(
     ctx: &PluginHostContext,
     request: EnqueueRequest,
     defaults: &super::context::JobDefaults,
@@ -118,7 +118,20 @@ fn new_job(
         .map(str::to_string)
         .or_else(|| Some("anonymous".into()));
     job.request_id = Some(ctx.audit.request_id.clone());
+    job.scope = scope_stamp(ctx).await;
     Ok(job)
+}
+
+/// The key a job queued by this call runs in, as `<plugin>.<scope>:<key>`: a plugin that keeps its data per scope queues
+/// work for the key the request is in, and the worker runs it there. `None` for a plugin kept for the whole
+/// organization, or when no key is selected.
+pub(crate) async fn scope_stamp(ctx: &PluginHostContext) -> Option<String> {
+    let spec = ctx
+        .models
+        .values()
+        .find_map(|grant| grant.schema.as_ref().and_then(|schema| schema.scope.clone()))?;
+    let key = super::guard::current_scope(ctx, &spec).await.ok()??;
+    Some(format!("{spec}:{key}"))
 }
 
 /// Queue a call to one of the plugin's own functions.
@@ -131,7 +144,7 @@ pub async fn enqueue(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Jso
         .clone()
         .ok_or_else(|| HostError::Message("background jobs are not available here".into()))?;
     let defaults = scheduler.defaults(&ctx.database).await;
-    let job = new_job(ctx, request, &defaults)?;
+    let job = new_job(ctx, request, &defaults).await?;
     let enqueued = queue::enqueue(&ctx.db, job).await.map_err(queue_error)?;
     if enqueued.created {
         scheduler.wake(&ctx.database);
@@ -166,7 +179,7 @@ pub async fn enqueue_many(ctx: &PluginHostContext, payload: &JsonValue) -> Resul
     let defaults = scheduler.defaults(&ctx.database).await;
     let mut jobs = Vec::with_capacity(request.jobs.len());
     for (index, job) in request.jobs.into_iter().enumerate() {
-        jobs.push(new_job(ctx, job, &defaults).map_err(|error| match error {
+        jobs.push(new_job(ctx, job, &defaults).await.map_err(|error| match error {
             HostError::InvalidPayload(message) => HostError::InvalidPayload(format!("job {index}: {message}")),
             other => other,
         })?);

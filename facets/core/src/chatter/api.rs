@@ -25,7 +25,7 @@ use axum::{
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 
 use super::store::{self, Kind, Message, NewMessage};
 use crate::access::{
@@ -103,6 +103,9 @@ struct PublicPageModels {
 struct Scope {
     identity: Identity,
     org: crate::databases::Db,
+    /// Where the record and its conversation are: the organization's database, or the company's for a model kept per
+    /// company.
+    data: crate::databases::Db,
     plugin: String,
     schema: Arc<ModelSchema>,
     chatter: ChatterDef,
@@ -274,7 +277,36 @@ async fn resolve(
         .strip_prefix(&format!("{}:", schema.table))
         .unwrap_or(&address.key)
         .to_string();
-    let mut response = org
+    // A model kept per company lives in the database of the company the person works in.
+    let data = match schema.scope.as_deref() {
+        None => org.clone(),
+        Some(spec) => {
+            let Actor::User(user_id) = &identity.actor else {
+                return Err(refuse(&identity));
+            };
+            let (provider, name) = spec.split_once('.').unwrap_or((spec, ""));
+            let answer = crate::plugin_manager::api::run_user_call(
+                state,
+                &identity.org_db,
+                user_id,
+                provider,
+                &format!("rule_scope_{name}_current"),
+                json!({}),
+                &identity.audit.request_id,
+            )
+            .await
+            .map_err(|error| database_failure("company", format!("{error:?}")))?;
+            let Some(company) = answer.as_str().filter(|key| !key.is_empty()) else {
+                return Err(failure(StatusCode::NOT_FOUND, "no such record"));
+            };
+            state
+                .databases()
+                .company(&identity.org_db, company)
+                .await
+                .map_err(|error| database_failure("company", error))?
+        }
+    };
+    let mut response = data
         .query("SELECT VALUE id FROM type::record($table, $key);")
         .bind(("table", schema.table.clone()))
         .bind(("key", key.clone()))
@@ -313,6 +345,7 @@ async fn resolve(
             },
         identity,
         org,
+        data,
         plugin: address.plugin.clone(),
         schema,
         chatter,
@@ -511,7 +544,7 @@ async fn thread(
     let (table, key) = (scope.table().to_string(), scope.key.clone());
 
     let messages = match store::thread(
-        &scope.org,
+        &scope.data,
         &table,
         &key,
         &scope.visible_kinds(),
@@ -524,7 +557,7 @@ async fn thread(
         Err(error) => return database_failure("thread", error),
     };
     let followers = if scope.member && scope.chatter.followers {
-        match store::followers(&scope.org, &table, &key).await {
+        match store::followers(&scope.data, &table, &key).await {
             Ok(followers) => followers,
             Err(error) => return database_failure("followers", error),
         }
@@ -532,7 +565,7 @@ async fn thread(
         Vec::new()
     };
     let trashed = if scope.developer {
-        store::trashed_count(&scope.org, &table, &key)
+        store::trashed_count(&scope.data, &table, &key)
             .await
             .unwrap_or(0)
     } else {
@@ -767,7 +800,7 @@ async fn post_inner(
         .filter(|link| link.starts_with('/') && !link.starts_with("//") && link.len() <= 500);
     let author = scope.actor();
     let stored = match store::insert(
-        &scope.org,
+        &scope.data,
         &NewMessage {
             model_id: scope.table().to_string(),
             record_key: scope.key.clone(),
@@ -791,7 +824,7 @@ async fn post_inner(
         let mut follows = vec![(author.clone(), "commenter")];
         follows.extend(mentions.iter().map(|actor| (actor.clone(), "mention")));
         for (actor, reason) in follows {
-            if let Err(error) = store::follow(&scope.org, &table, &scope.key, &actor, reason).await
+            if let Err(error) = store::follow(&scope.data, &table, &scope.key, &actor, reason).await
             {
                 log::warn!("chatter follow {actor}: {error}");
             }
@@ -856,7 +889,7 @@ async fn notify(
 ) {
     let mut recipients: Vec<String> = mentions.to_vec();
     if message.kind == Kind::Message && scope.chatter.followers {
-        match store::followers(&scope.org, scope.table(), &scope.key).await {
+        match store::followers(&scope.data, scope.table(), &scope.key).await {
             Ok(followers) => recipients.extend(
                 followers
                     .into_iter()
@@ -949,7 +982,7 @@ async fn edit_message(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let existing = match store::get(&scope.org, scope.table(), &scope.key, &address.id).await {
+    let existing = match store::get(&scope.data, scope.table(), &scope.key, &address.id).await {
         Ok(Some(message)) => message,
         Ok(None) => return failure(StatusCode::NOT_FOUND, "no such message"),
         Err(error) => return database_failure("edit lookup", error),
@@ -957,7 +990,7 @@ async fn edit_message(
     if existing.author != scope.actor() || !matches!(existing.kind, Kind::Message | Kind::Note) {
         return failure(StatusCode::FORBIDDEN, "you can only edit your own messages");
     }
-    match store::edit(&scope.org, &address.id, &body).await {
+    match store::edit(&scope.data, &address.id, &body).await {
         Ok(Some(message)) => {
             let names = names(&state, &scope.org, std::slice::from_ref(&message.author)).await;
             Json(json!({ "message": message_json(&message, &names) })).into_response()
@@ -979,7 +1012,7 @@ async fn delete_message(
         Err(response) => return response,
     };
     let scope = scope_or_return!(state, identity, address.record());
-    let existing = match store::get(&scope.org, scope.table(), &scope.key, &address.id).await {
+    let existing = match store::get(&scope.data, scope.table(), &scope.key, &address.id).await {
         Ok(Some(message)) => message,
         Ok(None) => return failure(StatusCode::NOT_FOUND, "no such message"),
         Err(error) => return database_failure("delete lookup", error),
@@ -993,7 +1026,7 @@ async fn delete_message(
             "you can only delete your own messages",
         );
     }
-    match store::trash(&scope.org, &address.id, &scope.actor()).await {
+    match store::trash(&scope.data, &address.id, &scope.actor()).await {
         Ok(Some(_)) => Json(json!({ "ok": true })).into_response(),
         Ok(None) => failure(StatusCode::NOT_FOUND, "no such message"),
         Err(error) => database_failure("delete", error),
@@ -1018,7 +1051,7 @@ async fn restore_message(
             "only developers can restore from the trash",
         );
     }
-    match store::restore(&scope.org, &address.id).await {
+    match store::restore(&scope.data, &address.id).await {
         Ok(Some(_)) => Json(json!({ "ok": true })).into_response(),
         Ok(None) => failure(StatusCode::NOT_FOUND, "that message is not in the trash"),
         Err(error) => database_failure("restore", error),
@@ -1050,15 +1083,15 @@ async fn set_following(
     }
     let (table, key, actor) = (scope.table().to_string(), scope.key.clone(), scope.actor());
     let result = if request.following {
-        match store::follow(&scope.org, &table, &key, &actor, "manual").await {
+        match store::follow(&scope.data, &table, &key, &actor, "manual").await {
             Ok(()) => match request.muted {
-                Some(muted) => store::set_muted(&scope.org, &table, &key, &actor, muted).await,
+                Some(muted) => store::set_muted(&scope.data, &table, &key, &actor, muted).await,
                 None => Ok(()),
             },
             Err(error) => Err(error),
         }
     } else {
-        store::unfollow(&scope.org, &table, &key, &actor).await
+        store::unfollow(&scope.data, &table, &key, &actor).await
     };
     match result {
         Ok(()) => Json(json!({ "ok": true })).into_response(),

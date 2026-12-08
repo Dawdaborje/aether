@@ -753,6 +753,16 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
         h.data("org::scoped_role", payload)
     });
     let h = host.clone();
+    org.set_native_fn("scope_database", move |request: Map| {
+        let payload = to_json(&Dynamic::from_map(request))?;
+        h.data("org::scope_database", payload)
+    });
+    let h = host.clone();
+    org.set_native_fn("visit_scope", move |request: Map| {
+        let payload = to_json(&Dynamic::from_map(request))?;
+        h.data("org::visit_scope", payload)
+    });
+    let h = host.clone();
     org.set_native_fn("invite", move |request: Map| {
         let payload = to_json(&Dynamic::from_map(request))?;
         h.data("org::invite", payload)

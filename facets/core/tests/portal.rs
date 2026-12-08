@@ -11,7 +11,7 @@ use aether_core::state::AppState;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -35,11 +35,12 @@ async fn a_customer_gets_the_portal_of_one_company_and_nothing_else() -> TestRes
         return Ok(());
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root { username: "root".into(), password: "root".into() }).await?;
     let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let namespace = format!("aether_portal_{suffix}");
-    aether_orm::migrate_core(&db, &namespace, "core").await?;
+    aether_orm::migrate_core(&db, &format!("{namespace}core"), "main").await?;
+    let databases = aether_core::databases::Databases::new(db.clone(), &namespace);
     let dir = tempfile::tempdir()?;
     let app_dir = dir.path().join("app");
     let media = build_media_backend(&MediaConfig::default_for(&app_dir)).await?;
@@ -51,27 +52,27 @@ async fn a_customer_gets_the_portal_of_one_company_and_nothing_else() -> TestRes
         member: FirstMember::User { username: "ada", email: "ada@acme.io", password: "correct horse" },
         description: None,
     };
-    let (org_name, _) = create_organization(&db, &namespace, &request, &storage).await?;
-    create_user(&db, &namespace, "cust", "cust@shop.io", "correct horse").await?;
-    assign_user(&db, &namespace, "cust", &org_name).await?;
-    db.use_ns(&namespace).use_db("core").await?;
+    let (org_name, _) = create_organization(&databases, &request, &storage).await?;
+    create_user(&databases, "cust", "cust@shop.io", "correct horse").await?;
+    assign_user(&databases, "cust", &org_name).await?;
+    db.use_ns(format!("{}core", namespace)).use_db("main").await?;
     let customer = id_of(&db, "cust").await?;
     let admin = id_of(&db, "ada").await?;
 
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/borjestech/base");
     let names = ["base_ui", "currency", "country", "party", "company"];
     for name in names {
-        load_plugin(&db, &namespace, "core", &app_dir, &base.join(name)).await?;
+        load_plugin(&aether_core::databases::Databases::new(db.clone(), &namespace).platform().await?, &app_dir, &base.join(name)).await?;
     }
     for name in names {
-        install_plugins(&db, &namespace, "core", &org_name, &[name.parse::<PluginSpec>()?]).await?;
+        install_plugins(&aether_core::databases::Databases::new(db.clone(), &namespace), &org_name, &[name.parse::<PluginSpec>()?]).await?;
     }
 
     let mut config = AetherConfig::default();
     config.app_dir = app_dir.clone();
     config.media = MediaConfig::default_for(&app_dir);
     config.security.secret_key = Some("a long test secret key for the portal 123456".into());
-    let state = AppState::new(db.clone(), config, &namespace, "core", None).await?;
+    let state = AppState::with_prefix(db.clone(), config, &namespace, None).await?;
     let call = |function: &'static str, payload: Value| {
         let (state, org) = (state.clone(), org_name.clone());
         async move {

@@ -45,7 +45,11 @@
 		working = true;
 		error = null;
 		try {
-			await consume.mutateAsync({ token, password });
+			const result = await consume.mutateAsync({ token, password });
+			if ('mfa' in result) {
+				await goto(resolve('/login/verify'), { replaceState: true });
+				return;
+			}
 			await authSession.load();
 			announceSessionChanged();
 			await goto(resolve('/apps'), { replaceState: true });

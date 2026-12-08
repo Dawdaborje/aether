@@ -58,9 +58,7 @@ impl Package {
 /// Parse and check every part of the package: pages, components, models, theme, rules, text
 /// catalogs and docs, then read the files to store once and hash them. Writes nothing.
 pub(super) async fn read_package(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     manifest_path: &Path,
     package_dir: &Path,
     manifest: PluginManifest,
@@ -76,8 +74,6 @@ pub(super) async fn read_package(
     let models: Vec<ModelDef> = model_files.iter().map(|(_, model)| model.clone()).collect();
     check_foreign_links(
         db,
-        namespace,
-        core_database,
         &manifest.plugin,
         &models,
         batch_models,
@@ -86,7 +82,7 @@ pub(super) async fn read_package(
     check_foreign_scoped_links(db, layout, &manifest, &models).await?;
     validate_page_models(&manifest, &models, &pages)?;
     validate_component_models(&models, &components)?;
-    validate_component_uses(db, namespace, core_database, &manifest, &components, &pages).await?;
+    validate_component_uses(db, &manifest, &components, &pages).await?;
     validate_granted_models(&manifest, &models, manifest_path)?;
     validate_capabilities(&manifest, manifest_path)?;
 
@@ -177,6 +173,15 @@ pub(super) async fn read_package(
     let manuals = manuals.map(|found| found.manuals);
     for warning in &manual_warnings {
         log::warn!("plugin `{}` manuals: {warning}", manifest.plugin.name);
+    }
+
+    // Hand-written native pages (`nexus_pages/*.json`) are part of the package, so editing one is a change.
+    if let Ok(entries) = std::fs::read_dir(package_dir.join("nexus_pages")) {
+        for path in entries.filter_map(Result::ok).map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "json")) {
+            if let Ok(relative) = path.strip_prefix(package_dir) {
+                files.insert(relative.to_path_buf());
+            }
+        }
     }
 
     // The artifact may live in a build folder such as `out/`; it is stored beside

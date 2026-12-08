@@ -75,7 +75,8 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 std::collections::HashMap::new()
             } else {
                 let ctx = get_db_context(&args).await;
-                aether_core::plugin_manager::catalog::foreign_model_ids(ctx.db, &ctx.namespace, &ctx.database, &wanted).await?
+                let core = ctx.databases.platform().await?;
+                aether_core::plugin_manager::catalog::foreign_model_ids(&core, &wanted).await?
             };
             for synced in aether_core::data_model::sync_package_with(path, &foreign)? {
                 if synced.assigned > 0 {
@@ -106,9 +107,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 aether_core::plugin_manager::load_paths::resolve_load_paths(&entries, &search_roots)
                     .await?;
             let report = check_plugins(
-                ctx.db,
-                &ctx.namespace,
-                &ctx.database,
+                &ctx.databases.platform().await?,
                 &ctx.config.app_dir,
                 &plan.packages,
             )
@@ -133,7 +132,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Err("--org must be provided when installing plugins".into());
         };
         let ctx = get_db_context(&args).await;
-        let report = install_plugins(ctx.db, &ctx.namespace, &ctx.database, org, specs).await?;
+        let report = install_plugins(&ctx.databases, org, specs).await?;
         print_install_summary(org, &report);
         let actor = aether_core_api::plugin_activity::Actor::system(&format!(
             "cli:{}",
@@ -141,9 +140,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         ));
         for (name, version) in &report.installed {
             aether_core_api::plugin_activity::record_in(
-                ctx.db,
-                &ctx.namespace,
-                &ctx.database,
+                &ctx.databases,
                 &aether_core_api::plugin_activity::Entry {
                     kind: aether_core_api::plugin_activity::kind::INSTALL,
                     plugin: name.clone(),
@@ -174,7 +171,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Err("--org must be provided when upgrading plugins".into());
         };
         let ctx = get_db_context(&args).await;
-        let report = upgrade_plugins(ctx.db, &ctx.namespace, &ctx.database, org, specs).await?;
+        let report = upgrade_plugins(&ctx.databases, org, specs).await?;
         print_upgrade_summary(org, &report);
         let actor = aether_core_api::plugin_activity::Actor::system(&format!(
             "cli:{}",
@@ -182,9 +179,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         ));
         for (name, from, to) in &report.upgraded {
             aether_core_api::plugin_activity::record_in(
-                ctx.db,
-                &ctx.namespace,
-                &ctx.database,
+                &ctx.databases,
                 &aether_core_api::plugin_activity::Entry {
                     kind: aether_core_api::plugin_activity::kind::UPGRADE,
                     plugin: name.clone(),
@@ -223,7 +218,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Err("--org must be provided when activating a theme".into());
         };
         let ctx = get_db_context(&args).await;
-        activate_theme(ctx.db, &ctx.namespace, org, theme).await?;
+        activate_theme(&ctx.databases, org, theme).await?;
         println!("Theme '{theme}' is now the active theme for organization '{org}'.");
     }
 
@@ -315,12 +310,12 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         };
         let ctx = get_db_context(&args).await;
-        match create_user(ctx.db, &ctx.namespace, username, email, password).await {
+        match create_user(&ctx.databases, username, email, password).await {
             Ok(_) => {
                 println!("Created user '{username}'.");
                 // Put them in the installation's organization straight away.
                 let org_db_name = &ctx.config.tenancy.single_org_db_name;
-                match assign_user(ctx.db, &ctx.namespace, username, org_db_name).await {
+                match assign_user(&ctx.databases, username, org_db_name).await {
                     Ok(()) => println!("Assigned user '{username}' to organization '{org_db_name}'."),
                     Err(err) => log::error!("Created the user but could not assign them to '{org_db_name}': {err}"),
                 }
@@ -342,7 +337,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         };
         let ctx = get_db_context(&args).await;
         let scope = args.org.as_deref();
-        match aether_core::org_admin::set_developer_by_login(ctx.db, &ctx.namespace, login, scope, on).await {
+        match aether_core::org_admin::set_developer_by_login(&ctx.databases, login, scope, on).await {
             Ok(()) => match (on, scope) {
                 (true, Some(org)) => println!("'{login}' is now a developer of '{org}'."),
                 (false, Some(org)) => println!("'{login}' is no longer a developer of '{org}'."),
@@ -365,7 +360,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 log::error!("--username must name the user to give '{role}' to");
                 return Ok(());
             };
-            match roles::grant(ctx.db, &ctx.namespace, org, login, role).await {
+            match roles::grant(&ctx.databases, org, login, role).await {
                 Ok(()) => println!("'{login}' now has the role '{role}' in '{org}'."),
                 Err(err) => log::error!("Failed to give the role: {err}"),
             }
@@ -375,13 +370,13 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 log::error!("--username must name the user to take '{role}' from");
                 return Ok(());
             };
-            match roles::revoke(ctx.db, &ctx.namespace, org, login, role).await {
+            match roles::revoke(&ctx.databases, org, login, role).await {
                 Ok(()) => println!("'{login}' no longer has the role '{role}' in '{org}'."),
                 Err(err) => log::error!("Failed to take the role away: {err}"),
             }
         }
         if args.list_roles {
-            match roles::list_in(ctx.db, &ctx.namespace, org).await {
+            match roles::list_in(&ctx.databases, org).await {
                 Ok(found) if found.is_empty() => println!("No roles in '{org}' yet."),
                 Ok(found) => {
                     for role in found {
@@ -408,7 +403,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let ctx = get_db_context(&args).await;
         let storage = storage_target(&ctx.config).await.map_err(|e| e.to_string())?;
         let provisioned =
-            provision_existing_organization(ctx.db, &ctx.namespace, organization, &storage).await?;
+            provision_existing_organization(&ctx.databases, organization, &storage).await?;
         println!(
             "Storage ready for organization '{organization}'.\n  files: {}\n  media: {}",
             provisioned.directory.display(),
@@ -424,7 +419,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         };
 
         let ctx = get_db_context(&args).await;
-        match assign_user(ctx.db, &ctx.namespace, user_login, org_db_name).await {
+        match assign_user(&ctx.databases, user_login, org_db_name).await {
             Ok(()) => println!("Assigned user '{user_login}' to organization '{org_db_name}'."),
             Err(err) => log::error!("Failed to assign user '{user_login}': {err}"),
         }
@@ -441,9 +436,8 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         };
         let ctx = get_db_context(&args).await;
-        ctx.db.use_ns(&ctx.namespace).await?;
-        ctx.db.use_db("core").await?;
-        let actor_id = match find_user_by_login(ctx.db, owner_login).await {
+        let core = ctx.databases.platform().await?;
+        let actor_id = match find_user_by_login(&core, owner_login).await {
             Ok(Some(user)) => format!("{}:{}", user.id.table, user.id.key.to_sql()),
             Ok(None) => {
                 log::error!("No user '{owner_login}' exists");
@@ -455,8 +449,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             }
         };
         match transfer_ownership(
-            ctx.db,
-            &ctx.namespace,
+            &ctx.databases,
             org,
             &actor_id,
             false,
@@ -479,7 +472,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Err("--purge-audit needs `retention_days` under [audit] in aether.toml".into());
         };
         let report =
-            aether_core::access::audit::purge_expired(ctx.db, &ctx.namespace, &ctx.database, days)
+            aether_core::access::audit::purge_expired(&ctx.databases, days)
                 .await?;
         println!(
             "Purged audit rows older than {days} days from {} organization(s): {} page visit(s), {} plugin call(s), {} data access row(s), {} visitor(s).",
@@ -497,12 +490,12 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             return Err("--org must be provided for the audit chain".into());
         };
         let ctx = get_db_context(&args).await;
-        ctx.db.use_ns(&ctx.namespace).use_db(org).await?;
+        let org_db = ctx.databases.org(org).await?;
         if let Some(dir) = &args.audit_export_anchor {
-            crate::cli::audit::export_anchors(ctx.db, dir).await?;
+            crate::cli::audit::export_anchors(&org_db, dir).await?;
         }
         if args.audit_verify {
-            let sound = crate::cli::audit::verify(ctx.db, args.audit_anchor.as_deref()).await?;
+            let sound = crate::cli::audit::verify(&org_db, args.audit_anchor.as_deref()).await?;
             if !sound {
                 std::process::exit(1);
             }
@@ -514,8 +507,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let ctx = connect_context(&args).await;
         match initialize_system(
             ctx.db,
-            &ctx.namespace,
-            &ctx.database,
+            &ctx.databases,
             args.admin_username.as_deref(),
             args.admin_email.as_deref(),
             args.admin_password.as_deref(),
@@ -532,7 +524,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         {
             let storage = storage_target(&ctx.config).await.map_err(|e| e.to_string())?;
             let org_name = ctx.config.tenancy.single_org_name.clone();
-            if let Err(err) = provision_single_org(ctx.db, &ctx.namespace, &ctx.config, &storage, &org_name).await {
+            if let Err(err) = provision_single_org(&ctx.databases, &ctx.config, &storage, &org_name).await {
                 log::error!("Could not create the organization: {err}");
                 std::process::exit(1);
             }
@@ -554,7 +546,7 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(target) = args.migrate {
         let ctx = connect_context(&args).await;
         let organizations = target == MigrateTarget::All;
-        match migrate_system(ctx.db, &ctx.namespace, &ctx.database, organizations).await {
+        match migrate_system(ctx.db, &ctx.databases, organizations).await {
             Ok(result) => print_migrate_summary(&result),
             Err(err) => {
                 log::error!("Migrate failed: {err}");
@@ -563,9 +555,90 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    if args.migrate_layout {
+        let ctx = connect_context(&args).await;
+        let from = args.from_namespace.as_str();
+        if args.finish {
+            if !args.yes {
+                println!("This removes the old namespace `{from}` and everything in it. Type its name to confirm:");
+                let mut typed = String::new();
+                std::io::stdin().read_line(&mut typed)?;
+                if typed.trim() != from {
+                    return Err("not confirmed: nothing was removed".into());
+                }
+            }
+            match super::layout::finish(ctx.db, &ctx.databases, from).await {
+                Ok(()) => println!("Removed the old namespace `{from}`."),
+                Err(err) => {
+                    log::error!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            let Some(backup) = &args.layout_backup else {
+                return Err("--migrate-layout needs --layout-backup <DIR>: every database is exported there before it is copied".into());
+            };
+            println!("Moving namespace `{from}` to the new layout…");
+            match super::layout::migrate_layout(ctx.db, &ctx.databases, from, backup).await {
+                Ok(copied) => super::layout::print_summary(&copied, from, backup),
+                Err(err) => {
+                    log::error!("Migrating the layout failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    if args.migrate_scopes || args.finish_scopes {
+        let Some(org) = &args.org else {
+            return Err("--org must be provided".into());
+        };
+        let ctx = connect_context(&args).await;
+        if args.finish_scopes {
+            if !args.yes {
+                println!("This removes the old copies of the per-company records from organization `{org}`. Type its name to confirm:");
+                let mut typed = String::new();
+                std::io::stdin().read_line(&mut typed)?;
+                if typed.trim() != org {
+                    return Err("not confirmed: nothing was removed".into());
+                }
+            }
+            match aether_core::plugin_manager::company_models::finish_scopes(&ctx.databases, org).await {
+                Ok(tables) => println!("Removed the old copies of {} table(s) from `{org}`.", tables.len()),
+                Err(err) => {
+                    log::error!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            let Some(backup) = &args.layout_backup else {
+                return Err("--migrate-scopes needs --layout-backup <DIR>: the organization's database is exported there first".into());
+            };
+            tokio::fs::create_dir_all(backup).await?;
+            let file = backup.join(format!("{org}.before-company-databases.surql"));
+            println!("  exporting organization `{org}` → {}", file.display());
+            let organization = ctx.databases.fresh_session();
+            super::layout::export(&organization, &ctx.databases.org_namespace(org), aether_core::databases::ORG_DATABASE, &file).await?;
+            match aether_core::plugin_manager::company_models::migrate_scopes(&ctx.databases, org, args.default_company.as_deref()).await {
+                Ok(moved) => {
+                    for one in &moved {
+                        println!("  {} → company {} ({} records)", one.table, one.company, one.rows);
+                    }
+                    println!("Done. The old rows are untouched; `aether --finish-scopes --org {org}` removes them once the new layout has proved itself.");
+                }
+                Err(err) => {
+                    log::error!("Moving the records failed: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        return Ok(());
+    }
+
     if args.seed {
         let ctx = get_db_context(&args).await;
-        if let Err(err) = seed_system(ctx.db, &ctx.namespace, &ctx.database).await {
+        if let Err(err) = seed_system(&ctx.databases).await {
             log::error!("Seeding failed: {err}");
             std::process::exit(1);
         }
@@ -635,10 +708,9 @@ pub(crate) async fn load_plugins_into_catalog(
     entries: &[PathBuf],
     search_roots: &[PathBuf],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let core = ctx.databases.platform().await.map_err(|error| error.to_string())?;
     let loaded = aether_core::plugin_manager::load::load_into_catalog(
-        ctx.db,
-        &ctx.namespace,
-        &ctx.database,
+        &core,
         &ctx.config.app_dir,
         None,
         entries,
@@ -653,9 +725,7 @@ pub(crate) async fn load_plugins_into_catalog(
     ));
     for plugin in loaded.iter().filter(|plugin| plugin.created) {
         aether_core_api::plugin_activity::record_in(
-            ctx.db,
-            &ctx.namespace,
-            &ctx.database,
+            &ctx.databases,
             &aether_core_api::plugin_activity::Entry {
                 kind: aether_core_api::plugin_activity::kind::CATALOG_LOAD,
                 plugin: plugin.name.clone(),
@@ -677,14 +747,14 @@ pub(crate) async fn load_plugins_into_catalog(
 /// Create the single organization `org_name`, owned by the developer account, unless it already
 /// exists. The owner is made a developer of it too.
 pub(crate) async fn provision_single_org(
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
-    namespace: &str,
+    databases: &aether_core::databases::Databases,
     config: &aether_core::config_manager::models::AetherConfig,
     storage: &StorageTarget,
     org_name: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let tenancy = &config.tenancy;
-    db.use_ns(namespace).use_db("core").await?;
+    let core = databases.platform().await?;
+    let db = &*core;
     let mut response = db
         .query("SELECT VALUE db_name FROM org_databases WHERE db_name = $name LIMIT 1;")
         .bind(("name", tenancy.single_org_db_name.clone()))
@@ -716,9 +786,9 @@ pub(crate) async fn provision_single_org(
         member: FirstMember::Existing { login: &login },
         description: None,
     };
-    let (db_name, _) = create_organization(db, namespace, &request, storage).await?;
+    let (db_name, _) = create_organization(databases, &request, storage).await?;
     // The owner is a member from the start but not a developer of it until this says so.
-    aether_core::org_admin::set_developer_by_login(db, namespace, &login, Some(&db_name), true).await?;
+    aether_core::org_admin::set_developer_by_login(databases, &login, Some(&db_name), true).await?;
     println!("  organization: created '{org_name}' ({db_name}); '{login}' is its developer");
     if demo_email {
         println!(
@@ -775,13 +845,13 @@ async fn get_db_context(args: &Args) -> crate::cli::db::DbContext {
 async fn serve_context(args: &Args) -> crate::cli::db::DbContext {
     let context = connect_context(args).await;
     if matches!(
-        core_schema_status(context.db, &context.namespace, &context.database).await,
+        core_schema_status(context.db, &context.databases.platform_namespace(), aether_core::databases::PLATFORM_DATABASE).await,
         Ok(SchemaStatus::Uninitialized)
     ) {
         log::info!("First start: preparing the database. Open the web app to finish setup.");
         let prepared = async {
-            aether_orm::services::migrate_core(context.db, &context.namespace, &context.database).await?;
-            super::seed::seed_system(context.db, &context.namespace, &context.database).await?;
+            aether_orm::services::migrate_core(context.db, &context.databases.platform_namespace(), aether_core::databases::PLATFORM_DATABASE).await?;
+            super::seed::seed_system(&context.databases).await?;
             Ok::<(), Box<dyn std::error::Error>>(())
         }
         .await;
@@ -794,21 +864,21 @@ async fn serve_context(args: &Args) -> crate::cli::db::DbContext {
 }
 
 async fn require_current_schema(context: crate::cli::db::DbContext) -> crate::cli::db::DbContext {
-    match core_schema_status(context.db, &context.namespace, &context.database).await {
+    match core_schema_status(context.db, &context.databases.platform_namespace(), aether_core::databases::PLATFORM_DATABASE).await {
         Ok(SchemaStatus::UpToDate) => context,
         Ok(SchemaStatus::Uninitialized) => {
             log::error!(
                 "The database `{}/{}` has not been initialized. Run `aether --init` (with the same configuration) to apply the migrations and create the first admin user.",
-                context.namespace,
-                context.database
+                context.databases.platform_namespace(),
+                aether_core::databases::PLATFORM_DATABASE
             );
             std::process::exit(1);
         }
         Ok(SchemaStatus::Pending(pending)) => {
             log::error!(
                 "The database `{}/{}` is missing {} migration(s) shipped with this version of Aether ({}). Run `aether --migrate` to apply them.",
-                context.namespace,
-                context.database,
+                context.databases.platform_namespace(),
+                aether_core::databases::PLATFORM_DATABASE,
                 pending.len(),
                 pending.join(", ")
             );
@@ -844,10 +914,9 @@ pub(crate) async fn docs_sources(args: &Args) -> crate::server::docs::DocsSource
     match super::db::get_prerequisites(args).await {
         Ok(ctx) => {
             sources.entries.extend(ctx.config.plugin_paths.iter().cloned());
-            // The catalog lives in the `core` database; this handle is private to the docs, so selecting it is safe.
-            let db = ctx.db.clone();
-            match db.use_ns(&ctx.namespace).use_db(&ctx.database).await {
-                Ok(_) => sources.catalog = Some(std::sync::Arc::new(db)),
+            // The catalog lives in the `core` database.
+            match ctx.databases.platform().await {
+                Ok(core) => sources.catalog = Some(core),
                 Err(e) => log::warn!("Plugin documentation: cannot select the catalog database ({e}); using the plugin folders only"),
             }
         }

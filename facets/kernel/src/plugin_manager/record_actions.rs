@@ -9,6 +9,11 @@
 //!
 //! Payload: `{ "model": "po", "ids": ["…"] }`. Answer: `{ "done": [...], "failed": [{ "id", "error" }] }`.
 //! Archiving sets the model's `active` field (a bool); a model without one cannot be archived.
+//!
+//! `kernel.import_start`, `_status`, `_result`, `_undo`, `_templates` and `_guess` are the list's
+//! Import screen: the same payloads and answers (the `data` part) as the `import::*` commands, for
+//! models whose file says `import` (the others are the plugin's own to fill). `kernel.import_ready`
+//! `{ model }` answers `{ importable }`, so a list knows whether to offer Import.
 
 use serde_json::{Value, json};
 
@@ -23,12 +28,30 @@ pub const UNARCHIVE: &str = "kernel.unarchive_records";
 /// Take back the caller's own last change to each record (`history::undo`).
 pub const UNDO: &str = "kernel.undo_records";
 
+/// The importer behind every list's Import screen: `kernel.import_<op>` is `import::<op>`.
+const IMPORT_OPS: [&str; 6] = ["start", "status", "result", "undo", "templates", "guess"];
+
+/// The `import::*` command a reserved `kernel.import_*` name stands for.
+fn import_command(function: &str) -> Option<String> {
+    let op = function.strip_prefix("kernel.import_")?;
+    (IMPORT_OPS.contains(&op) || op == "ready").then(|| format!("import::{op}"))
+}
+
+/// Whether the model the payload names takes imports from its lists (`import` in its model file).
+fn importable(host: &PluginHostContext, payload: &Value) -> bool {
+    let model = payload.get("model").and_then(Value::as_str).unwrap_or_default();
+    host.model(model).and_then(|grant| grant.schema.as_ref()).is_some_and(|schema| schema.import.is_some())
+}
+
 /// `Some(answer)` when `function` is one of the built-in record actions, `None` otherwise.
 pub async fn run(
     host: &PluginHostContext,
     function: &str,
     payload: &Value,
 ) -> Option<Result<Value, String>> {
+    if let Some(command) = import_command(function) {
+        return Some(import(host, &command, payload).await);
+    }
     let archived = match function {
         DELETE => None,
         ARCHIVE => Some(true),
@@ -83,6 +106,27 @@ async fn apply(
     Ok(json!({ "done": done, "failed": failed }))
 }
 
+/// Import is the kernel's own action, like undo: the plugin need not declare `import::run`. Every row
+/// is still written as the person, through the plugin's model grants and the model's rules, and a
+/// job is only ever visible to the person who started it.
+async fn import(host: &PluginHostContext, command: &str, payload: &Value) -> Result<Value, String> {
+    if command == "import::ready" {
+        return Ok(json!({ "importable": importable(host, payload) }));
+    }
+    // A job (status, result, undo) is only ever the person's own; the rest name a model.
+    let about_a_job = matches!(command, "import::status" | "import::result" | "import::undo");
+    if !about_a_job && !importable(host, payload) {
+        let model = payload.get("model").and_then(Value::as_str).unwrap_or_default();
+        return Err(format!("`{model}` does not take imports"));
+    }
+    let mut host = host.clone();
+    host.granted_capabilities.insert("import::run".into());
+    let reply = kernel_command(&host, command, payload.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(reply.get("data").cloned().unwrap_or(reply))
+}
+
 /// Undo is the kernel's own action, so it may use `history::undo` without the plugin declaring the
 /// capability; the model grants, the model's rules and the audit still apply, because the undo is
 /// an ordinary update made through the same context.
@@ -115,4 +159,25 @@ async fn undo(host: &PluginHostContext, payload: &Value) -> Result<Value, String
         }
     }
     Ok(json!({ "done": done, "failed": failed }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::import_command;
+
+    #[test]
+    fn only_the_known_import_names_reach_the_importer() {
+        assert_eq!(
+            import_command("kernel.import_guess").as_deref(),
+            Some("import::guess")
+        );
+        assert_eq!(
+            import_command("kernel.import_start").as_deref(),
+            Some("import::start")
+        );
+        assert_eq!(import_command("kernel.import_ready").as_deref(), Some("import::ready"));
+        assert_eq!(import_command("kernel.import_run"), None);
+        assert_eq!(import_command("kernel.delete_records"), None);
+        assert_eq!(import_command("import_guess"), None);
+    }
 }

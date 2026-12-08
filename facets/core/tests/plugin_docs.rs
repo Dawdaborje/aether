@@ -9,7 +9,7 @@ use aether_core::plugin_manager::catalog::{CatalogError, load_plugin};
 use aether_docs::plugin_docs::Visibility;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -30,11 +30,11 @@ impl World {
             return Ok(None);
         };
         let db = Surreal::<Client>::init();
-        db.connect::<Ws>(address).await?;
+        db.connect(format!("ws://{address}")).await?;
         db.signin(Root { username: "root".into(), password: "root".into() }).await?;
         let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
         let namespace = format!("aether_docs_{suffix}");
-        aether_orm::migrate_core(&db, &namespace, "core").await?;
+        aether_orm::migrate_core(&db, &format!("{namespace}core"), "main").await?;
         let directory = tempfile::tempdir()?;
         let world = Self {
             db: Arc::new(db),
@@ -62,11 +62,11 @@ impl World {
     }
 
     async fn load(&self) -> Result<aether_core::plugin_manager::catalog::LoadedPlugin, CatalogError> {
-        load_plugin(&self.db, &self.namespace, "core", &self.app_dir, &self.package).await
+        load_plugin(&aether_core::databases::Databases::new((*self.db).clone(), &self.namespace).platform().await?, &self.app_dir, &self.package).await
     }
 
     async fn catalog(&self) -> Result<Vec<Arc<aether_docs::plugin_docs::PluginDocs>>, surrealdb::Error> {
-        self.db.use_ns(&self.namespace).use_db("core").await?;
+        self.db.use_ns(format!("{}core", self.namespace)).use_db("main").await?;
         read_catalog(&self.db).await
     }
 }

@@ -3,7 +3,7 @@ use aether_orm::services::{
     generate_password, migrate_core, migrate_org,
 };
 use colored::Colorize;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 use thiserror::Error;
 
 use super::seed::{SeedError, seed_system};
@@ -45,10 +45,12 @@ pub struct MigrateResult {
 /// One organization failing does not stop the others; the first failure is returned at the end.
 pub async fn migrate_system(
     db: &Surreal<Client>,
-    namespace: &str,
-    database: &str,
+    databases: &aether_core::databases::Databases,
     organizations: bool,
 ) -> Result<MigrateResult, InitError> {
+    let namespace = databases.platform_namespace();
+    let namespace = namespace.as_str();
+    let database = aether_core::databases::PLATFORM_DATABASE;
     println!("{}", "Migrating Aether…".bold());
     println!("  target: {} / {}", namespace.cyan(), database.cyan());
 
@@ -74,7 +76,7 @@ pub async fn migrate_system(
             .map_err(MigrationError::from)?;
         let names: Vec<String> = response.take(0).map_err(MigrationError::from)?;
         for name in names {
-            match migrate_org(db, namespace, &name).await {
+            match migrate_org(db, &databases.org_namespace(&name), aether_core::databases::ORG_DATABASE).await {
                 Ok(applied) => {
                     if applied.is_empty() {
                         println!("  {}: {}", name.cyan(), "already up to date".green());
@@ -89,8 +91,8 @@ pub async fn migrate_system(
                 }
             }
         }
-        // Leave the connection on the core database, as the other commands expect.
-        db.use_db(database).await.map_err(MigrationError::from)?;
+        // Leave the connection on the platform database, as the other commands expect.
+        db.use_ns(namespace).use_db(database).await.map_err(MigrationError::from)?;
     }
     if let Some(error) = first_failure {
         return Err(error.into());
@@ -147,12 +149,14 @@ pub fn print_migrate_summary(result: &MigrateResult) {
 /// (stored as a superuser: the kernel skips RBAC checks for it).
 pub async fn initialize_system(
     db: &Surreal<Client>,
-    namespace: &str,
-    database: &str,
+    databases: &aether_core::databases::Databases,
     admin_username: Option<&str>,
     admin_email: Option<&str>,
     admin_password: Option<&str>,
 ) -> Result<BootstrapResult, InitError> {
+    let namespace = databases.platform_namespace();
+    let namespace = namespace.as_str();
+    let database = aether_core::databases::PLATFORM_DATABASE;
     println!("{}", "Bootstrapping Aether…".bold());
     println!("  target: {} / {}", namespace.cyan(), database.cyan());
 
@@ -168,7 +172,7 @@ pub async fn initialize_system(
     }
 
     println!("{}", "  seeding global settings…".dimmed());
-    let seeded = seed_system(db, namespace, database).await?;
+    let seeded = seed_system(databases).await?;
     if seeded.is_empty() {
         println!("{}", "  seeds: already up to date".green());
     } else {

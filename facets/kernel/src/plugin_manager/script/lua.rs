@@ -527,6 +527,8 @@ const COMMANDS: &[Command] = &[
     command("org", "members", "org::members", &[]),
     command("org", "plugins", "org::plugins", &[]),
     command("org", "scoped_role", "org::scoped_role", &[Merge]),
+    command("org", "scope_database", "org::scope_database", &[Merge]),
+    command("org", "visit_scope", "org::visit_scope", &[Merge]),
     command("org", "create_member", "org::create_member", &[Merge]),
     command("org", "invite", "org::invite", &[Merge]),
     command("overlay", "get", "overlay::get", &[Key("page")]),

@@ -40,7 +40,7 @@ use notify::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use tokio::sync::mpsc;
 
 use crate::plugin_manager::models::plugin_def::PluginWatchDef;

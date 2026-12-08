@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use rand::RngExt;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use thiserror::Error;
 
 const MAX_USER_AGENT_CHARS: usize = 512;
@@ -16,6 +16,8 @@ const MAX_USER_AGENT_CHARS: usize = 512;
 pub enum AuditError {
     #[error("audit write failed: {0}")]
     Database(#[from] surrealdb::Error),
+    #[error("company databases: {0}")]
+    Message(String),
 }
 
 /// Who performed an action.
@@ -174,14 +176,11 @@ struct Counted {
 /// Delete audit rows older than `retention_days` from every organization
 /// database, along with visitors not seen since then.
 pub async fn purge_expired(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     retention_days: u32,
 ) -> Result<PurgeReport, AuditError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
-    let mut response = db
+    let core = databases.platform().await?;
+    let mut response = core
         .query("SELECT db_name FROM org_databases;")
         .await?
         .check()?;
@@ -189,18 +188,21 @@ pub async fn purge_expired(
 
     let mut report = PurgeReport::default();
     for organization in organizations {
-        db.use_db(&organization.db_name).await?;
+        let walked = crate::company_db::all(databases, &organization.db_name)
+            .await
+            .map_err(|error| AuditError::Message(error.to_string()))?;
+        for (position, (label, db)) in walked.into_iter().enumerate() {
         // A chain that has started (see `chain`) is cut at a checkpoint, so it still verifies; the
         // rows of one that has not are removed by date.
         let mut by_date = Vec::new();
         for chain in super::chain::Chain::ALL {
-            let started = super::chain::head(db, chain).await.is_ok_and(|head| head.seq > 0);
+            let started = super::chain::head(&db, chain).await.is_ok_and(|head| head.seq > 0);
             let removed = if started {
-                match super::chain::purge_before(db, chain, retention_days).await {
+                match super::chain::purge_before(&db, chain, retention_days).await {
                     Ok(removed) => removed,
                     Err(super::chain::ChainError::Database(error)) => return Err(error.into()),
                     Err(error) => {
-                        log::warn!("Audit purge left {} of `{}` alone: {error}", chain.name(), organization.db_name);
+                        log::warn!("Audit purge left {} of `{label}` alone: {error}", chain.name());
                         0
                     }
                 }
@@ -246,7 +248,10 @@ pub async fn purge_expired(
             }
         }
         report.visitors += count(&mut response, 1 + by_date.len() * 2);
-        report.organizations += 1;
+        if position == 0 {
+            report.organizations += 1;
+        }
+        }
     }
     Ok(report)
 }

@@ -6,15 +6,20 @@ use aether_core::magic_link::{
 use aether_core::org_admin::{self, OrganizationError};
 use aether_core::scheduler::queue::{self, NewJob};
 use aether_core::state::AppState;
-use aether_orm::{create_session, hash_password};
-use axum::{Json, extract::State, http::StatusCode};
+use aether_orm::hash_password;
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+};
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
-use surrealdb::types::{RecordId, SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::{RecordId, SurrealValue}};
 
 use crate::csrf::{cookies_secure, rotate_csrf_cookie};
-use crate::session_cookie::set_session_cookie;
+use crate::session_cookie::{set_challenge_cookie, set_session_cookie};
+use crate::sign_in::{SignIn, finish_sign_in};
 
 const MIN_PASSWORD: usize = 8;
 const MAX_PASSWORD: usize = 128;
@@ -28,6 +33,7 @@ pub struct ConsumeBody {
 pub async fn consume(
     State(state): State<AppState>,
     jar: CookieJar,
+    headers: HeaderMap,
     Json(body): Json<ConsumeBody>,
 ) -> Result<(CookieJar, Json<JsonValue>), (StatusCode, Json<JsonValue>)> {
     let token = body.token.trim();
@@ -45,7 +51,7 @@ pub async fn consume(
         )
     })?;
 
-    let preview = magic_link::inspect(&core, &state.namespace, token)
+    let preview = magic_link::inspect(&core, token)
         .await
         .map_err(|err| match err {
             magic_link::MagicLinkError::Invalid | magic_link::MagicLinkError::Refused(_) => (
@@ -82,7 +88,7 @@ pub async fn consume(
             ));
         }
         let session = state.fresh_session();
-        match org_admin::user_by_email(&session, &state.namespace, email).await {
+        match org_admin::user_by_email(state.databases(), email).await {
             Ok(Some(_)) => {
                 return Err((
                     StatusCode::BAD_REQUEST,
@@ -102,7 +108,7 @@ pub async fn consume(
         }
     }
 
-    let row = magic_link::consume(&core, &state.namespace, token)
+    let row = magic_link::consume(&core, token)
         .await
         .map_err(|err| match err {
             magic_link::MagicLinkError::Invalid | magic_link::MagicLinkError::Refused(_) => (
@@ -161,32 +167,8 @@ pub async fn consume(
             // Password change: drop every other session so stolen cookies die with the reset.
             let _ =
                 aether_core::session_cache::revoke_all_for_user(&state.cache, &core, &record).await;
-            let session = create_session(&core, record, "magic_link", row.org_db.clone(), aether_orm::SESSION_IDLE_HOURS)
-                .await
-                .map_err(|err| {
-                    log::error!("magic-link session: {err}");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({ "error": "failed to create session" })),
-                    )
-                })?;
-            let _ = aether_core::session_cache::session_from_token(
-                &state.cache,
-                &core,
-                &session.raw_token,
-            )
-            .await;
-            let secure = cookies_secure(&state);
-            let jar = set_session_cookie(jar, &session.raw_token, secure);
-            let jar = rotate_csrf_cookie(jar, secure);
-            Ok((
-                jar,
-                Json(json!({
-                    "ok": true,
-                    "purpose": row.purpose,
-                    "path": row.path,
-                })),
-            ))
+            let answer = json!({ "ok": true, "purpose": row.purpose, "path": row.path });
+            signed_in(&state, &core, jar, &headers, record, row.org_db.clone(), answer).await
         }
         PURPOSE_ACCOUNT_INVITE => {
             let password = body.new_password.as_deref().unwrap_or("").trim();
@@ -212,8 +194,7 @@ pub async fn consume(
             let display_name = payload_text(row.payload.as_ref(), "display_name");
             let session = state.fresh_session();
             let user_id = match org_admin::accept_account_invite(
-                &session,
-                &state.namespace,
+                state.databases(),
                 org_db,
                 email,
                 username.as_deref(),
@@ -255,32 +236,8 @@ pub async fn consume(
             }
             let key = user_id.strip_prefix("users:").unwrap_or(&user_id);
             let record = RecordId::new("users", key);
-            let session = create_session(&core, record, "magic_link", Some(org_db.to_string()), aether_orm::SESSION_IDLE_HOURS)
-                .await
-                .map_err(|err| {
-                    log::error!("magic-link session: {err}");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({ "error": "failed to create session" })),
-                    )
-                })?;
-            let _ = aether_core::session_cache::session_from_token(
-                &state.cache,
-                &core,
-                &session.raw_token,
-            )
-            .await;
-            let secure = cookies_secure(&state);
-            let jar = set_session_cookie(jar, &session.raw_token, secure);
-            let jar = rotate_csrf_cookie(jar, secure);
-            Ok((
-                jar,
-                Json(json!({
-                    "ok": true,
-                    "purpose": row.purpose,
-                    "path": row.path,
-                })),
-            ))
+            let answer = json!({ "ok": true, "purpose": row.purpose, "path": row.path });
+            signed_in(&state, &core, jar, &headers, record, Some(org_db.to_string()), answer).await
         }
         PURPOSE_LOGIN => {
             let Some(user_id) = row.user_id.as_deref() else {
@@ -291,32 +248,8 @@ pub async fn consume(
             };
             let key = user_id.strip_prefix("users:").unwrap_or(user_id);
             let record = RecordId::new("users", key);
-            let session = create_session(&core, record, "magic_link", row.org_db.clone(), aether_orm::SESSION_IDLE_HOURS)
-                .await
-                .map_err(|err| {
-                    log::error!("magic-link session: {err}");
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({ "error": "failed to create session" })),
-                    )
-                })?;
-            let _ = aether_core::session_cache::session_from_token(
-                &state.cache,
-                &core,
-                &session.raw_token,
-            )
-            .await;
-            let secure = cookies_secure(&state);
-            let jar = set_session_cookie(jar, &session.raw_token, secure);
-            let jar = rotate_csrf_cookie(jar, secure);
-            Ok((
-                jar,
-                Json(json!({
-                    "ok": true,
-                    "purpose": row.purpose,
-                    "path": row.path,
-                })),
-            ))
+            let answer = json!({ "ok": true, "purpose": row.purpose, "path": row.path });
+            signed_in(&state, &core, jar, &headers, record, row.org_db.clone(), answer).await
         }
         _ => {
             // Plugin purposes: queue jobs for subscribers of `<plugin>.magic_link_consumed`.
@@ -377,6 +310,35 @@ pub async fn consume(
             ))
         }
     }
+}
+
+/// The session a used sign-in link gives, or the second-factor challenge that stands in for it.
+async fn signed_in(
+    state: &AppState,
+    core: &Surreal<Client>,
+    jar: CookieJar,
+    headers: &HeaderMap,
+    user: RecordId,
+    org_db: Option<String>,
+    answer: JsonValue,
+) -> Result<(CookieJar, Json<JsonValue>), (StatusCode, Json<JsonValue>)> {
+    let secure = cookies_secure(state);
+    let session = match finish_sign_in(state, core, user, org_db, "magic_link", None, headers).await.map_err(|err| {
+        log::error!("magic-link session: {err}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "failed to create session" })),
+        )
+    })? {
+        SignIn::Session(session) => session,
+        SignIn::Challenge { raw_token, need } => {
+            return Ok((set_challenge_cookie(jar, &raw_token, secure), Json(json!({ "mfa": need }))));
+        }
+    };
+    let _ = aether_core::session_cache::session_from_token(&state.cache, core, &session.raw_token).await;
+    let jar = set_session_cookie(jar, &session.raw_token, secure);
+    let jar = rotate_csrf_cookie(jar, secure);
+    Ok((jar, Json(answer)))
 }
 
 fn payload_text(payload: Option<&JsonValue>, key: &str) -> Option<String> {

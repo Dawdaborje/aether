@@ -1,7 +1,6 @@
 //! Queue invite / password-reset emails for organization user management.
 
 use serde_json::json;
-use surrealdb::{Surreal, engine::remote::ws::Client};
 
 
 #[derive(Debug, Clone)]
@@ -184,13 +183,7 @@ pub fn public_base(config: &crate::config_manager::models::AetherConfig) -> Stri
 }
 
 /// Resolve a member's email from core by user id.
-pub async fn email_for_user(
-    db: &Surreal<Client>,
-    namespace: &str,
-    user_id: &str,
-) -> Option<String> {
-    let _ = db.use_ns(namespace).await.ok()?;
-    let _ = db.use_db("core").await.ok()?;
+pub async fn email_for_user(db: &crate::databases::Db, user_id: &str) -> Option<String> {
     let mut response = db
         .query("SELECT VALUE email FROM type::record('users', $key) LIMIT 1;")
         .bind((

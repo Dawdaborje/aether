@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use thiserror::Error;
 
 use super::mantle_signals::{self, SignalKind};
@@ -32,6 +32,9 @@ pub enum UninstallError {
 
     #[error("organization `{0}` does not exist")]
     OrganizationNotFound(String),
+
+    #[error("company databases: {0}")]
+    Companies(String),
 
     #[error("plugin `{0}` is not installed in this organization")]
     NotInstalled(String),
@@ -161,15 +164,13 @@ fn is_safe_table(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// The organization's database, once it is known to be registered.
 async fn use_org(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
-) -> Result<(), UninstallError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
-    let mut response = db
+) -> Result<crate::databases::Db, UninstallError> {
+    let core = databases.platform().await?;
+    let mut response = core
         .query("SELECT VALUE db_name FROM org_databases WHERE db_name = $org LIMIT 1;")
         .bind(("org", org_database.to_string()))
         .await?
@@ -178,8 +179,7 @@ async fn use_org(
     if found.is_empty() {
         return Err(UninstallError::OrganizationNotFound(org_database.to_string()));
     }
-    db.use_db(org_database).await?;
-    Ok(())
+    Ok(databases.org(org_database).await?)
 }
 
 async fn installed(db: &Surreal<Client>) -> Result<Vec<InstalledRow>, UninstallError> {
@@ -232,6 +232,35 @@ pub async fn owned_data(db: &Surreal<Client>, plugin: &str) -> Result<PluginData
     })
 }
 
+/// What `plugin`'s models hold in the organization's database and in every company's: one table once, with its rows
+/// added up.
+pub async fn owned_everywhere(
+    databases: &crate::databases::Databases,
+    org_database: &str,
+    plugin: &str,
+) -> Result<PluginData, UninstallError> {
+    let mut merged = PluginData { plugin: plugin.to_string(), tables: Vec::new() };
+    for (_, db) in everywhere(databases, org_database).await? {
+        for table in owned_data(&db, plugin).await?.tables {
+            match merged.tables.iter_mut().find(|known| known.table == table.table) {
+                Some(known) => known.rows += table.rows,
+                None => merged.tables.push(table),
+            }
+        }
+    }
+    Ok(merged)
+}
+
+/// The organization's database, then each company's.
+async fn everywhere(
+    databases: &crate::databases::Databases,
+    org_database: &str,
+) -> Result<Vec<(String, crate::databases::Db)>, UninstallError> {
+    crate::company_db::all(databases, org_database)
+        .await
+        .map_err(|error| UninstallError::Companies(error.to_string()))
+}
+
 /// Plugins that need `plugin` and are installed, by name.
 async fn dependents_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<String>, UninstallError> {
     let mut response = db
@@ -251,13 +280,12 @@ async fn dependents_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<String>
 /// Check that every plugin in `names` can go (it is installed, and nothing installed outside
 /// `names` needs it) and return `(name, version)` in an order that removes dependants first.
 pub async fn check_uninstall(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     names: &[String],
 ) -> Result<Vec<(String, String)>, UninstallError> {
-    use_org(db, namespace, core_database, org_database).await?;
+    let org = use_org(databases, org_database).await?;
+    let db = &*org;
     plan(db, names).await
 }
 
@@ -310,18 +338,17 @@ async fn plan(db: &Surreal<Client>, names: &[String]) -> Result<Vec<(String, Str
 /// Callers run the plugins' `on_uninstall` commands *before* this (the plugin must still be
 /// installed for its code to run), after [`check_uninstall`] says it can go.
 pub async fn uninstall_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     names: &[String],
     mode: UninstallMode,
 ) -> Result<UninstallReport, UninstallError> {
-    use_org(db, namespace, core_database, org_database).await?;
+    let org = use_org(databases, org_database).await?;
+    let db = &*org;
     let ordered = plan(db, names).await?;
     let mut report = UninstallReport::default();
     for (name, version) in ordered {
-        let data = owned_data(db, &name).await?;
+        let data = owned_everywhere(databases, org_database, &name).await?;
         db.query(
             r#"
             BEGIN TRANSACTION;
@@ -342,42 +369,40 @@ pub async fn uninstall_plugins(
         .await?
         .check()?;
         if mode == UninstallMode::Purge {
-            drop_tables(db, &data).await?;
+            for (_, each) in everywhere(databases, org_database).await? {
+                drop_tables(&each, &data).await?;
+            }
             report.purged.push(data);
         } else if !data.tables.is_empty() {
             report.kept.push(data);
         }
         report.uninstalled.push((name, version));
     }
-    announce(db, namespace, core_database, org_database, &report.uninstalled).await;
+    announce(databases, org_database, &report.uninstalled).await;
     Ok(report)
 }
 
 /// Plugins that are not installed but still own tables here, with what they own.
 pub async fn list_orphans(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
 ) -> Result<Vec<PluginData>, UninstallError> {
-    use_org(db, namespace, core_database, org_database).await?;
+    let org = use_org(databases, org_database).await?;
+    let db = &*org;
     let still: HashSet<String> = installed(db)
         .await?
         .into_iter()
         .map(|row| row.plugin_name)
         .collect();
-    let mut response = db
-        .query("SELECT VALUE plugin FROM model_schema;")
-        .await?
-        .check()?;
-    let owners: Vec<String> = response.take(0)?;
-    let orphans: BTreeSet<String> = owners
-        .into_iter()
-        .filter(|plugin| !still.contains(plugin))
-        .collect();
+    let mut orphans: BTreeSet<String> = BTreeSet::new();
+    for (_, each) in everywhere(databases, org_database).await? {
+        let mut response = each.query("SELECT VALUE plugin FROM model_schema;").await?.check()?;
+        let owners: Vec<String> = response.take(0)?;
+        orphans.extend(owners.into_iter().filter(|plugin| !still.contains(plugin)));
+    }
     let mut found = Vec::with_capacity(orphans.len());
     for plugin in orphans {
-        found.push(owned_data(db, &plugin).await?);
+        found.push(owned_everywhere(databases, org_database, &plugin).await?);
     }
     Ok(found)
 }
@@ -385,17 +410,16 @@ pub async fn list_orphans(
 /// What [`purge_orphans`] would drop for `plugin`, so the caller can show it and back it up
 /// first. Fails when the plugin is still installed or owns nothing.
 pub async fn orphan_data(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     plugin: &str,
 ) -> Result<PluginData, UninstallError> {
-    use_org(db, namespace, core_database, org_database).await?;
+    let org = use_org(databases, org_database).await?;
+    let db = &*org;
     if installed(db).await?.iter().any(|row| row.plugin_name == plugin) {
         return Err(UninstallError::StillInstalled(plugin.to_string()));
     }
-    let data = owned_data(db, plugin).await?;
+    let data = owned_everywhere(databases, org_database, plugin).await?;
     if data.tables.is_empty() {
         return Err(UninstallError::NothingToPurge(plugin.to_string()));
     }
@@ -404,14 +428,14 @@ pub async fn orphan_data(
 
 /// Drop the data an uninstalled plugin left behind. Final.
 pub async fn purge_orphans(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     plugin: &str,
 ) -> Result<PluginData, UninstallError> {
-    let data = orphan_data(db, namespace, core_database, org_database, plugin).await?;
-    drop_tables(db, &data).await?;
+    let data = orphan_data(databases, org_database, plugin).await?;
+    for (_, each) in everywhere(databases, org_database).await? {
+        drop_tables(&each, &data).await?;
+    }
     Ok(data)
 }
 
@@ -451,20 +475,37 @@ async fn drop_tables(db: &Surreal<Client>, data: &PluginData) -> Result<(), Unin
 /// Write every record of `data`'s tables to `<dir>/<org>.<plugin>.<unix seconds>.json` and return
 /// the path. Run before a purge.
 pub async fn backup_tables(
-    db: &Surreal<Client>,
+    databases: &crate::databases::Databases,
     org_database: &str,
     data: &PluginData,
     dir: &Path,
 ) -> Result<PathBuf, UninstallError> {
     let mut tables = serde_json::Map::new();
     for table in &data.tables {
-        let mut response = db
-            .query("SELECT * FROM type::table($table);")
-            .bind(("table", table.table.clone()))
-            .await?
-            .check()?;
-        let rows: Vec<Value> = response.take(0)?;
-        tables.insert(table.table.clone(), Value::Array(rows));
+        let mut all = Vec::new();
+        for (label, db) in everywhere(databases, org_database).await? {
+            let mut response = match db
+                .query("SELECT * FROM type::table($table);")
+                .bind(("table", table.table.clone()))
+                .await?
+                .check()
+            {
+                Ok(response) => response,
+                // A company that never had the table has nothing to save.
+                Err(error) if error.is_not_found() => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let rows: Vec<Value> = response.take(0)?;
+            for mut row in rows {
+                if label != org_database
+                    && let Value::Object(fields) = &mut row
+                {
+                    fields.insert("_database".into(), Value::String(label.clone()));
+                }
+                all.push(row);
+            }
+        }
+        tables.insert(table.table.clone(), Value::Array(all));
     }
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -524,12 +565,11 @@ async fn dependencies_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<Strin
 
 /// Every plugin installed in the organization, by name, with its dependency ties.
 pub async fn installed_states(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
 ) -> Result<Vec<InstalledState>, UninstallError> {
-    use_org(db, namespace, core_database, org_database).await?;
+    let org = use_org(databases, org_database).await?;
+    let db = &*org;
     let mut response = db
         .query("SELECT plugin_name, version, is_enabled FROM installed_plugins ORDER BY plugin_name;")
         .await?
@@ -552,14 +592,12 @@ pub async fn installed_states(
 /// while an enabled plugin needs it, nor enabled while one it needs is disabled. Returns the
 /// installed version.
 pub async fn set_enabled(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     plugin: &str,
     enabled: bool,
 ) -> Result<String, UninstallError> {
-    let states = installed_states(db, namespace, core_database, org_database).await?;
+    let states = installed_states(databases, org_database).await?;
     let Some(state) = states.iter().find(|state| state.plugin == plugin) else {
         return Err(UninstallError::NotInstalled(plugin.to_string()));
     };
@@ -587,15 +625,14 @@ pub async fn set_enabled(
         }
     }
     if state.is_enabled != enabled {
-        db.query("UPDATE type::record('installed_plugins', $name) SET is_enabled = $enabled;")
+        let org = databases.org(org_database).await?;
+        org.query("UPDATE type::record('installed_plugins', $name) SET is_enabled = $enabled;")
             .bind(("name", plugin.to_string()))
             .bind(("enabled", enabled))
             .await?
             .check()?;
         announce(
-            db,
-            namespace,
-            core_database,
+            databases,
             org_database,
             &[(state.plugin.clone(), state.version.clone())],
         )
@@ -605,36 +642,19 @@ pub async fn set_enabled(
 }
 
 async fn announce(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &crate::databases::Databases,
     org_database: &str,
     removed: &[(String, String)],
 ) {
     if removed.is_empty() {
         return;
     }
-    mantle_signals::emit(
-        db,
-        namespace,
-        core_database,
-        SignalKind::Installed,
-        None,
-        None,
-        Some(org_database),
-    )
-    .await;
+    let Ok(core) = databases.platform().await else {
+        return;
+    };
+    mantle_signals::emit(&core, SignalKind::Installed, None, None, Some(org_database)).await;
     for (name, version) in removed {
-        mantle_signals::emit(
-            db,
-            namespace,
-            core_database,
-            SignalKind::PluginSurface,
-            Some(name),
-            Some(version),
-            None,
-        )
-        .await;
+        mantle_signals::emit(&core, SignalKind::PluginSurface, Some(name), Some(version), None).await;
     }
 }
 

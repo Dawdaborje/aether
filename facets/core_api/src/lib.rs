@@ -1,6 +1,7 @@
 pub mod ai_chat;
 pub mod ai_tools;
 pub mod api_tokens_api;
+pub mod mfa_api;
 pub mod nexus_api;
 pub mod nexus_catalog;
 pub mod apps_api;

@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 use thiserror::Error;
 
 use super::definition::{FieldDef, FieldType, IndexKind, ModelDef};
@@ -591,9 +591,20 @@ pub async fn plan_models(
     plugin: &str,
     models: &[ModelDef],
 ) -> Result<Vec<(Plan, Option<AppliedModel>)>, ApplyError> {
+    plan_models_in(db, db, plugin, models).await
+}
+
+/// [`plan_models`] for tables kept in `db` while the organization, whose added fields apply, is on `organization`
+/// (a company's database holds the tables; the organization holds the customizations).
+pub async fn plan_models_in(
+    organization: &Surreal<Client>,
+    db: &Surreal<Client>,
+    plugin: &str,
+    models: &[ModelDef],
+) -> Result<Vec<(Plan, Option<AppliedModel>)>, ApplyError> {
     // An organization's added fields (`x_…`) are part of its copy of the model: an upgrade keeps
     // their columns, and a new version cannot hide them.
-    let extensions = super::extension::read_for_plugin(db, plugin).await?;
+    let extensions = super::extension::read_for_plugin(organization, plugin).await?;
     let models = super::extension::extend_all(models, &extensions);
     let mut plans = Vec::with_capacity(models.len());
     for def in &models {
@@ -659,6 +670,88 @@ pub async fn apply_plans(
             }
         }
         query.await?.check()?;
+    }
+    Ok(())
+}
+
+/// [`apply_plans`] for a database being set up (a new company's): every model in one transaction, its indexes
+/// built in the background and waited for. Built in place, each index costs a new company most of a tenth of a
+/// second, half a minute for the ERP and the ledger.
+pub async fn apply_plans_at_once(
+    db: &Surreal<Client>,
+    plans: &[(Plan, Option<AppliedModel>)],
+) -> Result<(), ApplyError> {
+    if let Some((model, problems)) = blockers(plans).into_iter().next() {
+        return Err(ApplyError::Blocked { model, problems });
+    }
+    let mut script = String::from("BEGIN TRANSACTION;\n");
+    let mut binds: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut indexes: Vec<(String, String)> = Vec::new();
+    for (m, (plan, applied)) in plans.iter().enumerate() {
+        if plan.is_noop(applied.as_ref()) {
+            continue;
+        }
+        // Each model's variables get their own names: one model's `$backfill_1` is not another's.
+        for (op, statement) in plan.ops.iter().zip(statements(plan)) {
+            script.push_str(&statement.replace("$backfill_", &format!("$backfill_{m}_")));
+            match op {
+                Op::DefineIndex { table, field, .. } => indexes.push((format!("ix_{field}"), table.clone())),
+                Op::DefineCompositeIndex { table, index, .. } => indexes.push((format!("ix_{index}"), table.clone())),
+                _ => {}
+            }
+            if matches!(op, Op::DefineIndex { .. } | Op::DefineCompositeIndex { .. }) {
+                script.push_str(" CONCURRENTLY");
+            }
+            script.push_str(";\n");
+        }
+        script.push_str(&format!(
+            "UPSERT type::record('model_schema', $table_{m}) CONTENT {{ model_id: $table_{m}, plugin: $plugin_{m}, name: $name_{m}, snapshot: $snapshot_{m}, applied_at: time::now() }};\n"
+        ));
+        let snapshot = serde_json::to_value(&plan.snapshot).map_err(|source| ApplyError::Snapshot {
+            model: plan.model.clone(),
+            source,
+        })?;
+        binds.push((format!("table_{m}"), plan.table.clone().into()));
+        binds.push((format!("plugin_{m}"), plan.snapshot.plugin.clone().into()));
+        binds.push((format!("name_{m}"), plan.model.clone().into()));
+        binds.push((format!("snapshot_{m}"), snapshot));
+        let mut index = 0;
+        for op in &plan.ops {
+            if let Op::Backfill { default, .. } = op {
+                index += 1;
+                binds.push((format!("backfill_{m}_{index}"), default.clone()));
+            }
+        }
+    }
+    if binds.is_empty() {
+        return Ok(());
+    }
+    script.push_str("COMMIT TRANSACTION;");
+    let mut query = db.query(script);
+    for bind in binds {
+        query = query.bind(bind);
+    }
+    query.await?.check()?;
+    // An index being built does not hold yet (a unique one lets a duplicate in): the database is not handed over
+    // until every one is ready. The tables are empty, so that is a moment.
+    for (index, table) in indexes {
+        let mut tries = 0;
+        loop {
+            let info: Option<serde_json::Value> =
+                db.query(format!("INFO FOR INDEX {index} ON {table};")).await?.check()?.take(0)?;
+            let status = info.as_ref().and_then(|info| info.pointer("/building/status")).and_then(|status| status.as_str());
+            if status.is_none_or(|status| status == "ready") {
+                break;
+            }
+            tries += 1;
+            if tries > 600 {
+                return Err(ApplyError::Blocked {
+                    model: table,
+                    problems: vec![format!("the index `{index}` was still being built after a minute (status `{}`)", status.unwrap_or("?"))],
+                });
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
     }
     Ok(())
 }

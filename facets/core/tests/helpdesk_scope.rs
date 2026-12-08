@@ -11,7 +11,7 @@ use aether_core::state::AppState;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -25,11 +25,12 @@ async fn the_helpdesk_keeps_its_data_per_company_and_visitors_get_the_default_on
         return Ok(());
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root { username: "root".into(), password: "root".into() }).await?;
     let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let namespace = format!("aether_helpdesk_{suffix}");
-    aether_orm::migrate_core(&db, &namespace, "core").await?;
+    aether_orm::migrate_core(&db, &format!("{namespace}core"), "main").await?;
+    let databases = aether_core::databases::Databases::new(db.clone(), &namespace);
     let dir = tempfile::tempdir()?;
     let app_dir = dir.path().join("app");
     let media = build_media_backend(&MediaConfig::default_for(&app_dir)).await?;
@@ -41,8 +42,8 @@ async fn the_helpdesk_keeps_its_data_per_company_and_visitors_get_the_default_on
         member: FirstMember::User { username: "ada", email: "ada@acme.io", password: "correct horse" },
         description: None,
     };
-    let (org_name, _) = create_organization(&db, &namespace, &request, &storage).await?;
-    db.use_ns(&namespace).use_db("core").await?;
+    let (org_name, _) = create_organization(&databases, &request, &storage).await?;
+    db.use_ns(format!("{}core", namespace)).use_db("main").await?;
 
     let plugins = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins/borjestech");
     let order = [
@@ -51,18 +52,18 @@ async fn the_helpdesk_keeps_its_data_per_company_and_visitors_get_the_default_on
         "helpdesk/helpdesk_kb", "helpdesk/helpdesk_email", "helpdesk/helpdesk_csat", "helpdesk/helpdesk_automation",
     ];
     for path in order {
-        load_plugin(&db, &namespace, "core", &app_dir, &plugins.join(path)).await.map_err(|e| format!("{path}: {e}"))?;
+        load_plugin(&aether_core::databases::Databases::new(db.clone(), &namespace).platform().await?, &app_dir, &plugins.join(path)).await.map_err(|e| format!("{path}: {e}"))?;
     }
     for path in order {
         let name = path.rsplit('/').next().unwrap_or(path);
-        install_plugins(&db, &namespace, "core", &org_name, &[name.parse::<PluginSpec>()?]).await?;
+        install_plugins(&aether_core::databases::Databases::new(db.clone(), &namespace), &org_name, &[name.parse::<PluginSpec>()?]).await?;
     }
 
     let mut config = AetherConfig::default();
     config.app_dir = app_dir.clone();
     config.media = MediaConfig::default_for(&app_dir);
     config.security.secret_key = Some("a long test secret key for the portal 123456".into());
-    let state = AppState::new(db.clone(), config, &namespace, "core", None).await?;
+    let state = AppState::with_prefix(db.clone(), config, &namespace, None).await?;
     let call = |plugin: &'static str, function: &'static str, payload: Value| {
         let (state, org) = (state.clone(), org_name.clone());
         async move {
@@ -80,12 +81,18 @@ async fn the_helpdesk_keeps_its_data_per_company_and_visitors_get_the_default_on
     assert_eq!(call("company", "rule_scope_company_allowed", json!({})).await?, json!([key]));
     assert_eq!(call("company", "rule_scope_company_current", json!({})).await?, json!(key));
 
-    // A record made by that job is kept to the default company.
+    // A record made by that job lives in the default company's own database, not in the organization's.
     let made = call("helpdesk", "create_tag", json!({ "code": "bug", "name": "Bug" })).await?;
     let id = made["id"].as_str().ok_or("no tag id")?.to_string();
+    let company = databases.company(&org_name, &key).await?;
+    let mut response = company.query("SELECT VALUE id FROM type::record($id);").bind(("id", id.clone())).await?.check()?;
+    let found: Vec<surrealdb::types::RecordId> = response.take(0)?;
+    assert_eq!(found.len(), 1, "the tag is in the default company's database");
     let org = state.org(&org_name).await?;
-    let mut response = org.query("SELECT VALUE _scope FROM type::record($id);").bind(("id", id)).await?.check()?;
-    let marks: Vec<Option<String>> = response.take(0)?;
-    assert_eq!(marks, [Some(key)], "the tag belongs to the default company");
+    let in_org = org.query("SELECT VALUE id FROM type::record($id);").bind(("id", id)).await.and_then(|r| r.check());
+    assert!(
+        in_org.is_err() || in_org?.take::<Vec<surrealdb::types::RecordId>>(0)?.is_empty(),
+        "and not in the organization's"
+    );
     Ok(())
 }

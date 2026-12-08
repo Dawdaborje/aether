@@ -17,7 +17,7 @@ use aether_core::notifications::NotificationHub;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -31,7 +31,7 @@ async fn connect() -> Result<Option<Surreal<Client>>, Box<dyn std::error::Error>
         return Ok(None);
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root {
         username: "root".into(),
         password: "root".into(),
@@ -417,17 +417,17 @@ async fn retention_purges_only_rows_older_than_the_window() -> TestResult {
     let Some(db) = connect().await? else {
         return Ok(());
     };
-    let org = fresh_org(&db, "retention").await?;
-    let core = format!("core_{}", rand_suffix());
-
-    db.use_ns(NAMESPACE).await?;
-    db.use_db(&core).await?;
+    // The platform registry names the organization; the organization is a namespace of its own.
+    let prefix = format!("ret_{}_", rand_suffix());
+    let org = "retention".to_string();
+    aether_orm::migrate_org(&db, &format!("{prefix}{org}"), "core").await?;
+    db.use_ns(format!("{prefix}core")).use_db("main").await?;
     db.query("CREATE org_databases SET db_name = $org;")
         .bind(("org", org.clone()))
         .await?
         .check()?;
 
-    db.use_db(&org).await?;
+    db.use_ns(format!("{prefix}{org}")).use_db("core").await?;
     db.query(
         r#"
         CREATE page_visits SET request_id='old', actor_type='visitor', path='/', method='GET', status=200, date_created = time::now() - 40d;
@@ -442,7 +442,7 @@ async fn retention_purges_only_rows_older_than_the_window() -> TestResult {
     .await?
     .check()?;
 
-    let report = purge_expired(&db, NAMESPACE, &core, 30).await?;
+    let report = purge_expired(&aether_core::databases::Databases::new(db.clone(), prefix.clone()), 30).await?;
     assert_eq!(
         (
             report.organizations,
@@ -454,7 +454,7 @@ async fn retention_purges_only_rows_older_than_the_window() -> TestResult {
         (1, 1, 1, 1, 1)
     );
 
-    db.use_db(&org).await?;
+    db.use_ns(format!("{prefix}{org}")).use_db("core").await?;
     let mut response = db
         .query("SELECT request_id FROM page_visits; SELECT token_hash FROM visitors;")
         .await?
@@ -466,7 +466,7 @@ async fn retention_purges_only_rows_older_than_the_window() -> TestResult {
     assert_eq!(visitors.len(), 1);
     assert_eq!(visitors[0]["token_hash"], "fresh");
 
-    let again = purge_expired(&db, NAMESPACE, &core, 30).await?;
+    let again = purge_expired(&aether_core::databases::Databases::new(db.clone(), prefix.clone()), 30).await?;
     assert_eq!(
         (
             again.page_visits,
@@ -856,7 +856,7 @@ fn with_cache(mut ctx: PluginHostContext) -> PluginHostContext {
         bridges: None,
         core: None,
         public_base: String::new(),
-        open_session: None,
+        databases: None,
         overlays: None,
     });
     ctx

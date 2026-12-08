@@ -3,6 +3,7 @@ pub mod audit;
 pub mod db;
 pub mod generation;
 pub mod initialization;
+pub mod layout;
 pub mod logging;
 pub mod organization;
 pub mod palette;

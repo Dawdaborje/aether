@@ -93,8 +93,7 @@ async fn admin(
     );
     for permission in [UI_CUSTOMIZE, HOOK_MANAGE] {
         let allowed = has_permission(
-            &state.fresh_session(),
-            &state.namespace,
+            state.databases(),
             &identity.org_db,
             &user_id,
             permission,

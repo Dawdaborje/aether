@@ -120,6 +120,14 @@ pub struct AvatarBody {
     pub data: String,
 }
 
+/// The core database, where accounts live.
+async fn core(state: &AppState) -> Result<aether_core::state::Db, Response> {
+    state.core().await.map_err(|error| {
+        log::error!("profile: core database: {error}");
+        failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
+    })
+}
+
 pub async fn patch_me(
     State(state): State<AppState>,
     jar: CookieJar,
@@ -129,8 +137,11 @@ pub async fn patch_me(
     let Some(display_name) = body.display_name else {
         return failure(StatusCode::BAD_REQUEST, "Nothing to update.");
     };
-    let db = state.fresh_session();
-    match update_display_name(&db, &state.namespace, &session.user.id, &display_name).await {
+    let db = match core(&state).await {
+        Ok(db) => db,
+        Err(response) => return response,
+    };
+    match update_display_name(&db, &session.user.id, &display_name).await {
         Ok(user) => {
             refresh_session(&state.cache, &jar);
             Json(json!({ "user": user })).into_response()
@@ -145,11 +156,13 @@ pub async fn upload_avatar(
     AuthSession(session): AuthSession,
     Json(body): Json<AvatarBody>,
 ) -> Response {
-    let db = state.fresh_session();
+    let db = match core(&state).await {
+        Ok(db) => db,
+        Err(response) => return response,
+    };
     let app_dir = AppDir::new(&state.config.app_dir);
     match set_avatar(
         &db,
-        &state.namespace,
         &app_dir,
         &session.user.id,
         body.filename.trim(),
@@ -170,9 +183,12 @@ pub async fn delete_avatar(
     jar: CookieJar,
     AuthSession(session): AuthSession,
 ) -> Response {
-    let db = state.fresh_session();
+    let db = match core(&state).await {
+        Ok(db) => db,
+        Err(response) => return response,
+    };
     let app_dir = AppDir::new(&state.config.app_dir);
-    match clear_avatar(&db, &state.namespace, &app_dir, &session.user.id).await {
+    match clear_avatar(&db, &app_dir, &session.user.id).await {
         Ok(user) => {
             refresh_session(&state.cache, &jar);
             Json(json!({ "user": user })).into_response()
@@ -185,9 +201,12 @@ pub async fn get_avatar(
     State(state): State<AppState>,
     AuthSession(session): AuthSession,
 ) -> Response {
-    let db = state.fresh_session();
+    let db = match core(&state).await {
+        Ok(db) => db,
+        Err(response) => return response,
+    };
     let app_dir = AppDir::new(&state.config.app_dir);
-    match read_avatar(&db, &state.namespace, &app_dir, &session.user.id).await {
+    match read_avatar(&db, &app_dir, &session.user.id).await {
         Ok(Some((bytes, content_type))) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, content_type)
@@ -228,9 +247,12 @@ pub async fn get_member_avatar(
             }
         }
     }
-    let db = state.fresh_session();
+    let db = match core(&state).await {
+        Ok(db) => db,
+        Err(response) => return response,
+    };
     let app_dir = AppDir::new(&state.config.app_dir);
-    match read_avatar(&db, &state.namespace, &app_dir, &target).await {
+    match read_avatar(&db, &app_dir, &target).await {
         Ok(Some((bytes, content_type))) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, content_type)

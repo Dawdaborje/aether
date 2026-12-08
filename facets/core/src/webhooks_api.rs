@@ -83,7 +83,7 @@ pub(crate) async fn admin(
 }
 
 async fn allow_http(state: &Databases, admin: &Admin) -> bool {
-    let core = state.core().await.ok();
+    let core = state.platform().await.ok();
     crate::kernel::host::settings_read::effective_in(&admin.db, core.as_ref(), &["webhooks.allow_http"])
         .await
         .get("webhooks.allow_http")

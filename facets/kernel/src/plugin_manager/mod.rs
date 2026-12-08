@@ -1,5 +1,6 @@
 pub mod access;
 pub mod catalog;
+pub mod company_models;
 pub mod components;
 pub mod docs;
 pub mod manuals;

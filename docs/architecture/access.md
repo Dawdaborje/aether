@@ -220,10 +220,8 @@ one company: the grant is stored with the scope `<plugin>.<scope>:<key>` (`compa
 
 ## Which plugins a scope has
 
-A plugin that keeps its data in a provided scope (`[data] isolation = "<plugin>.<scope>"`) can be left out of a scope.
-The provider answers `rule_scope_<scope>_plugins` with a list of plugin names, or nothing when it limits none. While a
-person works in a scope whose list leaves the plugin out, the plugin is missing from the launcher and its pages, and
-its calls are refused with 403. Plugins that keep their data for the whole organization are never limited.
+Every key of a scope (every company) has every plugin installed in the organization. A provider cannot leave a plugin
+out of one company. Companies that need different sets of plugins are not one organization: run them as separate organizations, which is part of Aether Enterprise.
 
 ## Who may work in which company, and customers
 
@@ -240,4 +238,16 @@ such roles opens the pages and apps that name one of their roles, or `member`, a
 pages of plugins that name no roles, and not the plugin that gave them the role. A person who also holds a staff role is
 staff.
 
-A plugin that keeps its data in a scope is also left out when a plugin it depends on, kept in the same scope, is left out.
+## Serving a visitor or a job in one scope
+
+Someone who is not signed in has no scope of their own: they are served by the provider's `rule_scope_<scope>_default`.
+To serve them in another key (a company's public pages at an address of its own), the provider calls
+`org::visit_scope { key, company }` (capability `org::visit_scope`). For the rest of the request, and every plugin it
+calls, the kernel answers the scope's `current` and `allowed` questions with `key` without asking the provider, and
+`context::get().company` is the `company` object given. Only the plugin that provides the scope may call it, and never
+for a signed-in person: they work in the scope they chose. The provider decides which keys a visitor may enter (in
+`company`, by the address a company gave itself); the call does not check that `key` exists.
+
+The provider lists its keys in `rule_scope_<scope>_keys`, answering `[{ key, ... }]` (the other fields are what
+`context::get().company` shows while a job runs there). The scheduler uses it to run recurring tasks once per key.
+A provider that has no such function gets its plugins' recurring tasks run once, in the default key.

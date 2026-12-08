@@ -34,6 +34,7 @@ use aether_core::data_model::{
     sync_ids,
 };
 use aether_core::plugin_manager::catalog::{PluginSpec, upgrade_plugins};
+use aether_core::plugin_manager::company_models::plan_for_organization;
 use aether_core::plugin_manager::model_edit::{
     EditError, merge_models, models_of_version, publish_models, validate_all,
 };
@@ -79,7 +80,7 @@ struct PluginRow {
 
 /// Each active plugin at its newest version.
 async fn latest_plugins(state: &Databases) -> Result<Vec<PluginRow>, surrealdb::Error> {
-    let core = state.core().await?;
+    let core = state.platform().await?;
     let mut response = core
         .query("SELECT name, label, version, source_path, date_created FROM plugins WHERE is_active = true ORDER BY date_created DESC;")
         .await?
@@ -286,29 +287,31 @@ async fn plan_edit(
         Err(response) => return response,
     };
 
-    // What it would do in each organization, on a session that can move between databases.
-    let session = state.fresh_session();
+    // What it would do in each organization.
+    let core = match state.core().await {
+        Ok(core) => core,
+        Err(error) => return database_error("core", error),
+    };
     let mut results = Vec::new();
     for organization in body.organizations {
-        if let Err(error) = session.use_ns(&state.namespace).use_db(&organization).await {
-            return database_error("organization", error);
-        }
-        let plans = match apply::plan_models(&session, &plugin, &merged).await {
+        let plans = match plan_for_organization(state.databases(), &core, &organization, &plugin, &base, &merged).await {
             Ok(plans) => plans,
             Err(error) => return database_error("plan", error),
         };
-        let mine = plans.iter().find(|(plan, _)| plan.model == model.name);
-        results.push(match mine {
-            Some((plan, _)) => json!({
-                "organization": organization,
-                "changes": plan.ops.iter().map(describe).collect::<Vec<_>>(),
-                "blockers": plan.blockers,
-                "notes": plan.notes,
-            }),
-            None => {
-                json!({ "organization": organization, "changes": [], "blockers": [], "notes": [] })
+        // The model is in the organization's database or, when kept per company, in each company's: changes are the
+        // same in every company, and a blocker in any of them blocks.
+        let mut changes = Vec::new();
+        let (mut blockers, mut notes) = (Vec::new(), Vec::new());
+        for (place, plans) in &plans {
+            let Some((plan, _)) = plans.iter().find(|(plan, _)| plan.model == model.name) else { continue };
+            if changes.is_empty() {
+                changes = plan.ops.iter().map(describe).collect::<Vec<_>>();
             }
-        });
+            let tag = |text: &String| if place == &organization { text.clone() } else { format!("{place}: {text}") };
+            blockers.extend(plan.blockers.iter().map(tag));
+            notes.extend(plan.notes.iter().map(tag));
+        }
+        results.push(json!({ "organization": organization, "changes": changes, "blockers": blockers, "notes": notes }));
     }
     Json(json!({ "model": model, "based_on": base, "organizations": results })).into_response()
 }
@@ -409,34 +412,31 @@ async fn save_edit(
         None
     };
 
-    // Organizations that would be blocked stop the save, before anything is changed.
-    let session = state.fresh_session();
-    for organization in &body.apply_to {
-        if let Err(error) = session.use_ns(&state.namespace).use_db(organization).await {
-            return database_error("organization", error);
-        }
-        match apply::plan_models(&session, &plugin, &merged).await {
-            Ok(plans) => {
-                if let Some((blocked, problems)) = apply::blockers(&plans).into_iter().next() {
-                    return (
-                        StatusCode::CONFLICT,
-                        Json(json!({
-                            "error": format!("`{blocked}` cannot be applied to `{organization}`: {}", problems.join("; ")),
-                            "organization": organization,
-                            "blockers": problems,
-                        })),
-                    )
-                        .into_response();
-                }
-            }
-            Err(error) => return database_error("plan", error),
-        }
-    }
-
     let core = match state.core().await {
         Ok(core) => core,
         Err(error) => return database_error("core", error),
     };
+    // Organizations that would be blocked stop the save, before anything is changed.
+    for organization in &body.apply_to {
+        let planned = match plan_for_organization(state.databases(), &core, organization, &plugin, &base, &merged).await {
+            Ok(planned) => planned,
+            Err(error) => return database_error("plan", error),
+        };
+        for (place, plans) in &planned {
+            if let Some((blocked, problems)) = apply::blockers(plans).into_iter().next() {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "error": format!("`{blocked}` cannot be applied to `{place}`: {}", problems.join("; ")),
+                        "organization": organization,
+                        "blockers": problems,
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
     let layout = AppDir::new(&state.config.app_dir);
     let published = match publish_models(
         &core,
@@ -462,6 +462,7 @@ async fn save_edit(
         None => json!({ "written": false, "reason": "write_file is off" }),
     };
 
+    // `upgrade_plugins` still switches the session itself; it moves onto `Databases` with the plugin manager.
     let mut applied = Vec::new();
     for organization in &body.apply_to {
         let spec = PluginSpec {
@@ -469,9 +470,7 @@ async fn save_edit(
             version: Some(published.version.clone()),
         };
         let result = upgrade_plugins(
-            &session,
-            &state.namespace,
-            &state.core_database,
+            state.databases(),
             organization,
             &[spec],
         )
@@ -566,14 +565,24 @@ async fn schema(State(state): State<AppState>, headers: HeaderMap) -> Response {
     }
     let org_db = state.config.tenancy.single_org_db_name.clone();
     let mut databases = Vec::new();
-    for (label, database, set) in [
-        ("Core", "core".to_string(), aether_orm::MigrationSet::Core),
-        ("Organization", org_db, aether_orm::MigrationSet::Org),
+    for (label, namespace, database, set) in [
+        (
+            "Platform",
+            state.databases().platform_namespace(),
+            aether_core::databases::PLATFORM_DATABASE.to_string(),
+            aether_orm::MigrationSet::Core,
+        ),
+        (
+            "Organization",
+            state.databases().org_namespace(&org_db),
+            aether_core::databases::ORG_DATABASE.to_string(),
+            aether_orm::MigrationSet::Org,
+        ),
     ] {
         // `migration_report` moves its session between databases: a session of its own.
         let session = state.fresh_session();
         let migrations =
-            match aether_orm::migration_report(&session, &state.namespace, &database, set).await {
+            match aether_orm::migration_report(&session, &namespace, &database, set).await {
                 Ok(rows) => rows,
                 Err(error) => return database_error("migrations", error),
             };
@@ -593,10 +602,11 @@ async fn schema(State(state): State<AppState>, headers: HeaderMap) -> Response {
         };
         databases.push(json!({
             "label": label,
+            "namespace": namespace,
             "database": database,
             "migrations": migrations,
             "tables": tables,
         }));
     }
-    Json(json!({ "namespace": state.namespace, "databases": databases })).into_response()
+    Json(json!({ "databases": databases })).into_response()
 }

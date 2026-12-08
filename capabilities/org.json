@@ -19,6 +19,16 @@
       "description": "Give a person one of the plugin's own roles for one key of a scope the plugin provides, or take it away. The role counts only while the person works in that key. Maps to kernel command org::scoped_role."
     },
     {
+      "code": "scope_database",
+      "name": "Make or drop a company's database",
+      "description": "Make the database of one company of this organization when the plugin creates the company, or drop it when the company is deleted (final). Maps to kernel command org::scope_database."
+    },
+    {
+      "code": "visit_scope",
+      "name": "Send a visitor into a company",
+      "description": "Serve the rest of this request, for a visitor or a job, in one company of the organization (a company's public pages). Only the plugin that provides the working scope may, and a signed-in person is refused. Maps to kernel command org::visit_scope."
+    },
+    {
       "code": "create_member",
       "name": "Create a login",
       "description": "Create an account with a generated password, or add an existing account, in this organization. Maps to kernel command org::create_member. The plugin cannot choose the password."

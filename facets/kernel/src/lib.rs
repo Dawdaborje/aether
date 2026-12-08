@@ -3,7 +3,7 @@
 //! for through the traits in [`kernel::host::context`]. `aether_core` re-exports these modules.
 
 pub use aether_core_base::{
-    access, app_dir, cache, company_context, data_model, databases, error_pages, magic_link, mail,
+    access, app_dir, cache, company_context, company_db, data_model, databases, error_pages, magic_link, mail,
     media_image, messaging, notifications, org_admin, org_storage, realtime, roles, scheduler, secrets, services,
     session_cache, user_avatar,
 };

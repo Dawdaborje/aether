@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 use crate::messaging::bridge_name_from_setting_key;
 use crate::state::AppState;

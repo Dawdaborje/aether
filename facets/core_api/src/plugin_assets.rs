@@ -134,7 +134,7 @@ pub fn logo_url(plugin: &str, files: &RevisionIndex, icon_path: Option<&str>) ->
 }
 
 async fn lookup_plugin(state: &Databases, plugin: &str) -> Result<PluginFilesRow, Response> {
-    let core = state.core().await.map_err(|error| {
+    let core = state.platform().await.map_err(|error| {
         log::error!("plugin asset: core db: {error}");
         failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     })?;

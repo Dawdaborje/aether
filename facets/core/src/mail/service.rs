@@ -51,7 +51,7 @@ pub async fn limits(state: &AppState, org: &str) -> Limits {
     let org_ref = crate::chatter::org_ref(org);
     let get = |key: &'static str| {
         let org_ref = org_ref.clone();
-        async move { crate::application::settings::get_setting_plain(state, key, Some(&org_ref)).await.ok().flatten() }
+        async move { crate::application::settings::get_org_setting_plain(state, &org_ref, key).await.ok().flatten() }
     };
     Limits {
         domain: get("mail.inbound.domain").await.and_then(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase())).filter(|s| !s.is_empty()),
@@ -139,7 +139,7 @@ async fn store_attachments(media: &crate::state::Media, org: &str, attachments: 
 
 /// The person in this organization whose account has `address`, if any.
 async fn member_with_email(state: &Databases, db: &Db, address: &str) -> Option<String> {
-    let core = state.core().await.ok()?;
+    let core = state.platform().await.ok()?;
     let mut found = core
         .query("SELECT VALUE <string> id FROM users WHERE email = $e LIMIT 1;")
         .bind(("e", address.to_string()))
@@ -445,15 +445,16 @@ pub fn spawn_cleanup(state: &AppState) -> tokio::task::JoinHandle<()> {
                         let org_ref = org_ref.clone();
                         let state = state.clone();
                         async move {
-                            crate::application::settings::get_setting_plain(&state, key, Some(&org_ref))
+                            crate::application::settings::get_org_setting_plain(&state, &org_ref, key)
                                 .await
-                                .ok()
-                                .flatten()
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(default)
+                                .map(|v| v.and_then(|v| v.as_u64()).unwrap_or(default))
                         }
                     };
-                    let (keep, unmatched) = (days("mail.keep_days", 90).await, days("mail.unmatched_keep_days", 90).await);
+                    // A retention that cannot be read skips this run: the default may be shorter than the organization's.
+                    let (Ok(keep), Ok(unmatched)) = (days("mail.keep_days", 90).await, days("mail.unmatched_keep_days", 90).await) else {
+                        log::warn!("Inbound mail cleanup skipped `{db_name}`: retention setting unreadable");
+                        continue;
+                    };
                     match purge(&db, keep, unmatched).await {
                         Ok(0) => {}
                         Ok(removed) => log::info!("Inbound mail cleanup removed {removed} message(s) from `{db_name}`"),

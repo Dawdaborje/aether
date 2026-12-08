@@ -73,8 +73,7 @@ pub async fn member(
 /// Whether `member` holds the kernel permission `permission` in their organization.
 pub async fn holds(state: &AppState, member: &Member, permission: &str) -> Result<bool, Response> {
     has_permission(
-        &state.fresh_session(),
-        &state.namespace,
+        state.databases(),
         &member.org_db,
         &member.user_id,
         permission,

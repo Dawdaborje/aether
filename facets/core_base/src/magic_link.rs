@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use surrealdb::{
-    Surreal,
-    engine::remote::ws::Client,
     types::{Datetime, SurrealValue, ToSql},
 };
 use thiserror::Error;
+
+use crate::databases::Db;
 
 pub const PURPOSE_PASSWORD_RESET: &str = "auth.password_reset";
 pub const PURPOSE_LOGIN: &str = "auth.login";
@@ -148,8 +148,7 @@ pub fn purpose_allowed_for_plugin(
 }
 
 pub async fn create(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     request: CreateMagicLink,
 ) -> Result<CreatedMagicLink, MagicLinkError> {
     purpose_allowed_for_plugin(&request.purpose, request.plugin.as_deref())?;
@@ -168,8 +167,6 @@ pub async fn create(
         ));
     }
 
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
 
     if request.supersede {
         if let Some(user_id) = &request.user_id {
@@ -242,14 +239,11 @@ pub async fn create(
 }
 
 pub async fn revoke(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     id: Option<&str>,
     purpose: Option<&str>,
     user_id: Option<&str>,
 ) -> Result<u64, MagicLinkError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     let mut response = if let Some(id) = id {
         db.query(
             "UPDATE type::record('magic_links', $key) SET revoked_at = time::now() \
@@ -281,11 +275,10 @@ pub async fn revoke(
 }
 
 pub async fn inspect(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     token: &str,
 ) -> Result<MagicLinkRow, MagicLinkError> {
-    let row = lookup(db, namespace, token).await?;
+    let row = lookup(db, token).await?;
     if row.revoked_at.is_some() {
         return Err(MagicLinkError::Invalid);
     }
@@ -293,12 +286,9 @@ pub async fn inspect(
 }
 
 async fn lookup(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     token: &str,
 ) -> Result<MagicLinkRow, MagicLinkError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     let token_hash = hash_token(token);
     let mut response = db
         .query(
@@ -319,12 +309,9 @@ async fn lookup(
 
 /// Validate and mark used (when single_use). Caller handles purpose-specific side effects.
 pub async fn consume(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     token: &str,
 ) -> Result<MagicLinkRow, MagicLinkError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     let token_hash = hash_token(token);
     let mut response = db
         .query(

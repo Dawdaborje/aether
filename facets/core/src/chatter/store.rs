@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 
 /// What a line in a thread is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

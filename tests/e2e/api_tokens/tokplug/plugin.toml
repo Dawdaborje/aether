@@ -1,7 +1,7 @@
 [plugin]
 name = "tokplug"
 label = "Token test"
-version = "0.8.0"
+version = "0.9.0"
 description = "Functions, models, events and hooks, to try API tokens, the record API, webhooks, hooks and imports."
 authors = [{ name = "Test", email = "test@example.com" }]
 dependencies = []
@@ -29,6 +29,19 @@ label = "Staff"
 [[api]]
 model = "lead"
 operations = ["list", "get", "create", "update", "delete"]
+
+# What the native app may call besides the record API (nexus_e2e.py).
+[[nexus.operations]]
+name = "my_leads"
+function = "nexus_my_leads"
+result = ["id", "title"]
+
+[[nexus.operations]]
+name = "rename_lead"
+function = "nexus_rename_lead"
+writes = true
+input = { id = "string", title = "string" }
+result = ["id", "title"]
 
 # `lead_won` may be sent by webhooks, and only these fields of its payload; `internal_ping` may not.
 [[events]]

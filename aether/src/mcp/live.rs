@@ -35,9 +35,7 @@ pub struct Live {
 }
 
 struct Ctx {
-    db: &'static surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
-    namespace: String,
-    database: String,
+    db: &'static surrealdb::Surreal<surrealdb::engine::any::Any>,
     app_dir: PathBuf,
     search_roots: Vec<PathBuf>,
     state: AppState,
@@ -56,12 +54,11 @@ impl Live {
                 })?;
                 let search_roots = load_search_roots(&self.args).unwrap_or_default();
                 let app_dir = ctx.config.app_dir.clone();
-                let (namespace, database) = (ctx.namespace.clone(), ctx.database.clone());
                 let db = ctx.db;
-                let state = AppState::new(ctx.db.clone(), ctx.config, ctx.namespace, ctx.database, ctx.config_path)
+                let state = AppState::new(ctx.db.clone(), ctx.config, ctx.config_path)
                     .await
                     .map_err(|error| format!("could not start the kernel: {error}"))?;
-                Ok(Arc::new(Ctx { db, namespace, database, app_dir, search_roots, state }))
+                Ok(Arc::new(Ctx { db, app_dir, search_roots, state }))
             })
             .await
             .clone()
@@ -172,7 +169,7 @@ impl Live {
     pub async fn check_plugin_against_catalog(&self, path: &str) -> Result<String, String> {
         let ctx = self.ctx().await?;
         let plan = resolve_load_paths(&[PathBuf::from(path.trim())], &ctx.search_roots).await.map_err(|e| e.to_string())?;
-        let report = check_plugins(ctx.db, &ctx.namespace, &ctx.database, &ctx.app_dir, &plan.packages).await.map_err(|e| e.to_string())?;
+        let report = check_plugins(&ctx.state.core().await.map_err(|e| e.to_string())?, &ctx.app_dir, &plan.packages).await.map_err(|e| e.to_string())?;
         if report.errors.is_empty() {
             let names: Vec<String> = report.ok.iter().map(|p| format!("{} {}", p.name, p.version)).collect();
             Ok(format!("VALID against the catalog: {}. Nothing was loaded; load_plugin (needs --mcp-allow-write) registers it.", names.join(", ")))
@@ -187,11 +184,11 @@ impl Live {
     pub async fn load_plugin(&self, path: &str) -> Result<String, String> {
         self.require_write()?;
         let ctx = self.ctx().await?;
-        let loaded = load_into_catalog(ctx.db, &ctx.namespace, &ctx.database, &ctx.app_dir, None, &[PathBuf::from(path.trim())], &ctx.search_roots)
+        let loaded = load_into_catalog(&ctx.state.core().await.map_err(|e| e.to_string())?, &ctx.app_dir, None, &[PathBuf::from(path.trim())], &ctx.search_roots)
             .await
             .map_err(|e| e.to_string())?;
         for plugin in loaded.iter().filter(|p| p.created) {
-            record_in(ctx.db, &ctx.namespace, &ctx.database, &entry(kind::CATALOG_LOAD, &plugin.name, None, Some(&plugin.version), None, "mcp:load", self.actor())).await;
+            record_in(ctx.state.databases(), &entry(kind::CATALOG_LOAD, &plugin.name, None, Some(&plugin.version), None, "mcp:load", self.actor())).await;
         }
         let lines: Vec<String> = loaded.iter().map(|p| format!("- {} {}{}", p.name, p.version, if p.created { " (new)" } else { " (unchanged)" })).collect();
         Ok(format!("Loaded into the catalog:\n{}\n\nIt is not installed anywhere yet: install_plugin installs it in `{}`.", lines.join("\n"), self.org))
@@ -201,9 +198,9 @@ impl Live {
         self.require_write()?;
         let ctx = self.ctx().await?;
         let spec = spec(plugin, version)?;
-        let report = catalog::install_plugins(ctx.db, &ctx.namespace, &ctx.database, &self.org, &[spec]).await.map_err(|e| e.to_string())?;
+        let report = catalog::install_plugins(ctx.state.databases(), &self.org, &[spec]).await.map_err(|e| e.to_string())?;
         for (name, v) in &report.installed {
-            record_in(ctx.db, &ctx.namespace, &ctx.database, &entry(kind::INSTALL, name, None, Some(v), Some(&self.org), "mcp:install", self.actor())).await;
+            record_in(ctx.state.databases(), &entry(kind::INSTALL, name, None, Some(v), Some(&self.org), "mcp:install", self.actor())).await;
         }
         // This process keeps the list of installed plugins in memory; the install wrote to the database behind its back.
         installed::invalidate(&ctx.state.cache, &self.org);
@@ -223,9 +220,9 @@ impl Live {
         self.require_write()?;
         let ctx = self.ctx().await?;
         let spec = spec(plugin, version)?;
-        let report = catalog::upgrade_plugins(ctx.db, &ctx.namespace, &ctx.database, &self.org, &[spec]).await.map_err(|e| e.to_string())?;
+        let report = catalog::upgrade_plugins(ctx.state.databases(), &self.org, &[spec]).await.map_err(|e| e.to_string())?;
         for (name, from, to) in &report.upgraded {
-            record_in(ctx.db, &ctx.namespace, &ctx.database, &entry(kind::UPGRADE, name, Some(from), Some(to), Some(&self.org), "mcp:upgrade", self.actor())).await;
+            record_in(ctx.state.databases(), &entry(kind::UPGRADE, name, Some(from), Some(to), Some(&self.org), "mcp:upgrade", self.actor())).await;
         }
         installed::invalidate(&ctx.state.cache, &self.org);
         let names: Vec<String> = report.upgraded.iter().map(|(n, _, _)| n.clone()).collect();

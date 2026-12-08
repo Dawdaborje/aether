@@ -78,6 +78,135 @@ pub async fn scoped_role(ctx: &PluginHostContext, payload: &JsonValue) -> Result
     Ok(serde_json::json!({ "ok": true }))
 }
 
+/// Make, or with `"remove": true` drop, the database of one company of the caller's organization: `{ key, remove? }`.
+/// The company plugin calls it when it creates or deletes a company, so the company's data has somewhere to live. Only
+/// the plugin that provides the organization's working scope may; any other is refused. Making
+/// one that exists changes nothing. Dropping is final and takes everything in that database.
+pub async fn scope_database(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("org::scope_database")?;
+    // Only the plugin that provides the working scope (`[plugin.meta] working_scope`) owns the companies.
+    let provides = match &ctx.caller {
+        Some(caller) => caller.installed().await.iter().any(|plugin| {
+            plugin.get("name").and_then(JsonValue::as_str) == Some(ctx.plugin_name.as_str())
+                && plugin.get("working_scope").is_some_and(JsonValue::is_string)
+        }),
+        None => false,
+    };
+    if !provides {
+        return Err(HostError::Message(
+            "only the plugin that provides the working scope (`[plugin.meta] working_scope`) may make or drop company databases".into(),
+        ));
+    }
+    let key = payload
+        .get("key")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| HostError::InvalidPayload("`key` is required".into()))?;
+    let remove = payload.get("remove").and_then(JsonValue::as_bool).unwrap_or(false);
+    let databases = ctx
+        .services()?
+        .databases
+        .as_ref()
+        .ok_or_else(|| HostError::Message("this call has no databases attached".into()))?;
+    let invalid = |error: crate::company_db::CompanyDbError| match error {
+        crate::company_db::CompanyDbError::InvalidKey => HostError::InvalidPayload(error.to_string()),
+        other => HostError::Message(other.to_string()),
+    };
+    crate::company_db::validate_key(key).map_err(invalid)?;
+    if remove {
+        crate::company_db::remove(databases, &ctx.database, key).await.map_err(invalid)?;
+    } else {
+        // The database, and in it the tables of every installed plugin's company models.
+        let core = ctx
+            .services()?
+            .core
+            .as_ref()
+            .ok_or_else(|| HostError::Message("this call has no catalog attached".into()))?;
+        crate::plugin_manager::company_models::provision(databases, core, &ctx.database, key)
+            .await
+            .map_err(|error| match error {
+                crate::plugin_manager::company_models::CompanyModelsError::Company(inner) => invalid(inner),
+                other => HostError::Message(other.to_string()),
+            })?;
+        queue_setup(ctx, key).await;
+    }
+    Ok(serde_json::json!({ "ok": true }))
+}
+
+/// A new company starts with what each plugin kept in the provider's scope sets up when it is installed: one job per
+/// setup command, run in that company by the scheduler. Setup commands are idempotent and a failed job is retried, so
+/// one that needs another plugin's setup succeeds once that has run.
+async fn queue_setup(ctx: &PluginHostContext, key: &str) {
+    let (Some(spec), Some(caller)) = (provided_scope(ctx).await, ctx.caller.as_ref()) else {
+        return;
+    };
+    let mut queued = false;
+    for plugin in caller.installed().await {
+        if plugin.get("scope").and_then(JsonValue::as_str) != Some(spec.as_str()) {
+            continue;
+        }
+        let Some(name) = plugin.get("name").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        let functions = plugin.get("setup").and_then(JsonValue::as_array).into_iter().flatten().filter_map(JsonValue::as_str);
+        for function in functions {
+            let mut job = NewJob::new("plugin", "default");
+            job.plugin = Some(name.to_string());
+            job.function = Some(function.to_string());
+            job.payload = Some(json!({}));
+            job.scope = Some(format!("{spec}:{key}"));
+            job.enqueued_by = Some("system:company-setup".into());
+            job.request_id = Some(ctx.audit.request_id.clone());
+            match queue::enqueue(&ctx.db, job).await {
+                Ok(_) => queued = true,
+                Err(error) => log::warn!("{}: setup `{name}.{function}` for company `{key}` could not be queued: {error}", ctx.database),
+            }
+        }
+    }
+    if queued && let Some(scheduler) = ctx.services.as_ref().and_then(|services| services.scheduler.clone()) {
+        scheduler.wake(&ctx.database);
+    }
+}
+
+/// Which scope (`<plugin>.<scope>`) the caller's plugin provides, when it provides the organization's working scope.
+async fn provided_scope(ctx: &PluginHostContext) -> Option<String> {
+    let caller = ctx.caller.as_ref()?;
+    caller.installed().await.iter().find_map(|plugin| {
+        if plugin.get("name").and_then(JsonValue::as_str) != Some(ctx.plugin_name.as_str()) {
+            return None;
+        }
+        plugin.get("working_scope").and_then(JsonValue::as_str).map(|scope| format!("{}.{scope}", ctx.plugin_name))
+    })
+}
+
+/// Serve the rest of this request in one company of the organization: `{ key, company }` where `company` is the
+/// `{ id, name, is_default }` that `context::get().company` should then show. For a caller who is in no company of their
+/// own (a visitor to a company's public pages, a job); a signed-in person works in the company they chose and is refused.
+/// Only the plugin that provides the working scope may call it, and only it decides which company a visitor may enter.
+/// Lasts for this request, including the plugins it calls.
+pub async fn visit_scope(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("org::visit_scope")?;
+    let Some(spec) = provided_scope(ctx).await else {
+        return Err(HostError::Message(
+            "only the plugin that provides the working scope (`[plugin.meta] working_scope`) may send a visitor into a company".into(),
+        ));
+    };
+    if ctx.audit.actor.kind() == "user" {
+        return Err(HostError::Message("a signed-in person works in the company they chose, not the one a page names".into()));
+    }
+    let key = payload
+        .get("key")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| HostError::InvalidPayload("`key` is required".into()))?;
+    crate::company_db::validate_key(key).map_err(|error| HostError::InvalidPayload(error.to_string()))?;
+    let company = payload.get("company").filter(|value| value.is_object()).cloned().unwrap_or(JsonValue::Null);
+    super::guard::enter_scope(&ctx.rule_cache, &spec, key, company);
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// Active members of the caller's organization. Each row is `{ id, display_name }` where `id`
 /// is the account id (`users:…`) stored on an employee, plus `avatar_url` for a member who has
 /// uploaded a profile photo. With `{ "role": "<plugin>.<name>" }` only the members who hold that
@@ -153,14 +282,12 @@ async fn members_with_photo(
     ctx: &PluginHostContext,
     rows: &[MemberRow],
 ) -> std::collections::HashSet<String> {
-    let Ok(session) = open_session(ctx) else {
+    let Some(core) = ctx.services().ok().and_then(|services| services.core.as_ref()) else {
         return Default::default();
     };
     let ids: Vec<String> = rows.iter().map(|row| row.core_user_id.clone()).collect();
     let found = async {
-        session.use_ns(&ctx.namespace).await?;
-        session.use_db("core").await?;
-        let mut response = session
+        let mut response = core
             .query(
                 "LET $records = array::map($ids, |$i| type::record($i)); \
                  SELECT <string> id AS id FROM users \
@@ -193,20 +320,18 @@ pub async fn create_member(
     let display_name = optional_display_name(payload)?;
     let session = open_session(ctx)?;
     let (login, temporary_password) = org_admin::invite_member(
-        &session,
-        &ctx.namespace,
-        &ctx.database,
+        &session, &ctx.database,
         &email,
         username.as_deref(),
     )
     .await
     .map_err(map_org)?;
-    let (user_id, username) = org_admin::user_by_email(&session, &ctx.namespace, &email)
+    let (user_id, username) = org_admin::user_by_email(&session, &email)
         .await
         .map_err(map_org)?
         .unwrap_or((String::new(), login));
     if let Some(name) = display_name.as_deref() {
-        org_admin::set_org_display_name(&session, &ctx.namespace, &ctx.database, &user_id, name)
+        org_admin::set_org_display_name(&session, &ctx.database, &user_id, name)
             .await
             .map_err(map_org)?;
     }
@@ -247,18 +372,16 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
     // Opaque to the kernel: handed to the plugins that listen to `aether.member_added` once the person has joined.
     let extra = payload.get("extra").cloned().filter(JsonValue::is_object).unwrap_or(JsonValue::Null);
     let session = open_session(ctx)?;
-    if let Some((user_id, login)) = org_admin::user_by_email(&session, &ctx.namespace, &email)
+    if let Some((user_id, login)) = org_admin::user_by_email(&session, &email)
         .await
         .map_err(map_org)?
     {
-        org_admin::assign_user(&session, &ctx.namespace, &email, &ctx.database)
+        org_admin::assign_user(&session, &email, &ctx.database)
             .await
             .map_err(map_org)?;
         if let Some(name) = display_name.as_deref() {
             org_admin::set_org_display_name(
-                &session,
-                &ctx.namespace,
-                &ctx.database,
+                &session, &ctx.database,
                 &user_id,
                 name,
             )
@@ -293,12 +416,12 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
         }));
     }
 
-    session
-        .use_ns(&ctx.namespace)
-        .use_db("core")
-        .await
-        .map_err(HostError::Db)?;
-    session
+    let core = ctx
+        .services()?
+        .core
+        .as_ref()
+        .ok_or_else(|| HostError::Message("magic links need the core database".into()))?;
+    core
         .query(
             "UPDATE magic_links SET revoked_at = time::now() \
              WHERE purpose = $purpose AND email = $email AND org_db = $org \
@@ -330,8 +453,7 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
         link_payload.insert("display_name".into(), json!(name));
     }
     let created = magic_link::create(
-        &session,
-        &ctx.namespace,
+        core,
         CreateMagicLink {
             purpose: PURPOSE_ACCOUNT_INVITE.to_string(),
             user_id: None,
@@ -419,15 +541,11 @@ fn optional_display_name(payload: &JsonValue) -> Result<Option<String>, HostErro
     Ok(Some(name))
 }
 
-fn open_session(
-    ctx: &PluginHostContext,
-) -> Result<surrealdb::Surreal<surrealdb::engine::remote::ws::Client>, HostError> {
-    let open = ctx
-        .services()?
-        .open_session
-        .as_ref()
-        .ok_or_else(|| HostError::Message("creating accounts is not available here".into()))?;
-    Ok(open())
+fn open_session(ctx: &PluginHostContext) -> Result<crate::databases::Databases, HostError> {
+    ctx.services()?
+        .databases
+        .clone()
+        .ok_or_else(|| HostError::Message("creating accounts is not available here".into()))
 }
 
 fn site_base(ctx: &PluginHostContext) -> String {
@@ -445,10 +563,10 @@ fn site_base(ctx: &PluginHostContext) -> String {
 }
 
 async fn org_label(
-    session: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    session: &crate::databases::Databases,
     ctx: &PluginHostContext,
 ) -> String {
-    match org_admin::get_profile(session, &ctx.namespace, &ctx.database).await {
+    match org_admin::get_profile(session, &ctx.database).await {
         Ok(profile) => profile.name,
         Err(_) => ctx.database.clone(),
     }
@@ -608,5 +726,82 @@ mod tests {
         assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
         let none = dummy_ctx(&[]);
         assert!(scoped_role(&none, &json!({})).await.is_err(), "needs the capability");
+    }
+
+    /// A caller that says which plugins are installed, and which of them provide a working scope.
+    struct Installed(Vec<JsonValue>);
+
+    #[async_trait::async_trait]
+    impl crate::kernel::PluginCaller for Installed {
+        async fn call(&self, _: &str, _: &str, _: JsonValue, _: Vec<String>) -> Result<JsonValue, HostError> {
+            Ok(JsonValue::Null)
+        }
+        async fn installed(&self) -> Vec<JsonValue> {
+            self.0.clone()
+        }
+    }
+
+    fn with_installed(ctx: PluginHostContext, rows: Vec<JsonValue>) -> PluginHostContext {
+        let ctx = super::super::test_support::with_services(ctx, super::super::test_support::in_memory_media());
+        ctx.with_plugin_calls(Vec::new(), Vec::new(), std::sync::Arc::new(Installed(rows)))
+    }
+
+    #[tokio::test]
+    async fn visit_scope_needs_the_capability_the_provider_a_visitor_and_a_safe_key() {
+        let none = dummy_ctx(&[]);
+        assert!(visit_scope(&none, &json!({ "key": "north" })).await.is_err(), "needs the capability");
+        let name = dummy_ctx(&[]).plugin_name.clone();
+
+        let plain = with_installed(dummy_ctx(&["org::visit_scope"]), vec![json!({ "name": name, "working_scope": null })]);
+        let refused = visit_scope(&plain, &json!({ "key": "north" })).await.unwrap_err().to_string();
+        assert!(refused.contains("provides the working scope"), "{refused}");
+
+        let mut ctx = with_installed(dummy_ctx(&["org::visit_scope"]), vec![json!({ "name": name, "working_scope": "company" })]);
+        assert!(matches!(visit_scope(&ctx, &json!({})).await.unwrap_err(), HostError::InvalidPayload(_)));
+        assert!(matches!(visit_scope(&ctx, &json!({ "key": "North Side" })).await.unwrap_err(), HostError::InvalidPayload(_)));
+
+        // A signed-in person is refused; a visitor is sent there, and the request's rule answers follow.
+        ctx.audit.actor = crate::access::audit::Actor::User("users:a".into());
+        let refused = visit_scope(&ctx, &json!({ "key": "north" })).await.unwrap_err().to_string();
+        assert!(refused.contains("chose"), "{refused}");
+        ctx.audit.actor = crate::access::audit::Actor::Visitor("v1".into());
+        visit_scope(&ctx, &json!({ "key": "north", "company": { "id": "company:north", "name": "North" } })).await.unwrap();
+        assert_eq!(ctx.rule_cache.get(&format!("scope.{name}.company.current")), Some(json!("north")));
+        assert_eq!(ctx.rule_cache.get(&format!("scope.{name}.company.allowed")), Some(json!(["north"])));
+        assert_eq!(ctx.rule_cache.get("scope.visited").unwrap()["name"], "North");
+    }
+
+    #[tokio::test]
+    async fn scope_database_needs_the_capability_the_provider_a_key_and_a_key_that_is_safe() {
+        let none = dummy_ctx(&[]);
+        assert!(scope_database(&none, &json!({ "key": "north" })).await.is_err(), "needs the capability");
+
+        // No caller, or a plugin that provides no working scope, is refused before anything else.
+        let plain = dummy_ctx(&["org::scope_database"]);
+        let name = plain.plugin_name.clone();
+        let refused = scope_database(&plain, &json!({ "key": "north" })).await.unwrap_err().to_string();
+        assert!(refused.contains("provides the working scope"), "{refused}");
+        let other = with_installed(
+            dummy_ctx(&["org::scope_database"]),
+            vec![json!({ "name": "crm", "working_scope": "company" }), json!({ "name": name, "working_scope": null })],
+        );
+        let refused = scope_database(&other, &json!({ "key": "north" })).await.unwrap_err().to_string();
+        assert!(refused.contains("provides the working scope"), "{refused}");
+
+        let mut ctx = with_installed(
+            dummy_ctx(&["org::scope_database"]),
+            vec![json!({ "name": name, "working_scope": "company" })],
+        );
+        let error = scope_database(&ctx, &json!({})).await.unwrap_err();
+        assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
+
+        let connection = surrealdb::engine::any::connect("mem://").await.unwrap();
+        if let Some(services) = ctx.services.as_mut() {
+            services.databases = Some(crate::databases::Databases::new(connection, ""));
+        }
+        for key in ["North", "a-b", "x; REMOVE NAMESPACE acme"] {
+            let error = scope_database(&ctx, &json!({ "key": key })).await.unwrap_err();
+            assert!(matches!(error, HostError::InvalidPayload(_)), "{key}: {error}");
+        }
     }
 }

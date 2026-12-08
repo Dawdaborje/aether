@@ -12,28 +12,25 @@ order: 12
 ## 1. What you need
 
 - The `aether` program: one binary that is both the command line and the server.
-- [SurrealDB](https://surrealdb.com/docs/running/installation), the database.
 
-See [Prerequisite](../../prerequisite.md) for the details. Check that both are on your path (each should print something rather than "command not found"):
+See [Prerequisite](../../prerequisite.md) for the details. Check that it is on your path (it should print something rather than "command not found"):
 
 ```sh
 aether --help
-surreal version
 ```
 
-## 2. Make a working folder and start the database
+## 2. Make a working folder
 
 ```sh
 mkdir tasks-tutorial && cd tasks-tutorial
-surreal start rocksdb://surrealdb --user root --pass root
 ```
 
-If you already have a SurrealDB running, skip the second command and make sure `[database]` in the next step points at it. Leave that running in its own terminal. The data lives in the `surrealdb` folder next to you, so you can stop it and
-come back later.
+Aether keeps its database inside its own process, in a folder next to you, so there is nothing else to install or start.
+To use an external SurrealDB instead, see [Using an external SurrealDB](#using-an-external-surrealdb) at the end.
 
 ## 3. Write the configuration
 
-In a second terminal, in the same folder:
+In the same folder:
 
 ```sh
 aether -q aether.toml
@@ -47,8 +44,16 @@ so the server reloads plugins when files change. Open the file, find this settin
 is_development_mode = true
 ```
 
-The defaults already point at SurrealDB on `localhost:8000` with user and password `root`, and at port `7890` for the
-web server.
+Now make Aether use its own database. Under `[database]`, delete the `host`, `port`, `user` and `password` lines and add a
+`path`:
+
+```toml
+[database]
+path = "data/db"
+```
+
+The folder is created on first start. The web server listens on port `7890`. (`--db-path` sets the same thing from
+the command line.)
 
 ## 4. Create the first administrator
 
@@ -86,10 +91,27 @@ Apps screen, empty or with a few built-in tiles. This is where Tasks will appear
 line, so you can leave this until chapter 3.
 
 > **Stuck?**
-> - *connection refused* when running `--init`: SurrealDB is not running, or not on port 8000 (check `[database]` in
+> - *the embedded database ... is in use by a running Aether*: only one Aether can open the data folder. Stop the running
+>   server before running other `aether` commands (`plugin ...`, `--init`, ...), or use an external SurrealDB.
+> - *connection refused* when running `--init`: you are using an external SurrealDB that is not running, or not on port 8000 (check `[database]` in
 >   `aether.toml`).
 > - *`/docs` does not load*: look at the terminal where the server runs; it prints the address it listens on.
 > - *the web app shows a network error*: it cannot reach the server; check `PUBLIC_API_BASE_URL` and that the server is running.
 > - *forgot the password*: `aether -c aether.toml --change-password admin --password new-secret`.
+
+## Using an external SurrealDB
+
+Install [SurrealDB](https://surrealdb.com/docs/running/installation) and start it:
+
+```sh
+surreal start rocksdb://surrealdb --user root --pass root
+```
+
+Leave `[database]` as `aether -q` wrote it (`host`, `port`, `user`, `password`, `namespace`), changed to match your
+server. Do not set `path` as well: setting both is an error. Choose this for production with `aether_manager`, standby
+servers, or when other tools need to reach the database.
+
+Embedded limits: one process per data folder (no second Aether, no Surrealist or `surreal sql` on a live database), and the
+database and Aether share memory and crash together.
 
 Next: [Chapter 1, Hello, plugin](01-hello.md).

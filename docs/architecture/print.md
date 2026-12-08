@@ -7,7 +7,9 @@ order: 350
 ---
 # Print templates and PDF (proposal)
 
-**Status: proposal, nothing built.** Choices are marked *Decide* in the last section.
+**Status: proposal, nothing built.** Choices are marked *Decide* in the last section. Rendering itself (template
+engines, the render process, limits) is designed in [Document generation](document_generation.md); this page covers
+what sits on top of it.
 
 The only PDF the kernel writes is a one-page table (`facets/report/src/export.rs`, hand-written Helvetica), and
 `facets/document` is an empty stub. Invoices, delivery notes, payslips, contracts and letters are printed in every
@@ -49,11 +51,10 @@ what was actually sent.
 
 ## The renderer
 
-PDF generation is CPU-heavy and parses untrusted content, so it runs **in a separate process**, like OCR engines
-(`bridges/document_parsing`): a bridge under `bridges/document_rendering/` accepts the laid-out document and returns
-bytes. The kernel does layout from the XML to a small intermediate form; the engine turns that into PDF (PDF/A-3 when
-asked, so an XML invoice can be embedded for e-invoicing). Images are fetched from storage by the kernel, never by the engine.
-Fonts are bundled, plus organization fonts from storage. Limits: pages, time, memory, as for OCR.
+Rendering is done by `facets/document` ([Document generation](document_generation.md)): Typst and Word templates
+first, HTML and CSS later, in a child process of the `aether` binary with time, memory and output limits. The XML
+element set above may compile to a Typst template there, or be replaced by plain `.typ` and `.docx` templates; that
+is open (*Decide* 1).
 
 ## Archiving what was sent
 
@@ -100,6 +101,6 @@ mail-merge into user-uploaded `.docx` (a possible bridge).
 | # | Question | Proposal |
 |---|---|---|
 | 1 | Free HTML templates or a fixed element set? | **Fixed element set**: predictable, checkable. |
-| 2 | Where does rendering run? | **A separate process via a bridge**, not in the kernel. |
+| 2 | Where does rendering run? | **A child process of the `aether` binary**, see [Document generation](document_generation.md). |
 | 3 | Does an emailed document get re-rendered? | **No**, the archived file is sent. |
 | 4 | Whose rights apply to the data? | **The person printing**. |

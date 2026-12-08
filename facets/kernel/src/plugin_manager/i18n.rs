@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use aether_localization::{Catalogs, Translator};
 use serde_json::{Map, Value, json};
 use surrealdb::types::SurrealValue;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 use super::models::plugin_def::PluginManifest;
 

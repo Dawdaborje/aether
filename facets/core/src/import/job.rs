@@ -264,7 +264,9 @@ async fn import_slice(state: &AppState, org_db: &str, db: &Db, row: &Value) -> R
         .models
         .iter()
         .find(|m| m.name == model_name)
-        .ok_or_else(|| (format!("`{plugin}` has no model `{model_name}`"), true))?;
+        .ok_or_else(|| (format!("`{plugin}` has no model `{model_name}`"), true))?
+        .for_import();
+    let model = &model;
     let mut host = host;
     host.granted_capabilities.insert("db::query".into());
     host.granted_capabilities.insert("db::mutate".into());
@@ -369,9 +371,10 @@ async fn undo_slice(state: &AppState, org_db: &str, db: &Db, row: &Value) -> Res
         row["user"].as_str().unwrap_or_default().to_string(),
     );
     let request_id = format!("import-undo-{ulid}");
-    let (_, mut host) = crate::plugin_manager::api::host_for_user(state, org_db, &user, &plugin, &format!("import-undo:{model}"), &request_id)
+    let (loaded, mut host) = crate::plugin_manager::api::host_for_user(state, org_db, &user, &plugin, &format!("import-undo:{model}"), &request_id)
         .await
         .map_err(|e| (e.message, e.permanent))?;
+    let hook = loaded.models.iter().find(|m| m.name == model).and_then(|m| m.import.clone());
     host.granted_capabilities.insert("db::query".into());
     host.granted_capabilities.insert("db::mutate".into());
     let core = state.core().await.ok();
@@ -390,7 +393,7 @@ async fn undo_slice(state: &AppState, org_db: &str, db: &Db, row: &Value) -> Res
             break;
         }
         for entry in &todo {
-            let result = undo_row(&host, &model, entry).await;
+            let result = undo_row(&host, &model, hook.as_ref(), entry).await;
             db.query("UPDATE import_rows SET undo = $u WHERE job = $job AND row = $row;")
                 .bind(("u", result))
                 .bind(("job", ulid.clone()))
@@ -439,7 +442,12 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 /// Take back one row; the words for the row's `undo` column.
-async fn undo_row(host: &crate::kernel::PluginHostContext, model: &str, entry: &Value) -> String {
+async fn undo_row(
+    host: &crate::kernel::PluginHostContext,
+    model: &str,
+    hook: Option<&crate::data_model::definition::ImportHookDef>,
+    entry: &Value,
+) -> String {
     use crate::kernel::kernel_command;
     let Some(id) = entry["record_id"].as_str() else {
         return "skipped: the record is not known".into();
@@ -452,11 +460,19 @@ async fn undo_row(host: &crate::kernel::PluginHostContext, model: &str, entry: &
         return "skipped: the record is already gone".into();
     };
     let after = entry["after"].as_object().cloned().unwrap_or_default();
-    if after.iter().any(|(field, value)| current.get(field).is_none_or(|now| !same(now, value))) {
+    // A column the plugin's import function took is not on the record to compare (`ModelDef::import`).
+    let changed = |field: &String, value: &Value| match current.get(field) {
+        None => hook.is_none(),
+        Some(now) => !same(now, value),
+    };
+    if after.iter().any(|(field, value)| changed(field, value)) {
         return "skipped: the record was changed after the import".into();
     }
     let result = if entry["action"].as_str() == Some("create") {
-        kernel_command(host, "db::delete", json!({ "model": model, "id": id })).await
+        match hook.and_then(|h| h.undo.as_deref()) {
+            Some(function) => crate::kernel::host::plugin_call::call_own(host, function, json!({ "model": model, "id": id })).await,
+            None => kernel_command(host, "db::delete", json!({ "model": model, "id": id })).await,
+        }
     } else {
         let before = entry["before"].as_object().cloned().unwrap_or_default();
         kernel_command(host, "db::update", json!({ "model": model, "id": id, "data": before })).await

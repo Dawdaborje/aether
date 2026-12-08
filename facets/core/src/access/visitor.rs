@@ -10,7 +10,7 @@ use axum_extra::extract::cookie::{Cookie, SameSite};
 use rand::RngExt;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::Client,
+    engine::any::Any as Client,
     types::{RecordId, SurrealValue, ToSql},
 };
 

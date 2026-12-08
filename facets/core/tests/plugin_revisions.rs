@@ -14,7 +14,7 @@ use aether_core::plugin_manager::revisions::{INDEX_FILE, read_index};
 use aether_core::plugin_manager::runtime::PluginRuntime;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -22,6 +22,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct World {
     db: Surreal<Client>,
+    databases: aether_core::databases::Databases,
     namespace: String,
     app_dir: PathBuf,
     package: PathBuf,
@@ -37,7 +38,7 @@ impl World {
             return Ok(None);
         };
         let db = Surreal::<Client>::init();
-        db.connect::<Ws>(address).await?;
+        db.connect(format!("ws://{address}")).await?;
         db.signin(Root {
             username: "root".into(),
             password: "root".into(),
@@ -47,12 +48,14 @@ impl World {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
         let namespace = format!("aether_revisions_{suffix}");
-        aether_orm::migrate_core(&db, &namespace, "core").await?;
+        aether_orm::migrate_core(&db, &format!("{namespace}core"), "main").await?;
         let directory = tempfile::tempdir()?;
         let app_dir = directory.path().join("app");
         let package = directory.path().join("notes_pkg");
+        let databases = aether_core::databases::Databases::new(db.clone(), &namespace);
         let world = Self {
             db,
+            databases,
             namespace,
             app_dir,
             package,
@@ -90,9 +93,7 @@ impl World {
         &self,
     ) -> Result<aether_core::plugin_manager::catalog::LoadedPlugin, CatalogError> {
         load_plugin(
-            &self.db,
-            &self.namespace,
-            "core",
+            &self.databases.platform().await?,
             &self.app_dir,
             &self.package,
         )
@@ -132,9 +133,8 @@ impl World {
     }
 
     async fn organization(&self, name: &str) -> TestResult {
-        aether_orm::migrate_org(&self.db, &self.namespace, name).await?;
-        self.db.use_ns(&self.namespace).await?;
-        self.db.use_db("core").await?;
+        aether_orm::migrate_org(&self.db, &format!("{}{name}", self.namespace), "core").await?;
+        self.db.use_ns(format!("{}core", self.namespace)).use_db("main").await?;
         self.db
             .query("CREATE org_databases SET db_name = $name;")
             .bind(("name", name.to_string()))
@@ -239,9 +239,7 @@ async fn organizations_pin_a_version_and_upgrade_to_a_newer_one() -> TestResult 
 
     // Installing by name takes the newest; naming a version takes that one.
     let report = install_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "acme",
         &["notes@0.1.0".parse::<PluginSpec>()?],
     )
@@ -263,7 +261,7 @@ async fn organizations_pin_a_version_and_upgrade_to_a_newer_one() -> TestResult 
         },
     )?;
     let core = world.db.clone();
-    core.use_ns(&world.namespace).use_db("core").await?;
+    core.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     for version in [&v1.version, &v2.version] {
         let loaded = runtime.ensure_loaded(&core, "notes", version).await?;
         assert_eq!(loaded.manifest.plugin.name, "notes");
@@ -272,9 +270,7 @@ async fn organizations_pin_a_version_and_upgrade_to_a_newer_one() -> TestResult 
 
     // Upgrade moves the organization's pin; a second upgrade has nothing to do.
     let upgraded = upgrade_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "acme",
         &["notes".parse::<PluginSpec>()?],
     )
@@ -284,9 +280,7 @@ async fn organizations_pin_a_version_and_upgrade_to_a_newer_one() -> TestResult 
         [("notes".to_string(), "0.1.0".to_string(), v2.version.clone())]
     );
     let again = upgrade_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "acme",
         &["notes".parse::<PluginSpec>()?],
     )
@@ -299,9 +293,7 @@ async fn organizations_pin_a_version_and_upgrade_to_a_newer_one() -> TestResult 
 
     // Rolling back is just naming the older version.
     let back = upgrade_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "acme",
         &["notes@0.1.0".parse::<PluginSpec>()?],
     )
@@ -311,9 +303,7 @@ async fn organizations_pin_a_version_and_upgrade_to_a_newer_one() -> TestResult 
     // A plugin the organization never installed cannot be upgraded.
     world.organization("empty").await?;
     let missing = upgrade_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "empty",
         &["notes".parse::<PluginSpec>()?],
     )
@@ -372,9 +362,7 @@ async fn an_edited_model_is_a_new_version_that_stores_only_the_model_file() -> T
     let first = world.load().await?;
     let first_folder = first.revision.clone().ok_or("no revision")?;
     install_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "acme",
         &["notes".parse::<PluginSpec>()?],
     )
@@ -390,7 +378,7 @@ async fn an_edited_model_is_a_new_version_that_stores_only_the_model_file() -> T
     aether_core::data_model::sync_ids(&mut model);
 
     let core = world.db.clone();
-    core.use_ns(&world.namespace).use_db("core").await?;
+    core.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     let published = publish_models(
         &core,
@@ -441,9 +429,7 @@ async fn an_edited_model_is_a_new_version_that_stores_only_the_model_file() -> T
 
     // Upgrading the organization adds the new column and changes no record.
     let report = upgrade_plugins(
-        &world.db,
-        &world.namespace,
-        "core",
+        &world.databases,
         "acme",
         &["notes".parse::<PluginSpec>()?],
     )

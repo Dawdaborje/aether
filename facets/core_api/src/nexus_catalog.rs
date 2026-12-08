@@ -71,6 +71,14 @@ fn entry(artifact: &Artifact) -> Option<Entry> {
     Some(Entry { id, title: json!({ "key": title["key"], "default": title["default"] }), route, revision: text("revision").filter(|r| !r.is_empty())?, requires })
 }
 
+/// Does the page's `roles` let this person see it? The one role `everyone` opens a page to every member of the
+/// organization, for pages whose operations decide for themselves what a person gets (an employee's own leave: someone who
+/// is not an employee gets an empty list). Anything else is a plugin role, as on the web.
+fn may_see(user_roles: &[String], page: &Value, plugin: &str, org_roles: &[String]) -> bool {
+    let roles = roles_of(page);
+    roles == ["everyone"] || allows_in_plugin(user_roles, &roles, plugin, org_roles)
+}
+
 fn roles_of(page: &Value) -> Vec<String> {
     page.get("roles")
         .and_then(Value::as_array)
@@ -99,7 +107,7 @@ pub fn build(plugins: &[Plugin], workspaces: &[Workspace], artifacts: &[Artifact
             log::warn!("nexus catalog: a compiled page of `{}` is not valid and was skipped", artifact.plugin);
             continue;
         };
-        if !allows_in_plugin(user_roles, &roles_of(&artifact.page), &artifact.plugin, org_roles) {
+        if !may_see(user_roles, &artifact.page, &artifact.plugin, org_roles) {
             continue;
         }
         let missing: Vec<&String> = page.requires.iter().filter(|w| !WIDGETS_V1.contains(&w.as_str())).collect();
@@ -146,7 +154,7 @@ pub fn build(plugins: &[Plugin], workspaces: &[Workspace], artifacts: &[Artifact
 pub fn open<'a>(artifacts: &'a [Artifact], id: &str, user_roles: &[String], org_roles: &[String]) -> Option<&'a Artifact> {
     artifacts.iter().find(|artifact| {
         entry(artifact).is_some_and(|page| page.id == id && page.requires.iter().all(|w| WIDGETS_V1.contains(&w.as_str())))
-            && allows_in_plugin(user_roles, &roles_of(&artifact.page), &artifact.plugin, org_roles)
+            && may_see(user_roles, &artifact.page, &artifact.plugin, org_roles)
     })
 }
 
@@ -232,6 +240,15 @@ mod tests {
         let roles = own(&["crm.user"]);
         let catalog = build(&plugins, &[], &[page("crm", "crm.leads", "Leads", &[], &["list"])], &roles, &roles);
         assert_eq!(catalog["groups"][0]["label"], "Erp Sales");
+    }
+
+    #[test]
+    fn a_page_for_everyone_opens_without_any_role_and_nothing_else_does() {
+        let artifacts = [page("hr", "hr.me", "Me", &["everyone"], &["list"]), page("hr", "hr.admin", "Admin", &["hr.boss"], &["list"]), page("hr", "hr.plain", "Plain", &[], &["list"])];
+        let org = own(&[]);
+        let opens = |id: &str| open(&artifacts, id, &own(&[]), &org).is_some();
+        assert!(opens("hr.me"), "`everyone` needs no role");
+        assert!(!opens("hr.admin") && !opens("hr.plain"), "a plugin role, or none, still needs one of the plugin's roles");
     }
 
     #[test]

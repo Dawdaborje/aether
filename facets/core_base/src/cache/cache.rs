@@ -452,8 +452,12 @@ impl Cache {
     /// the organization-wide one. A missing counter is created from the clock, so a counter that
     /// was evicted can never repeat a value an old entry was stamped with.
     pub fn table_gen(&self, org: &str, table: &str) -> u64 {
-        self.gen_value(org, &format!("stamp:{table}"))
-            .max(self.gen_value(org, "stamp:*"))
+        let own = self.gen_value(org, &format!("stamp:{table}")).max(self.gen_value(org, "stamp:*"));
+        // `<organization>#<key>`: a table kept in one company's database, which an organization-wide bump also stales.
+        match org.split_once('#') {
+            Some((organization, _)) => own.max(self.gen_value(organization, "stamp:*")),
+            None => own,
+        }
     }
 
     /// A write happened to `table`: every entry stamped with an older generation is stale.

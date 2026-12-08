@@ -969,14 +969,6 @@ pub(crate) async fn resolve_with(
             version: row.version,
         })
         .collect();
-    // Plugins the company the person works in does not have are not served.
-    let left_out = crate::plugin_manager::api::scope_hidden(
-        state,
-        identity,
-        &installed.iter().map(|row| (row.plugin_name.clone(), row.version.clone())).collect::<Vec<_>>(),
-    )
-    .await;
-    let installed: Vec<InstalledRow> = installed.into_iter().filter(|row| !left_out.contains(&row.plugin_name)).collect();
 
     let core = state
         .core()

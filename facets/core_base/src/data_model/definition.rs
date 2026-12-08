@@ -498,6 +498,68 @@ pub struct ModelDef {
     /// Uniqueness among the records that match a filter ("one preferred supplier per item").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unique_when: Vec<UniqueWhenDef>,
+    /// Whether people may import files into this model from its lists, and how. `{}` lets the
+    /// importer write records itself (the model's checks and rules apply); `{ "function": ... }`
+    /// sends each row through a function of the plugin. Absent: no Import screen for this model
+    /// (a plugin may still run `import::start` itself).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportHookDef>,
+}
+
+/// How a model takes imported rows (`"import": {}` or `"import": { "function": "import_employee", ... }`).
+///
+/// With a function, it is called once per row, as the person importing, with
+/// `{ "model", "row", "data", "existing", "dry_run" }`: `data` holds the row's values by field name
+/// (links already found, defaults filled in, plus the `fields` below), `existing` the record the
+/// mapping's `key` matched, or null. It creates or updates whatever it needs and answers the
+/// model's record (with its `id`), or null for a matched record when nothing changed. In a dry run every write it makes is taken back, events and
+/// notifications are not sent, and anything else with an effect outside the database is refused.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportHookDef {
+    /// The plugin function that takes one row. Absent: the importer creates and updates records itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function: Option<String>,
+    /// Columns the function takes that are not fields of the model (a person's `first_name` on an
+    /// employee, say). Written like model fields; they are offered when mapping a file and sent in
+    /// `data`, never stored on the model by the kernel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldDef>,
+    /// Required fields of the model the function fills itself (a number it allocates, a record it
+    /// creates first), so a file need not give them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fills: Vec<String>,
+    /// The function that takes back a record the import created, with `{ "model", "id" }`, when
+    /// the import is undone. Absent means the record is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<String>,
+}
+
+/// The fields a file is mapped onto: the model's own, then the import hook's columns. A field the
+/// hook `fills` is not required of the file.
+pub fn import_fields<'a>(own: impl Iterator<Item = &'a FieldDef>, hook: Option<&ImportHookDef>) -> Vec<FieldDef> {
+    let mut fields: Vec<FieldDef> = own.cloned().collect();
+    if let Some(hook) = hook {
+        for field in &mut fields {
+            if hook.fills.contains(&field.name) {
+                field.required = false;
+            }
+        }
+        for field in &hook.fields {
+            if !fields.iter().any(|f| f.name == field.name) {
+                fields.push(field.clone());
+            }
+        }
+    }
+    fields
+}
+
+impl ModelDef {
+    /// The model as the importer maps a file onto it (see [`import_fields`]).
+    pub fn for_import(&self) -> ModelDef {
+        ModelDef { fields: import_fields(self.fields.iter(), self.import.as_ref()), ..self.clone() }
+    }
 }
 
 /// The field names a `title_template` uses, in order: `{first} {last}` → `first`, `last`.
@@ -867,6 +929,29 @@ impl ModelDef {
                     problems.push(format!(
                         "{model}: the view names `{name}`, which is not a field"
                     ));
+                }
+            }
+        }
+        if let Some(hook) = &self.import {
+            if hook.function.is_none() && (!hook.fields.is_empty() || !hook.fills.is_empty() || hook.undo.is_some()) {
+                problems.push(format!("{model}: `import` has columns, `fills` or `undo` but no `function` to take them"));
+            }
+            for function in hook.function.iter().chain(hook.undo.iter()) {
+                if !is_name(function) {
+                    problems.push(format!("{model}: `import` names the function `{function}`, which is not a function name"));
+                }
+            }
+            for name in &hook.fills {
+                if !self.fields.iter().any(|own| &own.name == name) {
+                    problems.push(format!("{model}: `import.fills` names `{name}`, which is not a field"));
+                }
+            }
+            for field in &hook.fields {
+                if !is_name(&field.name) {
+                    problems.push(format!("{model}: the import column `{}` must be lowercase letters, digits and `_`", field.name));
+                }
+                if self.fields.iter().any(|own| own.name == field.name) {
+                    problems.push(format!("{model}: the import column `{}` is already a field of the model", field.name));
                 }
             }
         }
@@ -1526,6 +1611,38 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_import_hook_adds_its_columns_and_decides_what_is_required() {
+        let model: ModelDef = serde_json::from_value(json!({
+            "name": "employee",
+            "fields": [
+                { "id": "fld_a", "name": "party", "type": "link", "target": "party", "required": true },
+                { "id": "fld_b", "name": "work_email", "type": "string" }
+            ],
+            "import": {
+                "function": "import_employee",
+                "undo": "undo_import_employee",
+                "fills": ["party"],
+                "fields": [
+                    { "name": "first_name", "type": "string", "required": true },
+                    { "name": "work_email", "type": "string", "required": true }
+                ]
+            }
+        }))
+        .expect("a model with an import hook parses");
+        let mapped = model.for_import();
+        let names: Vec<_> = mapped.fields.iter().map(|f| (f.name.as_str(), f.required)).collect();
+        // The plugin fills `party` itself; a hook column cannot replace a field of the model.
+        assert_eq!(names, vec![("party", false), ("work_email", false), ("first_name", true)]);
+        let unfilled: ModelDef = serde_json::from_value(json!({ "name": "n", "fields": [{ "id": "fld_c", "name": "t", "type": "string", "required": true }], "import": { "function": "f" } })).unwrap();
+        assert!(unfilled.for_import().fields[0].required, "what the hook does not fill stays required");
+        let plain: ModelDef = serde_json::from_value(json!({ "name": "n", "fields": [{ "id": "fld_c", "name": "t", "type": "string", "required": true }], "import": {} })).unwrap();
+        assert!(plain.import.as_ref().is_some_and(|h| h.function.is_none()), "`{{}}` is a plain import");
+        assert!(plain.for_import().fields[0].required, "without a hook nothing changes");
+        let wrong = serde_json::from_value::<ModelDef>(json!({ "name": "n", "fields": [], "import": { "function": "f", "fn": "g" } }));
+        assert!(wrong.is_err(), "a misspelt hook key is refused");
+    }
 
     pub fn note() -> ModelDef {
         let mut model: ModelDef = serde_json::from_value(json!({

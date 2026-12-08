@@ -10,7 +10,7 @@ use aether_core::notifications::NotificationHub;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -24,7 +24,7 @@ async fn connect() -> Result<Option<Surreal<Client>>, Box<dyn std::error::Error>
         return Ok(None);
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root {
         username: "root".into(),
         password: "root".into(),
@@ -365,12 +365,13 @@ async fn the_retention_purge_cuts_a_chain_at_a_checkpoint_and_the_rest_by_date()
     let Some(db) = connect().await? else {
         return Ok(());
     };
-    let org = fresh_org(&db, "retention").await?;
-    // The purge finds organizations in the core database's registry.
-    let core = format!("core_{org}");
-    db.use_ns(NAMESPACE).use_db(&core).await?;
+    // The purge finds organizations in the platform's registry; each is a namespace of its own.
+    let prefix = format!("ret_{}_", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
+    let org = "retention".to_string();
+    aether_orm::migrate_org(&db, &format!("{prefix}{org}"), "core").await?;
+    db.use_ns(format!("{prefix}core")).use_db("main").await?;
     db.query("CREATE org_databases SET db_name = $org;").bind(("org", org.clone())).await?.check()?;
-    db.use_ns(NAMESPACE).use_db(&org).await?;
+    db.use_ns(format!("{prefix}{org}")).use_db("core").await?;
 
     rows(&db, 4).await?; // data_access: sealed, with a checkpoint
     seal(&db, &org, Chain::DataAccess, &key(), &SealOptions { checkpoint_rows: 4, ..quick() }).await?;
@@ -378,10 +379,10 @@ async fn the_retention_purge_cuts_a_chain_at_a_checkpoint_and_the_rest_by_date()
     db.query("CREATE plugin_calls SET request_id = 'a', actor_type = 'user', plugin = 'p', function_name = 'f', status = 200; CREATE plugin_calls SET request_id = 'b', actor_type = 'user', plugin = 'p', function_name = 'f', status = 200;").await?.check()?; // never sealed: no chain yet
     db.query("UPDATE data_access SET date_created = time::now() - 60d WHERE chain_seq != NONE; UPDATE data_access SET date_created = time::now() - 60d WHERE chain_seq = NONE; UPDATE plugin_calls SET date_created = time::now() - 60d WHERE request_id = 'a';").await?.check()?;
 
-    let report = aether_core::access::audit::purge_expired(&db, NAMESPACE, &core, 30).await?;
+    let report = aether_core::access::audit::purge_expired(&aether_core::databases::Databases::new(db.clone(), prefix.clone()), 30).await?;
     assert_eq!(report.data_access, 4, "the sealed prefix, cut at its checkpoint; the unsealed rows stay");
     assert_eq!(report.plugin_calls, 1, "no chain here: removed by date");
-    db.use_ns(NAMESPACE).use_db(&org).await?;
+    db.use_ns(format!("{prefix}{org}")).use_db("core").await?;
     let h = head(&db, Chain::DataAccess).await?;
     assert_eq!((h.base_seq, h.seq), (4, 4));
     let sound = verify(&db, Chain::DataAccess, None).await?;

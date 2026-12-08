@@ -46,8 +46,9 @@ These pages document the kernel and the platform features plugins build on. What
 | [System health](system_health.md) | The desk page and API that show whether the database, scheduler, plugin runtime and cache are working |
 | [Caching layer](cache.md) | Plugin-facing `cache::*`, Moka / Redis backends |
 | [Logging](logging.md) | Process log level, stderr vs `[logging]` file under `app_dir`, CLI overrides |
-| [Gaps roadmap](gaps_roadmap.md) | Index and build order of the proposals below (proposal) |
+| [Gaps roadmap](gaps_roadmap.md) | Index of the gaps, what is built of each, and the build order of the rest |
 | [Build plan](build_plan.md) | The order in which the unbuilt proposals and gaps are implemented (proposal) |
+| [Data isolation](data_isolation.md) | Who a plugin's records belong to (organization, a company, one person, every organization), where each is stored and how calls, jobs and caches keep them apart |
 | [History](history.md) | Record versions, point-in-time reads, undo, restore, redaction, retention |
 | [Uninstalling plugins](uninstall.md) | Uninstall keeping data, orphaned data, purge with backup, `on_uninstall` |
 | [Audit chain](audit_chain.md) | Hash-chained, signed, verifiable audit trail |
@@ -59,7 +60,8 @@ These pages document the kernel and the platform features plugins build on. What
 | [Sharing](sharing.md) | Share a record with a person or link, with expiry (proposal) |
 | [Automation](automation.md) | Rules that act, assignment, repeats, approvals (proposal) |
 | [Verification](verification.md) | Static checks, previews on a copy, upgrade pre-flight (proposal) |
-| [Print](print.md) | Print templates and PDF (proposal) |
+| [Document generation](document_generation.md) | One facet that renders Typst and Word templates to PDF and DOCX; HTML and CSS later (proposal) |
+| [Print](print.md) | Print buttons, batches, archiving and organization templates (proposal) |
 | [Views and reports](views_reports.md) | Pivot, graph, gantt, map, tree; saved reports (proposal) |
 | [Customization](customization.md) | Theme edits and saved views (built), per-organization overlays and sandboxed hooks (partly built) |
 | [Federation](federation.md) | Signed, consented exchange between organizations (proposal) |

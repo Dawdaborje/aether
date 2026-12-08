@@ -53,7 +53,7 @@ pub async fn user_organizations(
     databases: &Databases,
     session: &ValidSession,
 ) -> Result<Vec<OrgChoice>, surrealdb::Error> {
-    let core = databases.core().await?;
+    let core = databases.platform().await?;
     if session.user.is_super_user {
         let mut response = core
             .query("SELECT name, db_name, logo_file FROM organizations WHERE disabled_at = NONE ORDER BY name;")

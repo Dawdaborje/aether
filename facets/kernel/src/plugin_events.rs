@@ -21,7 +21,7 @@
 
 use serde::Deserialize;
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 
 use crate::{
     kernel::host::context::PluginHostContext,
@@ -261,6 +261,8 @@ pub async fn dispatch(
             .check()?;
         response.take(0)?
     };
+    // Handlers run in the company the event was raised in, even if the person has switched since.
+    let stamp = crate::kernel::host::scheduling::scope_stamp(ctx).await;
     let mut queued = 0;
     for subscriber in subscribers
         .into_iter()
@@ -279,6 +281,7 @@ pub async fn dispatch(
         job.max_attempts = subscriber.max_attempts;
         job.enqueued_by = Some("system:events".into());
         job.request_id = Some(ctx.audit.request_id.clone());
+        job.scope = stamp.clone();
         match queue::enqueue(&ctx.db, job).await {
             Ok(_) => queued += 1,
             Err(error) => log::warn!(

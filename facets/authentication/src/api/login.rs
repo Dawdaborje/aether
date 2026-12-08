@@ -1,9 +1,9 @@
 use aether_core::access::organizations::membership_db_names;
 use aether_core::access::visitor::record_id_string;
-use aether_core::application::settings::get_setting;
+use aether_core::application::settings::{get_org_setting, get_setting};
 use aether_core::state::AppState;
 use aether_core::tenancy::{OrgRef, resolve_org_slug};
-use aether_orm::{authenticate_local, create_session};
+use aether_orm::authenticate_local;
 use axum::{
     Json,
     extract::State,
@@ -14,7 +14,8 @@ use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 
 use crate::csrf::{cookies_secure, rotate_csrf_cookie};
-use crate::session_cookie::set_session_cookie;
+use crate::session_cookie::{set_challenge_cookie, set_session_cookie};
+use crate::sign_in::{SignIn, finish_sign_in};
 
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
@@ -32,7 +33,19 @@ pub async fn login(
     let org = org_from_headers(&state.config, &headers, None);
 
     // Ensure local method is enabled.
-    if let Ok(Some(methods)) = get_setting(&state, "auth.enabled_methods", org.as_ref()).await {
+    let methods = match &org {
+        Some(org) => get_org_setting(&state, org, "auth.enabled_methods").await,
+        None => get_setting(&state, "auth.enabled_methods").await,
+    };
+    // Which methods are on is a security decision: unreadable refuses rather than allows.
+    let methods = methods.map_err(|err| {
+        log::error!("login: enabled methods: {err}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "could not read sign-in settings" })),
+        )
+    })?;
+    if let Some(methods) = methods {
         let enabled = methods_as_strings(&methods.value);
         if !enabled.iter().any(|m| m == "local") {
             return Err((
@@ -98,7 +111,8 @@ pub async fn login(
             Err(error) => log::warn!("login memberships for `{}`: {error}", body.username),
         }
     }
-    let session = create_session(&core, user.id.clone(), "local", org_db, aether_orm::SESSION_IDLE_HOURS)
+    let secure = cookies_secure(&state);
+    let session = match finish_sign_in(&state, &core, user.id.clone(), org_db, "local", None, &headers)
         .await
         .map_err(|err| {
             log::error!("create session: {err}");
@@ -106,7 +120,12 @@ pub async fn login(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": "failed to create session" })),
             )
-        })?;
+        })? {
+        SignIn::Session(session) => session,
+        SignIn::Challenge { raw_token, need } => {
+            return Ok((set_challenge_cookie(jar, &raw_token, secure), Json(json!({ "mfa": need }))));
+        }
+    };
     aether_core::session_cache::warm_created(&state.cache, &session, &user);
 
     log::info!(
@@ -114,7 +133,6 @@ pub async fn login(
         body.username,
         org_db_for_log(&session.record.org_database_id)
     );
-    let secure = cookies_secure(&state);
     let jar = set_session_cookie(jar, &session.raw_token, secure);
     let jar = rotate_csrf_cookie(jar, secure);
 

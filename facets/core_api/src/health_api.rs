@@ -39,7 +39,7 @@ const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// 200 when the core database answers a trivial query, 503 when it fails or is slower than [`PROBE_TIMEOUT`].
 async fn probe(State(state): State<AppState>) -> Response {
     let answered = tokio::time::timeout(PROBE_TIMEOUT, async {
-        let core = state.databases().core().await.ok()?;
+        let core = state.databases().platform().await.ok()?;
         core.query("RETURN 1;").await.and_then(|r| r.check()).ok()
     })
     .await;
@@ -240,7 +240,7 @@ async fn health(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let started = Instant::now();
     let mut database_error = None;
     let mut nodes_alive = Vec::new();
-    match state.databases().core().await {
+    match state.databases().platform().await {
         Ok(core) => {
             match core.query("RETURN 1;").await.and_then(|r| r.check()) {
                 Ok(_) => {}

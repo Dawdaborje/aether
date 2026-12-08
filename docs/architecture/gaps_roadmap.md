@@ -2,12 +2,12 @@
 title: "Closing the framework gaps: roadmap"
 description: "This page is the index of the design proposals below. Each linked page marks its open choices Decide; the last section here collects the cross-cutting ones."
 section: architecture
-status: proposal
+status: stable
 order: 190
 ---
-# Closing the framework gaps: roadmap (proposal)
+# Closing the framework gaps: roadmap
 
-**Status: index. Five of the fourteen are built or mostly built (History, Audit chain, API and webhooks, Import and
+**Status: index. Five of the fifteen are built or mostly built (History, Audit chain, API and webhooks, Import and
 export, Inbound mail); Customization is partly built; the rest are proposals with no code.** This page is the index of the design proposals below. Each linked page
 marks its open choices *Decide*; the last section here collects the cross-cutting ones.
 
@@ -49,13 +49,14 @@ the anchors of the [audit chain](audit_chain.md), and later offline sync. It is 
 | [Audit chain](audit_chain.md) | tamper-evident audit, `--audit-verify` | built (the key in a KMS not) |
 | [API and webhooks](api_and_webhooks.md) | API tokens, record REST + OpenAPI, outbound and inbound webhooks | built (`webhooks::*` commands and a per-token IP allow-list not) |
 | [Import and export](import_export.md) | CSV/XLSX importer with dry run, exports (built) | built (`aether import` CLI, locale export not) |
-| [Inbound mail](inbound_mail.md) | email into records | mostly built (`mail::reply`, `mail::unmatched` not) |
-| [Auth hardening](auth_hardening.md) | TOTP, passkeys, SAML, per-organization sign-in policy | proposal, no code |
+| [Inbound mail](inbound_mail.md) | email into records | mostly built (`mail::routes`, `mail::assign` and a personal-mailbox bridge not) |
+| [Auth hardening](auth_hardening.md) | TOTP, passkeys, SAML, per-organization sign-in policy | partly built (TOTP, recovery codes, second factor at every sign-in; passkeys, `required_for_roles`, trusted devices, step-up for other sensitive actions, SAML, SCIM not) |
 | [Field encryption](field_encryption.md) | per-field encryption with customer-held keys | proposal, no code |
 | [Sharing](sharing.md) | share a record with a person or a link, with expiry | proposal, no code |
-| [Automation](automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals | proposal, no code |
+| [Automation](automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals | proposal, decisions agreed, no code |
 | [Verification](verification.md) | static checks, previews, upgrade pre-flight | proposal, no code |
-| [Print](print.md) | print templates and PDF | proposal, no code |
+| [Document generation](document_generation.md) | one facet that renders templates to PDF and DOCX (Typst and Word first, HTML and CSS later) | proposal, no code |
+| [Print](print.md) | print buttons, batches, archiving and organization templates, on top of Document generation | proposal, no code |
 | [Views and reports](views_reports.md) | pivot, graph, gantt, map, tree; saved reports | proposal; `tree` and `pivot` still show as a list, no `gantt`, `graph`, `map` or saved reports |
 | [Customization](customization.md) | per-organization fields, layouts and hooks | partly built (theme edits, saved views, overlays) |
 | [Federation](federation.md) | signed, consented exchange between organizations | proposal, no code |
@@ -68,7 +69,7 @@ The order for what is still unbuilt, with sizes and exit tests, is in the [Build
 2. **Integration edge**: API and webhooks, Import and export, Inbound mail.
 3. **Trust**: Auth hardening, Field encryption, Sharing.
 4. **Logic**: Automation, Verification.
-5. **Output**: Print, Views and reports, Customization.
+5. **Output**: Document generation, then Print; Views and reports, Customization.
 6. **Reach**: Federation, then offline sync.
 
 Why this order: 2 to 6 each need either the version store (undo, previews, restore of an import) or the job

@@ -3,7 +3,7 @@
 use aether_orm::{MigrationSet, SchemaStatus, core_schema_status, migrate_core, migration_report};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -17,7 +17,7 @@ async fn reports_uninitialized_pending_and_current() -> Result<(), Box<dyn std::
         return Ok(());
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root {
         username: "root".into(),
         password: "root".into(),

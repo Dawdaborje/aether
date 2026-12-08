@@ -71,6 +71,47 @@ pub(super) fn link_checks(
     }
 }
 
+/// [`link_checks`] for a model kept per company, whose links may point at records in the organization's database (a
+/// party, the company itself): a `record::exists` inside the company's database would never find those. The target is
+/// looked for in the model's own database first, then in the organization's. Checked before the write, not in its
+/// transaction.
+pub(super) async fn check_links_across(
+    schema: &ModelSchema,
+    values: &Map<String, JsonValue>,
+    places: &[crate::databases::Db],
+) -> Result<(), super::HostError> {
+    for link in &schema.links {
+        let Some(target) = values.get(&link.column).and_then(JsonValue::as_str) else {
+            continue;
+        };
+        let key = strip_table_prefix(target, &link.table).to_string();
+        let mut found = false;
+        for (index, db) in places.iter().enumerate() {
+            if places[..index].iter().any(|seen| std::sync::Arc::ptr_eq(seen, db)) {
+                continue;
+            }
+            let mut response = db
+                .query("RETURN record::exists(type::record($t, $k));")
+                .bind(("t", link.table.clone()))
+                .bind(("k", key.clone()))
+                .await
+                .and_then(|response| response.check())
+                .map_err(|error| super::HostError::Message(error.to_string()))?;
+            found = response.take::<Option<bool>>(0).ok().flatten().unwrap_or(false);
+            if found {
+                break;
+            }
+        }
+        if !found {
+            return Err(super::HostError::Message(format!(
+                "aether: the record `{}` points to does not exist",
+                link.field
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// What a create must also do for its hierarchy links: check the parent exists and add the edge.
 pub(super) fn create_extra(
     schema: &ModelSchema,

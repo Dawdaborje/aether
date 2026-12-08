@@ -262,8 +262,15 @@ mod tests {
             cache.table_gen("acme", "deal")
         );
         let before = cache.table_gen("acme", "deal");
+        let company = cache.table_gen("acme#a", "deal");
         cache.bump_org_gen("acme");
         assert!(cache.table_gen("acme", "deal") > before);
+        // A company's tables are stale too after an organization-wide bump; a write in one company leaves another's alone.
+        assert!(cache.table_gen("acme#a", "deal") > company);
+        let (a_gen, b_gen) = (cache.table_gen("acme#a", "deal"), cache.table_gen("acme#b", "deal"));
+        cache.bump_table_gen("acme#a", "deal");
+        assert!(cache.table_gen("acme#a", "deal") > a_gen);
+        assert_eq!(cache.table_gen("acme#b", "deal"), b_gen);
         // An evicted counter restarts from the clock, never from a value an old entry holds.
         cache
             .kernel_org_invalidate("acme", "stamp:contact")

@@ -17,7 +17,7 @@ use aether_core::{
     },
     state::AppState,
 };
-use surrealdb::{Surreal, engine::remote::ws::Client as SurrealClient};
+use surrealdb::{Surreal, engine::any::Any as SurrealClient};
 use tokio::sync::watch;
 
 /// The address other machines should use to reach a control API bound to `bind`.
@@ -33,16 +33,10 @@ pub async fn run_scheduler(
     db_conn: &'static Surreal<SurrealClient>,
     bind: Option<&str>,
 ) -> Result<(), Box<dyn Error + Send + Sync + 'static>> {
-    let namespace = config
-        .database
-        .as_ref()
-        .map(|d| d.namespace.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "aether".into());
     let scheduler = config.scheduler.clone();
     let bind = bind.map_or_else(|| scheduler.bind.clone(), str::to_string);
 
-    let state = AppState::new(db_conn.clone(), config, namespace, "core", None).await?;
+    let state = AppState::new(db_conn.clone(), config, None).await?;
     aether_core_api::overlays_api::install(&state);
     let core = state.core().await?;
     state.plugin_runtime.load_catalog(&core).await?;

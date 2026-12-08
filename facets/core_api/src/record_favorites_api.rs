@@ -46,7 +46,7 @@ async fn require_user(state: &Databases, headers: &HeaderMap) -> Result<String, 
     let Some(token) = token else {
         return Err(failure(StatusCode::UNAUTHORIZED, "not authenticated"));
     };
-    let core = state.core().await.map_err(|err| {
+    let core = state.platform().await.map_err(|err| {
         log::error!("record favorites auth: {err}");
         failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     })?;

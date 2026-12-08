@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 use thiserror::Error;
 
 use super::{

@@ -1,7 +1,7 @@
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::RecordId, types::SurrealValue};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -21,6 +21,8 @@ pub struct SessionRecord {
     pub org_database_id: Option<String>,
     /// Expiry as unix seconds, so a cached copy can be refused once it has passed.
     pub expires_unix: Option<i64>,
+    /// When a second factor was given at sign-in, as unix seconds; `None` when none was.
+    pub mfa_at_unix: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -69,6 +71,7 @@ pub async fn create_session(
     provider: &str,
     org_database_id: Option<String>,
     ttl_hours: i64,
+    mfa_verified: bool,
 ) -> Result<CreatedSession, SessionError> {
     let raw_token = generate_session_token();
     let token_hash = hash_token(&raw_token);
@@ -82,9 +85,11 @@ pub async fn create_session(
                 provider = $provider,
                 org_database_id = $org_database_id,
                 created_at = time::now(),
-                expires_at = time::now() + <duration>$ttl
+                expires_at = time::now() + <duration>$ttl,
+                mfa_at = IF $mfa THEN time::now() ELSE NONE END
             RETURN id, user, token_hash, provider, org_database_id,
-                   time::unix(expires_at) AS expires_unix;
+                   time::unix(expires_at) AS expires_unix,
+                   IF mfa_at != NONE THEN time::unix(mfa_at) END AS mfa_at_unix;
             "#,
         )
         .bind(("user", user_id))
@@ -92,6 +97,7 @@ pub async fn create_session(
         .bind(("provider", provider.to_string()))
         .bind(("org_database_id", org_database_id))
         .bind(("ttl", format!("{ttl_hours}h")))
+        .bind(("mfa", mfa_verified))
         .await?
         .check()?;
 
@@ -122,6 +128,9 @@ pub struct ValidSession {
     /// Unix seconds. A cached session past this moment is not honoured.
     #[serde(default)]
     pub expires_unix: Option<i64>,
+    /// Unix seconds when a second factor was given at sign-in. Default so older cached entries parse.
+    #[serde(default)]
+    pub mfa_at_unix: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -131,6 +140,7 @@ struct SessionLookupRow {
     provider: Option<String>,
     org_database_id: Option<String>,
     expires_unix: Option<i64>,
+    mfa_at_unix: Option<i64>,
     /// Login time. Sessions created before the cap existed have none; see the query.
     created_unix: Option<i64>,
 }
@@ -144,7 +154,8 @@ pub async fn find_session_by_token(
         .query(
             r#"
             SELECT id, user, provider, org_database_id, time::unix(expires_at) AS expires_unix,
-                   time::unix(created_at ?? (expires_at - 24h)) AS created_unix
+                   time::unix(created_at ?? (expires_at - 24h)) AS created_unix,
+                   IF mfa_at != NONE THEN time::unix(mfa_at) END AS mfa_at_unix
             FROM sessions
             WHERE token_hash = $token_hash
               AND revoked_at = NONE
@@ -206,6 +217,7 @@ pub async fn find_session_by_token(
         provider: session.provider,
         user,
         expires_unix,
+        mfa_at_unix: session.mfa_at_unix,
     }))
 }
 
@@ -265,6 +277,55 @@ pub async fn set_session_org(
         .await?
         .check()?;
     Ok(())
+}
+
+/// Stamp a session as having given a second factor now (the person just set one up in it).
+pub async fn set_session_mfa_now(db: &Surreal<Client>, session_id: &RecordId) -> Result<(), SessionError> {
+    db.query("UPDATE $target SET mfa_at = time::now();")
+        .bind(("target", session_id.clone()))
+        .await?
+        .check()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+    use surrealdb::opt::auth::Root;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// A migrated core database with one user, or `None` when `AETHER_TEST_DB` is not set.
+    async fn fresh_core() -> Result<Option<Surreal<Client>>, Box<dyn std::error::Error>> {
+        let Ok(address) = std::env::var("AETHER_TEST_DB") else {
+            eprintln!("AETHER_TEST_DB is not set; skipping");
+            return Ok(None);
+        };
+        let db = Surreal::<Client>::init();
+        db.connect(format!("ws://{address}")).await?;
+        db.signin(Root { username: "root".into(), password: "root".into() }).await?;
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.subsec_nanos();
+        let name = format!("core_{unique}");
+        crate::migrate_core(&db, "aether_sessions_test", &name).await?;
+        db.use_ns("aether_sessions_test").use_db(&name).await?;
+        db.query("CREATE users:ann SET username = 'ann', is_active = true;").await?.check()?;
+        Ok(Some(db))
+    }
+
+    #[tokio::test]
+    #[ignore = "needs AETHER_TEST_DB"]
+    async fn a_session_records_whether_a_factor_was_given() -> TestResult {
+        let Some(db) = fresh_core().await? else { return Ok(()) };
+        let ann = RecordId::new("users", "ann");
+
+        for mfa in [true, false] {
+            let created = create_session(&db, ann.clone(), "local", None, 1, mfa).await?;
+            assert_eq!(created.record.mfa_at_unix.is_some(), mfa);
+            let found = find_session_by_token(&db, &created.raw_token).await?.ok_or("session not found")?;
+            assert_eq!(found.mfa_at_unix, created.record.mfa_at_unix);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

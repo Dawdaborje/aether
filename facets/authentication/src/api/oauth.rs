@@ -2,14 +2,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use aether_auth_bridge::{AuthBridge, BridgeError};
-use aether_core::application::settings::get_setting;
+use aether_core::application::settings::{get_org_setting, get_setting};
 use aether_core::state::{AppState, Databases};
-use aether_orm::create_session;
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect},
+    response::{IntoResponse, Redirect, Response},
 };
 use axum_extra::extract::CookieJar;
 use serde::Deserialize;
@@ -22,7 +21,8 @@ use crate::csrf::{
     clear_oauth_state_cookie, cookies_secure, new_token, read_oauth_state, rotate_csrf_cookie,
     set_oauth_state_cookie, tokens_equal,
 };
-use crate::session_cookie::set_session_cookie;
+use crate::session_cookie::{set_challenge_cookie, set_session_cookie};
+use crate::sign_in::{SignIn, finish_sign_in};
 
 fn registry() -> &'static HashMap<&'static str, Arc<dyn AuthBridge>> {
     static REG: OnceLock<HashMap<&'static str, Arc<dyn AuthBridge>>> = OnceLock::new();
@@ -149,7 +149,7 @@ pub async fn oauth_callback(
     Query(query): Query<OAuthCallbackQuery>,
     jar: CookieJar,
     headers: HeaderMap,
-) -> Result<(CookieJar, Json<JsonValue>), (StatusCode, Json<JsonValue>)> {
+) -> Result<Response, (StatusCode, Json<JsonValue>)> {
     let secure = cookies_secure(&state);
 
     if let Some(err) = query.error {
@@ -225,8 +225,7 @@ pub async fn oauth_callback(
             .or_else(|| identity.email.clone())
             .unwrap_or_else(|| identity.provider_user_id.clone());
         if let Err(error) = aether_core::org_admin::assign_user_by_id(
-            &state.fresh_session(),
-            &state.namespace,
+            state.databases(),
             &aether_core::access::visitor::record_id_string(&user_id),
             &label,
             &state.config.tenancy.single_org_db_name,
@@ -238,19 +237,34 @@ pub async fn oauth_callback(
     }
 
     let org_db = org.as_ref().map(|o| o.db_name.clone());
-    let session = create_session(&core, user_id, &provider, org_db, aether_orm::SESSION_IDLE_HOURS)
-        .await
-        .map_err(|err| {
-            log::error!("oauth session: {err}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "failed to create session" })),
-            )
-        })?;
+    let signed_in = finish_sign_in(
+        &state,
+        &core,
+        user_id,
+        org_db,
+        &provider,
+        identity.raw_claims.as_ref(),
+        &headers,
+    )
+    .await
+    .map_err(|err| {
+        log::error!("oauth session: {err}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "failed to create session" })),
+        )
+    })?;
+    let jar = clear_oauth_state_cookie(jar, secure);
+    let session = match signed_in {
+        SignIn::Session(session) => session,
+        SignIn::Challenge { raw_token, .. } => {
+            let jar = set_challenge_cookie(jar, &raw_token, secure);
+            return Ok((jar, Redirect::to("/login/verify")).into_response());
+        }
+    };
     let _ = aether_core::session_cache::session_from_token(&state.cache, &core, &session.raw_token)
         .await;
 
-    let jar = clear_oauth_state_cookie(jar, secure);
     let jar = set_session_cookie(jar, &session.raw_token, secure);
     let jar = rotate_csrf_cookie(jar, secure);
 
@@ -260,7 +274,8 @@ pub async fn oauth_callback(
             "ok": true,
             "provider": provider,
         })),
-    ))
+    )
+        .into_response())
 }
 
 async fn ensure_method_enabled(
@@ -268,8 +283,11 @@ async fn ensure_method_enabled(
     provider: &str,
     org: Option<&aether_core::tenancy::OrgRef>,
 ) -> Result<(), (StatusCode, Json<JsonValue>)> {
-    let enabled = get_setting(state, "auth.enabled_methods", org)
-        .await
+    let enabled = match org {
+        Some(org) => get_org_setting(state, org, "auth.enabled_methods").await,
+        None => get_setting(state, "auth.enabled_methods").await,
+    };
+    let enabled = enabled
         .ok()
         .flatten()
         .map(|s| methods_as_strings(&s.value))
@@ -308,7 +326,7 @@ async fn upsert_oauth_user(
     provider_user_id: &str,
     identity: &aether_auth_bridge::ExternalIdentity,
 ) -> Result<(RecordId, bool), (StatusCode, Json<JsonValue>)> {
-    let core = state.core().await.map_err(|e| {
+    let core = state.platform().await.map_err(|e| {
         log::error!("oauth core database: {e}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,

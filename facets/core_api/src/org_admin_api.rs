@@ -312,14 +312,14 @@ fn map_org_error(error: OrganizationError) -> Response {
 /// Drop Mantle membership (and org roles) for a user identified by username or email.
 async fn bust_membership_warm(
     cache: &aether_core::cache::Cache,
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
-    namespace: &str,
+    databases: &Databases,
     org_db: &str,
     login: &str,
 ) {
-    let _ = db.use_ns(namespace).await;
-    let _ = db.use_db("core").await;
-    let Ok(response) = db
+    let Ok(core) = databases.platform().await else {
+        return;
+    };
+    let Ok(response) = core
         .query(
             "SELECT VALUE <string> id FROM users WHERE username = $login OR email = $login LIMIT 1;",
         )
@@ -356,7 +356,7 @@ async fn require_user(state: &Databases, headers: &HeaderMap) -> Result<ActorSes
     let Some(token) = token else {
         return Err(failure(StatusCode::UNAUTHORIZED, "not authenticated"));
     };
-    let core = state.core().await.map_err(|err| {
+    let core = state.platform().await.map_err(|err| {
         log::error!("user management auth core database: {err}");
         failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     })?;
@@ -396,11 +396,9 @@ async fn require_any_permission(
     permissions: &[&str],
 ) -> Result<ActorSession, Response> {
     let actor = require_user(databases, headers).await?;
-    let session = databases.fresh_session();
     for permission in permissions {
         match has_permission(
-            &session,
-            &databases.namespace(),
+            databases,
             db_name,
             &actor.user_id,
             permission,
@@ -422,11 +420,9 @@ async fn actor_permissions(
     actor: &ActorSession,
 ) -> Result<Vec<String>, Response> {
     let mut held = Vec::new();
-    let session = databases.fresh_session();
     for (key, _, _) in roles::permission::CATALOG {
         match has_permission(
-            &session,
-            &databases.namespace(),
+            databases,
             db_name,
             &actor.user_id,
             key,
@@ -445,8 +441,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err((status, response)) = require_session(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
-    match list_profiles(&session, &state.namespace).await {
+    match list_profiles(state.databases()).await {
         Ok(organizations) => Json(json!({ "organizations": organizations })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -460,8 +455,7 @@ async fn get_one(
     if let Err((status, response)) = require_session(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
-    match get_profile(&session, &state.namespace, &db).await {
+    match get_profile(state.databases(), &db).await {
         Ok(organization) => Json(json!({ "organization": organization })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -511,10 +505,8 @@ async fn update_one(
         None
     };
 
-    let session = state.fresh_session();
     match update_profile(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         OrganizationUpdate {
             name,
@@ -544,11 +536,9 @@ async fn upload_logo(
     if let Err((status, response)) = require_session(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
     let app_dir = AppDir::new(&state.config.app_dir);
     match set_logo(
-        &session,
-        &state.namespace,
+        state.databases(),
         &app_dir,
         &db,
         body.filename.trim(),
@@ -569,9 +559,8 @@ async fn clear_logo(
     if let Err((status, response)) = require_session(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
     let app_dir = AppDir::new(&state.config.app_dir);
-    match clear_org_logo(&session, &state.namespace, &app_dir, &db).await {
+    match clear_org_logo(state.databases(), &app_dir, &db).await {
         Ok(organization) => Json(json!({ "organization": organization })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -585,9 +574,8 @@ async fn get_logo(
     if let Err((status, response)) = require_active_user(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
     let app_dir = AppDir::new(&state.config.app_dir);
-    match read_logo(&session, &state.namespace, &app_dir, &db).await {
+    match read_logo(state.databases(), &app_dir, &db).await {
         Ok(Some((bytes, content_type))) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, content_type)
@@ -641,16 +629,14 @@ async fn create_platform_user(
             format!("The password must be {MIN_PASSWORD} to {MAX_PASSWORD} characters."),
         );
     }
-    let session = state.fresh_session();
     if let Err(error) =
-        create_user(&session, &state.namespace, username, email, &body.password).await
+        create_user(state.databases(), username, email, &body.password).await
     {
         return map_org_error(error);
     }
     // One organization: every account belongs to it from the start.
     if let Err(error) = assign_user(
-            &session,
-            &state.namespace,
+            state.databases(),
             username,
             &state.config.tenancy.single_org_db_name,
         )
@@ -658,7 +644,7 @@ async fn create_platform_user(
     {
         return map_org_error(error);
     }
-    match list_platform_users(&session, &state.namespace).await {
+    match list_platform_users(state.databases()).await {
         Ok(users) => Json(json!({ "ok": true, "users": users })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -668,8 +654,7 @@ async fn platform_users(State(state): State<AppState>, headers: HeaderMap) -> Re
     if let Err((status, response)) = require_session(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
-    match list_platform_users(&session, &state.namespace).await {
+    match list_platform_users(state.databases()).await {
         Ok(users) => Json(json!({ "users": users })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -717,8 +702,7 @@ async fn members(
     if let Err(response) = require_any_permission(state.databases(), &headers, &db, &[roles::permission::MEMBERS_MANAGE, roles::permission::ROLES_MANAGE]).await {
         return response;
     }
-    let session = state.fresh_session();
-    match list_members(&session, &state.namespace, &db).await {
+    match list_members(state.databases(), &db).await {
         Ok(members) => Json(json!({ "members": members })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -727,8 +711,7 @@ async fn members(
 /// Tell the plugins that listen (`aether.member_added`) that `login` (a username or email) is now in the organization,
 /// with what the inviter attached.
 async fn announce_member(state: &AppState, org_db: &str, login: &str, extra: Option<&Value>, inviter: &str) {
-    let session = state.fresh_session();
-    let Ok(members) = list_members(&session, &state.namespace, org_db).await else {
+    let Ok(members) = list_members(state.databases(), org_db).await else {
         return;
     };
     let Some(member) = members
@@ -763,15 +746,13 @@ async fn add_org_member(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    let session = state.fresh_session();
     match &body {
         MemberBody::Invite { email, username, extra } => {
             if !email.contains('@') || email.chars().any(char::is_whitespace) {
                 return failure(StatusCode::BAD_REQUEST, "Enter a valid email address.");
             }
             let invited = invite_member(
-                &session,
-                &state.namespace,
+                state.databases(),
                 &db,
                 email.trim(),
                 username.as_deref(),
@@ -781,12 +762,12 @@ async fn add_org_member(
                 Ok(pair) => pair,
                 Err(error) => return map_org_error(error),
             };
-            bust_membership_warm(&state.cache, &session, &state.namespace, &db, &login_name).await;
+            bust_membership_warm(&state.cache, state.databases(), &db, &login_name).await;
             announce_member(&state, &db, &login_name, extra.as_ref(), &actor.user_id).await;
             let mut email_sent = false;
             let mut email_error = None;
             if !temporary_password.is_empty() {
-                let profile = get_profile(&session, &state.namespace, &db).await;
+                let profile = get_profile(state.databases(), &db).await;
                 let org_name = profile
                     .as_ref()
                     .map(|p| p.name.clone())
@@ -813,7 +794,7 @@ async fn add_org_member(
                 email_sent = mail.email_sent;
                 email_error = mail.email_error;
             }
-            match list_members(&session, &state.namespace, &db).await {
+            match list_members(state.databases(), &db).await {
                 Ok(members) => Json(json!({
                     "ok": true,
                     "members": members,
@@ -848,8 +829,7 @@ async fn add_org_member(
                 );
             }
             match add_member(
-                &session,
-                &state.namespace,
+                state.databases(),
                 &db,
                 Some((username.trim(), email.trim(), password.as_str())),
                 None,
@@ -859,13 +839,12 @@ async fn add_org_member(
                 Ok(()) => {
                     bust_membership_warm(
                         &state.cache,
-                        &session,
-                        &state.namespace,
+                        state.databases(),
                         &db,
                         username.trim(),
                     )
                     .await;
-                    match list_members(&session, &state.namespace, &db).await {
+                    match list_members(state.databases(), &db).await {
                         Ok(members) => {
                             Json(json!({ "ok": true, "members": members })).into_response()
                         }
@@ -882,18 +861,17 @@ async fn add_org_member(
                     "Enter the username or email of an existing user.",
                 );
             }
-            match add_member(&session, &state.namespace, &db, None, Some(login.trim())).await {
+            match add_member(state.databases(), &db, None, Some(login.trim())).await {
                 Ok(()) => {
                     bust_membership_warm(
                         &state.cache,
-                        &session,
-                        &state.namespace,
+                        state.databases(),
                         &db,
                         login.trim(),
                     )
                     .await;
                     announce_member(&state, &db, login.trim(), extra.as_ref(), &actor.user_id).await;
-                    match list_members(&session, &state.namespace, &db).await {
+                    match list_members(state.databases(), &db).await {
                         Ok(members) => {
                             Json(json!({ "ok": true, "members": members })).into_response()
                         }
@@ -919,10 +897,8 @@ async fn patch_member(
     let Some(is_active) = body.is_active else {
         return failure(StatusCode::BAD_REQUEST, "Provide is_active.");
     };
-    let session = state.fresh_session();
     match set_member_active(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         &user_id,
         is_active,
@@ -930,7 +906,7 @@ async fn patch_member(
     )
     .await
     {
-        Ok(()) => match list_members(&session, &state.namespace, &db).await {
+        Ok(()) => match list_members(state.databases(), &db).await {
             Ok(members) => Json(json!({ "ok": true, "members": members })).into_response(),
             Err(error) => map_org_error(error),
         },
@@ -947,10 +923,8 @@ async fn kick_member(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    let session = state.fresh_session();
     match soft_kick_member(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         &user_id,
         &actor.user_id,
@@ -960,7 +934,7 @@ async fn kick_member(
         Ok(()) => {
             let _ = state.cache.warm_invalidate_memberships(&user_id);
             let _ = state.cache.warm_invalidate_roles(&db, &user_id);
-            match list_members(&session, &state.namespace, &db).await {
+            match list_members(state.databases(), &db).await {
                 Ok(members) => Json(json!({ "ok": true, "members": members })).into_response(),
                 Err(error) => map_org_error(error),
             }
@@ -986,10 +960,8 @@ async fn set_password(
             format!("The password must be {MIN_PASSWORD} to {MAX_PASSWORD} characters."),
         );
     }
-    let session = state.fresh_session();
     match set_member_password(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         &user_id,
         &body.password,
@@ -1011,10 +983,8 @@ async fn send_password_reset(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    let session = state.fresh_session();
     match is_owner(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         &actor.user_id,
     )
@@ -1024,7 +994,14 @@ async fn send_password_reset(
         Ok(false) => return map_org_error(OrganizationError::OwnerOrDeveloperRequired),
         Err(error) => return map_org_error(error),
     }
-    let email = match member_mail::email_for_user(&session, &state.namespace, &user_id).await {
+    let core = match state.core().await {
+        Ok(core) => core,
+        Err(error) => {
+            log::error!("password reset: core database: {error}");
+            return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
+        }
+    };
+    let email = match member_mail::email_for_user(&core, &user_id).await {
         Some(email) => email,
         None => {
             return failure(
@@ -1035,8 +1012,7 @@ async fn send_password_reset(
     };
     let base = member_mail::public_base_for(&state, &db).await;
     let created = match magic_link::create(
-        &session,
-        &state.namespace,
+        &core,
         CreateMagicLink {
             purpose: PURPOSE_PASSWORD_RESET.into(),
             user_id: Some(user_id.clone()),
@@ -1063,7 +1039,7 @@ async fn send_password_reset(
             );
         }
     };
-    let profile = get_profile(&session, &state.namespace, &db).await;
+    let profile = get_profile(state.databases(), &db).await;
     let org_name = profile
         .as_ref()
         .map(|p| p.name.clone())
@@ -1126,7 +1102,7 @@ async fn place_roles(state: &Databases, list: Vec<roles::RoleSummary>) -> Vec<Pl
     }
     let mut plugins: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
     let mut workspaces: HashMap<String, String> = HashMap::new();
-    if let Ok(core) = state.core().await {
+    if let Ok(core) = state.platform().await {
         if let Ok(mut response) = core
             .query("SELECT name, label, workspace FROM plugins;")
             .await
@@ -1188,8 +1164,7 @@ async fn org_roles(
     if let Ok(Some(cached)) = state.cache.warm_get_role_catalog(&db) {
         return Json(cached).into_response();
     }
-    let session = state.fresh_session();
-    match roles::list_in(&session, &state.namespace, &db).await {
+    match roles::list_in(state.databases(), &db).await {
         Ok(roles) => {
             let placed = place_roles(state.databases(), roles).await;
             let body = json!({ "roles": placed });
@@ -1400,8 +1375,7 @@ async fn role_kernel_permissions_get(
     {
         return response;
     }
-    let session = state.fresh_session();
-    match aether_core::org_admin::role_kernel_permissions(&session, &state.namespace, &db, role.trim()).await {
+    match aether_core::org_admin::role_kernel_permissions(state.databases(), &db, role.trim()).await {
         Ok(permissions) => Json(json!({ "permissions": permissions })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -1427,10 +1401,8 @@ async fn role_kernel_permissions_put(
         Ok(held) => held,
         Err(response) => return response,
     };
-    let session = state.fresh_session();
     match aether_core::org_admin::set_org_role_permissions(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         role.trim(),
         &body.permissions,
@@ -1596,13 +1568,12 @@ async fn role_record_grants_put(
             &format!("`{}` is not a model that an installed plugin restricts.", unknown.model),
         );
     }
-    let session = state.fresh_session();
     let grants: Vec<(String, Vec<String>)> = body
         .grants
         .into_iter()
         .map(|g| (g.model, g.operations))
         .collect();
-    match aether_core::org_admin::set_org_role_grants(&session, &state.namespace, &db, role.trim(), &grants).await {
+    match aether_core::org_admin::set_org_role_grants(state.databases(), &db, role.trim(), &grants).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -1617,10 +1588,8 @@ async fn create_role(
     if let Err(response) = require_can_manage(state.databases(), &headers, &db, roles::permission::ROLES_MANAGE).await {
         return response;
     }
-    let session = state.fresh_session();
     match create_org_role(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         body.name.trim(),
         body.label.trim(),
@@ -1663,10 +1632,8 @@ async fn patch_role(
     } else {
         None
     };
-    let session = state.fresh_session();
     match update_org_role(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         role,
         body.label
@@ -1697,8 +1664,7 @@ async fn delete_role(
     if role.is_empty() {
         return failure(StatusCode::BAD_REQUEST, "Enter a role name.");
     }
-    let session = state.fresh_session();
-    match delete_org_role(&session, &state.namespace, &db, role).await {
+    match delete_org_role(state.databases(), &db, role).await {
         Ok(()) => {
             let _ = state.cache.warm_invalidate_role_catalog(&db);
             Json(json!({ "ok": true })).into_response()
@@ -1724,10 +1690,8 @@ async fn grant_role(
     if let Some(scope) = body.scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty()) {
         return change_scoped_role(&state, &db, &user_id, role, scope, true).await;
     }
-    let session = state.fresh_session();
     let may_admin = match can_manage_admin_role(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         &actor.user_id,
     )
@@ -1736,7 +1700,7 @@ async fn grant_role(
         Ok(v) => v,
         Err(error) => return map_org_error(error),
     };
-    match grant_member_role(&session, &state.namespace, &db, &user_id, role, may_admin).await {
+    match grant_member_role(state.databases(), &db, &user_id, role, may_admin).await {
         Ok(()) => {
             let _ = state.cache.warm_invalidate_roles(&db, &user_id);
             Json(json!({ "ok": true })).into_response()
@@ -1815,8 +1779,7 @@ async fn set_developer(
             "Only an unrestricted developer may give or take developer access.",
         );
     }
-    let session = databases.fresh_session();
-    match set_org_developer(&session, &databases.namespace(), db, user_id, on).await {
+    match set_org_developer(databases, db, user_id, on).await {
         Ok(()) => Json(json!({ "ok": true, "is_developer": on })).into_response(),
         Err(OrganizationError::NotAMember(_, _)) => failure(
             StatusCode::NOT_FOUND,
@@ -1859,10 +1822,8 @@ async fn revoke_role(
     if let Some(scope) = query.scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty()) {
         return change_scoped_role(&state, &db, &user_id, role, scope, false).await;
     }
-    let session = state.fresh_session();
     let may_admin = match can_manage_admin_role(
-        &session,
-        &state.namespace,
+        state.databases(),
         &db,
         &actor.user_id,
     )
@@ -1871,7 +1832,7 @@ async fn revoke_role(
         Ok(v) => v,
         Err(error) => return map_org_error(error),
     };
-    match revoke_member_role(&session, &state.namespace, &db, &user_id, role, may_admin).await {
+    match revoke_member_role(state.databases(), &db, &user_id, role, may_admin).await {
         Ok(()) => {
             let _ = state.cache.warm_invalidate_roles(&db, &user_id);
             Json(json!({ "ok": true })).into_response()
@@ -1888,8 +1849,7 @@ async fn ownership_transfers(
     if let Err((status, response)) = require_session(&state, &headers).await {
         return (status, response).into_response();
     }
-    let session = state.fresh_session();
-    match list_ownership_transfers(&session, &state.namespace, &db).await {
+    match list_ownership_transfers(state.databases(), &db).await {
         Ok(transfers) => Json(json!({ "transfers": transfers })).into_response(),
         Err(error) => map_org_error(error),
     }
@@ -1916,10 +1876,8 @@ async fn transfer(
         if to.is_empty() {
             return failure(StatusCode::BAD_REQUEST, "Choose the new owner.");
         }
-        let session = state.fresh_session();
         return match transfer_ownership(
-            &session,
-            &state.namespace,
+            state.databases(),
             organization,
             &actor.user_id,
             true,
@@ -1976,10 +1934,8 @@ async fn transfer(
         .filter(|v| !v.is_empty())
         .unwrap_or(identity.org_db.as_str());
 
-    let session = state.fresh_session();
     match transfer_ownership(
-        &session,
-        &state.namespace,
+        state.databases(),
         organization,
         actor_id,
         false,

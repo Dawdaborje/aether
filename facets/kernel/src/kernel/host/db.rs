@@ -18,8 +18,38 @@ const ROW_CACHE_TTL: Duration = Duration::from_secs(600);
 /// host bump the table generation; the TTL only covers writes made outside this process.
 const QUERY_CACHE_TTL: Duration = Duration::from_secs(120);
 
-fn plugin_cache_ns(ctx: &PluginHostContext) -> String {
-    format!("plugin:{}:{}", ctx.database, ctx.plugin_name)
+/// The cache namespace of a plugin's reads of `model`: the organization, and for a model kept per company the company too,
+/// so one company's cached answer is never served to another.
+fn plugin_cache_ns(ctx: &PluginHostContext, model: &str) -> String {
+    let part = ctx
+        .models
+        .get(model)
+        .and_then(|grant| cache_db(ctx, &grant.table))
+        .unwrap_or_else(|| ctx.database.clone());
+    format!("plugin:{part}:{}", ctx.plugin_name)
+}
+
+/// What the cache calls the database `table` lives in: the organization's name, or for a table kept per company
+/// `<organization>#<company key>`. `None` while a company table has no company known yet (nothing is cached then).
+fn cache_db(ctx: &PluginHostContext, table: &str) -> Option<String> {
+    let spec = ctx
+        .models
+        .values()
+        .find(|grant| grant.table == table)
+        .and_then(|grant| grant.schema.as_ref())
+        .and_then(|schema| schema.scope.as_deref());
+    let Some(spec) = spec else {
+        // Records every organization shares have one cache of their own.
+        let shared = ctx
+            .models
+            .values()
+            .any(|grant| grant.table == table && grant.schema.as_ref().is_some_and(|schema| schema.shared));
+        return Some(if shared { "@platform".to_string() } else { ctx.database.clone() });
+    };
+    match ctx.rule_cache.get(&format!("scope.{spec}.current"))? {
+        JsonValue::String(key) if !key.is_empty() => Some(format!("{}#{key}", ctx.database)),
+        _ => None,
+    }
 }
 
 /// Only cache full rows when the caller has no row-scope SQL and no hidden fields.
@@ -53,7 +83,7 @@ fn row_cache_keys(table: &str, id: &str) -> Vec<String> {
 /// whichever plugin (or code path) did the write.
 fn table_gen(ctx: &PluginHostContext, table: &str) -> Option<u64> {
     let services = ctx.services().ok()?;
-    Some(services.cache.table_gen(&ctx.database, table))
+    Some(services.cache.table_gen(&cache_db(ctx, table)?, table))
 }
 
 /// A cached read, with what the audit trail needs to record it again on a hit.
@@ -96,8 +126,8 @@ async fn audit_cached(
     table: &str,
     cached: &Cached,
 ) -> Result<(), HostError> {
-    let query = ctx
-        .db
+    let db = db_for_model(ctx, model).await?;
+    let query = db
         .query(
             r#"
             CREATE data_access SET
@@ -151,7 +181,7 @@ fn mantle_get_row(
     let stamp = table_gen(ctx, table)?;
     let value = services
         .cache
-        .get_row(&plugin_cache_ns(ctx), model, &row_cache_id(table, id))
+        .get_row(&plugin_cache_ns(ctx, model), model, &row_cache_id(table, id))
         .ok()??;
     gen_unwrap(value.as_slice(), stamp)
 }
@@ -173,7 +203,7 @@ fn mantle_put_row(
         return;
     };
     let _ = services.cache.set_row(
-        &plugin_cache_ns(ctx),
+        &plugin_cache_ns(ctx, model),
         model,
         &row_cache_id(table, id),
         bytes,
@@ -189,12 +219,10 @@ pub(super) fn announce(ctx: &PluginHostContext, table: &str) {
     if !services.cache.coherence_signals() {
         return;
     }
-    if let Some(core) = &services.core {
-        crate::plugin_manager::mantle_signals::announce_table_write(
-            core.clone(),
-            &ctx.database,
-            table,
-        );
+    if let Some(core) = &services.core
+        && let Some(part) = cache_db(ctx, table)
+    {
+        crate::plugin_manager::mantle_signals::announce_table_write(core.clone(), &part, table);
     }
 }
 
@@ -204,19 +232,23 @@ fn mantle_bust_row(ctx: &PluginHostContext, model: &str, table: &str, id: Option
     let Ok(services) = ctx.services() else {
         return;
     };
-    services.cache.bump_table_gen(&ctx.database, table);
+    if let Some(part) = cache_db(ctx, table) {
+        services.cache.bump_table_gen(&part, table);
+    }
     announce(ctx, table);
     // A written child row also rewrites the totals of the records it belongs to.
     if let Some(schema) = ctx.models.get(model).and_then(|grant| grant.schema.as_ref()) {
         for link in &schema.parents {
-            services.cache.bump_table_gen(&ctx.database, &link.schema.table);
+            if let Some(part) = cache_db(ctx, &link.schema.table) {
+                services.cache.bump_table_gen(&part, &link.schema.table);
+            }
             announce(ctx, &link.schema.table);
         }
     }
     let Some(id) = id else {
         return;
     };
-    let ns = plugin_cache_ns(ctx);
+    let ns = plugin_cache_ns(ctx, model);
     for key in row_cache_keys(table, id) {
         let _ = services.cache.invalidate_row(&ns, model, &key);
     }
@@ -259,7 +291,7 @@ fn mantle_get_list(
     let stamp = table_gen(ctx, table)?;
     let value = services
         .cache
-        .get_list(&plugin_cache_ns(ctx), model, hash)
+        .get_list(&plugin_cache_ns(ctx, model), model, hash)
         .ok()??;
     gen_unwrap(value.as_slice(), stamp)
 }
@@ -280,7 +312,7 @@ fn mantle_put_list(
         return;
     };
     let _ = services.cache.set_list(
-        &plugin_cache_ns(ctx),
+        &plugin_cache_ns(ctx, model),
         model,
         hash,
         bytes,
@@ -299,7 +331,7 @@ fn mantle_get_agg(
     let stamp = table_gen(ctx, table)?;
     let value = services
         .cache
-        .get_agg(&plugin_cache_ns(ctx), model, name, hash)
+        .get_agg(&plugin_cache_ns(ctx, model), model, name, hash)
         .ok()??;
     gen_unwrap(value.as_slice(), stamp)
 }
@@ -320,7 +352,7 @@ fn mantle_put_agg(
         return;
     };
     let _ = services.cache.set_agg(
-        &plugin_cache_ns(ctx),
+        &plugin_cache_ns(ctx, model),
         model,
         name,
         hash,
@@ -333,10 +365,12 @@ fn mantle_put_agg(
 /// always lands above every value handed out before.
 fn tables_stamp(ctx: &PluginHostContext, tables: &[&str]) -> Option<u64> {
     let services = ctx.services().ok()?;
-    tables
-        .iter()
-        .map(|table| services.cache.table_gen(&ctx.database, table))
-        .max()
+    let mut newest = None;
+    for table in tables {
+        let stamp = services.cache.table_gen(&cache_db(ctx, table)?, table);
+        newest = newest.max(Some(stamp));
+    }
+    newest
 }
 
 /// Run a read that touches several tables behind Mantle: serve a fresh entry (still auditing
@@ -358,7 +392,7 @@ where
     let Some(services) = ctx.services().ok() else {
         return Ok(fill().await?.0);
     };
-    let ns = plugin_cache_ns(ctx);
+    let ns = plugin_cache_ns(ctx, model);
     let lookup = |stamp: u64| -> Option<Cached> {
         let value = services.cache.get_agg(&ns, model, name, hash).ok()??;
         gen_unwrap(value.as_slice(), stamp)
@@ -933,8 +967,8 @@ pub(super) async fn run_audited(
         {end}
         "#
     );
-    let mut query = ctx
-        .db
+    let db = db_for_model(ctx, &access.model).await?;
+    let mut query = db
         .query(surql)
         .bind(("__audit_request", ctx.audit.request_id.clone()))
         .bind(("__audit_actor_type", ctx.audit.actor.kind().to_string()))
@@ -1211,7 +1245,7 @@ pub async fn db_get(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
         // One caller fills the entry; the rest wait and find it.
         let key = format!(
             "{}|row|{}|{}",
-            plugin_cache_ns(ctx),
+            plugin_cache_ns(ctx, &req.model),
             req.model,
             row_cache_id(&grant.table, &req.id)
         );
@@ -1427,7 +1461,7 @@ pub async fn db_count(
         audit_cached(ctx, &req.model, &grant.table, &cached).await?;
         return Ok(serde_json::json!({ "ok": true, "data": cached.data }));
     }
-    let flight_key = format!("{}|agg|{}|count|{hash}", plugin_cache_ns(ctx), req.model);
+    let flight_key = format!("{}|agg|{}|count|{hash}", plugin_cache_ns(ctx, &req.model), req.model);
     let _flight = flight(ctx, &flight_key).await;
     if _flight.is_some()
         && let Some(cached) = mantle_get_agg(ctx, &req.model, &grant.table, "count", &hash)
@@ -1504,7 +1538,7 @@ pub async fn db_aggregate(
         audit_cached(ctx, &req.model, &grant.table, &cached).await?;
         return Ok(serde_json::json!({ "ok": true, "data": cached.data }));
     }
-    let flight_key = format!("{}|agg|{}|aggregate|{hash}", plugin_cache_ns(ctx), req.model);
+    let flight_key = format!("{}|agg|{}|aggregate|{hash}", plugin_cache_ns(ctx, &req.model), req.model);
     let _flight = flight(ctx, &flight_key).await;
     if _flight.is_some()
         && let Some(cached) = mantle_get_agg(ctx, &req.model, &grant.table, "aggregate", &hash)
@@ -1658,7 +1692,7 @@ pub(super) async fn find_records(
         audit_cached(ctx, &req.model, &grant.table, &cached).await?;
         return Ok(serde_json::json!({ "ok": true, "data": cached.data }));
     }
-    let flight_key = format!("{}|list|{}|{hash}", plugin_cache_ns(ctx), req.model);
+    let flight_key = format!("{}|list|{}|{hash}", plugin_cache_ns(ctx, &req.model), req.model);
     let _flight = flight(ctx, &flight_key).await;
     if _flight.is_some()
         && let Some(cached) = mantle_get_list(ctx, &req.model, &grant.table, &hash)
@@ -1793,43 +1827,72 @@ async fn plan_create<'a>(
     plan_create_with(ctx, req.model, req.data, Options::default()).await
 }
 
-/// Tables whose hidden scope column this process has already defined, by `namespace/database/table`.
-static SCOPE_COLUMNS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
-    std::sync::OnceLock::new();
-
-/// Defines the hidden column that holds a record's scope on `table` (model tables are schemafull), once.
-pub(super) async fn ensure_scope_column(ctx: &PluginHostContext, table: &str, scope: &str) -> Result<(), HostError> {
-    validate_ident(table)?;
-    let key = format!("{}/{}/{table}", ctx.namespace, ctx.database);
-    let known = SCOPE_COLUMNS.get_or_init(Default::default);
-    if known.lock().is_ok_and(|set| set.contains(&key)) {
+/// Check that the records `values` links to exist. A model kept in the organization's database whose links stay there
+/// is checked in the write's own transaction; one kept elsewhere (a company's database, the platform's shared one), or
+/// linking a shared model, is checked before the write, in each database the target may be in.
+async fn check_links(
+    ctx: &PluginHostContext,
+    schema: &crate::data_model::ModelSchema,
+    model: &str,
+    values: &Map<String, JsonValue>,
+    binds: &mut Vec<(String, JsonValue)>,
+    extra: &mut Extra,
+) -> Result<(), HostError> {
+    let links_shared = schema.links.iter().any(|link| {
+        ctx.models
+            .values()
+            .any(|grant| grant.table == link.table && grant.schema.as_ref().is_some_and(|target| target.shared))
+    });
+    if schema.scope.is_none() && !schema.shared && !links_shared {
+        super::graph::link_checks(schema, values, binds, extra);
         return Ok(());
     }
-    let column = guard::SCOPE_COLUMN;
-    ctx.db
-        .query(format!(
-            "DEFINE FIELD IF NOT EXISTS {column} ON TABLE {table} TYPE option<string> COMMENT 'scope'"
-        ))
+    let mut places = vec![db_for_model(ctx, model).await?, ctx.db.clone()];
+    if links_shared {
+        places.push(shared_db(ctx).await?);
+    }
+    super::graph::check_links_across(schema, values, &places).await
+}
+
+/// The platform's database of the records every organization shares.
+async fn shared_db(ctx: &PluginHostContext) -> Result<crate::databases::Db, HostError> {
+    ctx.services()?
+        .databases
+        .as_ref()
+        .ok_or_else(|| HostError::Message("this call has no databases attached".into()))?
+        .shared()
         .await
-        .and_then(|response| response.check())
-        .map_err(|error| HostError::Message(error.to_string()))?;
-    // Records made before the model was scoped belong to the provider's default key. Without one (the provider is not
-    // set up, or this call cannot ask) nothing is stamped and the next call tries again.
-    match guard::default_scope(ctx, scope).await {
-        Ok(Some(default)) => {
-            ctx.db
-                .query(format!("UPDATE {table} SET {column} = $default WHERE {column} IS NONE"))
-                .bind(("default", default))
-                .await
-                .and_then(|response| response.check())
-                .map_err(|error| HostError::Message(error.to_string()))?;
-        }
-        _ => return Ok(()),
+        .map_err(HostError::Db)
+}
+
+/// [`db_for_model`] for a caller that knows only the table (the model of a record's history rows).
+pub(super) async fn db_for_table(ctx: &PluginHostContext, table: &str) -> Result<crate::databases::Db, HostError> {
+    match ctx.models.values().find(|grant| grant.table == table) {
+        Some(grant) => db_for_model(ctx, &grant.name).await,
+        None => Ok(ctx.db.clone()),
     }
-    if let Ok(mut set) = known.lock() {
-        set.insert(key);
+}
+
+/// The database `model`'s records live in: the current company's for a model kept per company (a plugin's `[data]`
+/// names a scope), the organization's for any other. A company model with no company selected is refused: there is
+/// nowhere to read from or write to.
+pub(super) async fn db_for_model(ctx: &PluginHostContext, model: &str) -> Result<crate::databases::Db, HostError> {
+    let schema = ctx.models.get(model).and_then(|grant| grant.schema.as_ref());
+    if schema.is_some_and(|schema| schema.shared) {
+        return shared_db(ctx).await;
     }
-    Ok(())
+    let Some(scope) = schema.and_then(|schema| schema.scope.as_deref()) else {
+        return Ok(ctx.db.clone());
+    };
+    let key = guard::current_scope(ctx, scope).await?.ok_or_else(|| {
+        HostError::Message(format!("`{model}` is kept per company and no company is selected: choose the company to work in"))
+    })?;
+    let databases = ctx
+        .services()?
+        .databases
+        .as_ref()
+        .ok_or_else(|| HostError::Message("this call has no databases attached".into()))?;
+    databases.company(&ctx.database, &key).await.map_err(HostError::Db)
 }
 
 pub(super) async fn plan_create_with<'a>(
@@ -1851,19 +1914,11 @@ pub(super) async fn plan_create_with<'a>(
         .await?
         .ok_or_else(|| guard::denied(&model, "create"))?;
     // Checked against the model and keyed by field id, or (without one) as given.
-    let mut data = match (&grant.schema, &options.inject) {
+    let data = match (&grant.schema, &options.inject) {
         (Some(schema), Some(inject)) => schema.encode_create_row(&given, &inject.field)?,
         (Some(schema), None) => schema.encode_create(&given)?,
         (None, _) => given,
     };
-    // A model kept in a provided scope remembers the scope its record was made in (a rule-exempt caller too: a job's
-    // records belong to the scope the provider names for it, not to every scope).
-    if let Some(scope) = grant.schema.as_ref().and_then(|schema| schema.scope.as_deref())
-        && let Some(key) = guard::current_scope(ctx, scope).await?
-    {
-        ensure_scope_column(ctx, &grant.table, scope).await?;
-        data.insert(guard::SCOPE_COLUMN.to_string(), JsonValue::String(key));
-    }
     for key in data.keys() {
         validate_field_name(key)?;
     }
@@ -1879,13 +1934,23 @@ pub(super) async fn plan_create_with<'a>(
     let mut content = "$__data".to_string();
     if let Some(schema) = &grant.schema {
         super::graph::create_extra(schema, &data, &mut binds, &mut extra);
-        super::graph::link_checks(schema, &data, &mut binds, &mut extra);
+        check_links(ctx, schema, &model, &data, &mut binds, &mut extra).await?;
         let injected = options
             .inject
             .as_ref()
             .map(|i| (i.column.as_str(), i.value_sql.as_str()));
         content =
             super::integrity::create_content(schema, &data, injected, &mut binds, &mut extra)?;
+        // A record of a model kept per person belongs to whoever makes it.
+        if schema.owned
+            && let crate::access::audit::Actor::User(user) = &ctx.audit.actor
+        {
+            binds.push(("__owner".to_string(), JsonValue::String(user.clone())));
+            content = format!(
+                "object::from_entries(array::concat(object::entries({content}), [['{}', $__owner]]))",
+                crate::data_model::OWNER_COLUMN
+            );
+        }
         super::integrity::derived_fields(schema, &mut extra)?;
         if !options.defer_checks {
             super::integrity::model_checks(schema, "$rows", &mut binds, &mut extra)?;
@@ -2073,7 +2138,7 @@ pub(super) async fn plan_update_with<'a>(
             )
             .await?;
             super::graph::update_extra(schema, &set, &clear, &mut binds, &mut extra);
-            super::graph::link_checks(schema, &set, &mut binds, &mut extra);
+            check_links(ctx, schema, &model, &set, &mut binds, &mut extra).await?;
             super::integrity::derived_fields(schema, &mut extra)?;
             if !options.defer_checks {
                 super::integrity::model_checks(schema, "$rows", &mut binds, &mut extra)?;
@@ -2473,8 +2538,18 @@ pub(super) async fn run_composed(
         end_of_transaction(ctx.dry_run)
     ));
 
-    let mut query = ctx
-        .db
+    // One transaction is in one database: writes to company models and to organization models, or to two companies,
+    // cannot be made together.
+    let db = db_for_model(ctx, &plans[0].access.model).await?;
+    for plan in &plans[1..] {
+        if !std::sync::Arc::ptr_eq(&db, &db_for_model(ctx, &plan.access.model).await?) {
+            return Err(HostError::InvalidPayload(
+                "a transaction cannot write models kept in different databases (a company's and the organization's, or two companies')"
+                    .into(),
+            ));
+        }
+    }
+    let mut query = db
         .query(statements)
         .bind(("__audit_request", ctx.audit.request_id.clone()))
         .bind(("__audit_actor_type", ctx.audit.actor.kind().to_string()))
@@ -2628,13 +2703,6 @@ mod tests {
     }
 
     #[test]
-    fn an_expect_guard_gets_its_own_variables_in_a_transaction() {
-        let renamed = rename_variables("WHERE next = $ex0 AND state = $ex12 {{ THROW $ex_changed; }} $ex $exit", "_2");
-        assert!(renamed.contains("$ex0_2") && renamed.contains("$ex12_2") && renamed.contains("$ex_changed_2"));
-        assert!(renamed.contains("$ex ") && renamed.contains("$exit"), "{renamed}");
-    }
-
-    #[test]
     fn each_write_in_a_transaction_gets_its_own_variables() {
         let text = "LET $rows = (UPDATE type::record($__table, $__key) SET a = $d0, b = $d12 RETURN AFTER); \
                     $rows[0].id; $__cm_author; $__audit_plugin; |$k| $__before[$k]; $d; $data";
@@ -2653,6 +2721,13 @@ mod tests {
                 "{shared} must stay as it is: {renamed}"
             );
         }
+    }
+
+    #[test]
+    fn an_expect_guard_gets_its_own_variables_in_a_transaction() {
+        let renamed = rename_variables("WHERE next = $ex0 AND state = $ex12 {{ THROW $ex_changed; }} $ex $exit", "_2");
+        assert!(renamed.contains("$ex0_2") && renamed.contains("$ex12_2") && renamed.contains("$ex_changed_2"));
+        assert!(renamed.contains("$ex ") && renamed.contains("$exit"), "{renamed}");
     }
 
     #[test]

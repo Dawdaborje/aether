@@ -12,7 +12,9 @@ use serde_json::json;
 use aether_orm::find_session_by_token;
 
 use aether_core::access::identity::SESSION_COOKIE;
-use aether_core::application::settings::{get_setting, get_setting_text};
+use aether_core::application::settings::{
+    SettingsError, get_org_setting, get_org_setting_text, get_setting, get_setting_text,
+};
 use aether_core::state::{AppState, Databases};
 use aether_core::tenancy::resolve_org_slug;
 
@@ -42,7 +44,7 @@ fn failure(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
     let cookie = headers
         .get(axum::http::header::COOKIE)
         .and_then(|v| v.to_str().ok())
@@ -82,7 +84,7 @@ async fn branding(State(state): State<AppState>, headers: HeaderMap) -> Response
             org = resolve_org_slug(&req, &state.config.tenancy, None);
         }
     }
-    let name = match get_setting_text(&state, APP_NAME_KEY, org.as_ref()).await {
+    let name = match text_setting(&state, APP_NAME_KEY, org.as_ref()).await {
         Ok(name) => name,
         Err(err) => {
             log::warn!("branding get_setting: {err}");
@@ -92,7 +94,7 @@ async fn branding(State(state): State<AppState>, headers: HeaderMap) -> Response
     let login_text = |key: &'static str, default: &'static str| {
         let (state, org) = (&state, org.as_ref());
         async move {
-            match get_setting_text(state, key, org).await {
+            match text_setting(state, key, org).await {
                 Ok(Some(text)) => text,
                 Ok(None) => default.to_string(),
                 Err(err) => {
@@ -130,6 +132,18 @@ async fn branding(State(state): State<AppState>, headers: HeaderMap) -> Response
     response
 }
 
+/// A text setting of the organization when there is one, else the global one.
+async fn text_setting(
+    state: &AppState,
+    key: &str,
+    org: Option<&aether_core::tenancy::OrgRef>,
+) -> Result<Option<String>, SettingsError> {
+    match org {
+        Some(org) => get_org_setting_text(state, org, key).await,
+        None => get_setting_text(state, key).await,
+    }
+}
+
 /// An image address set in General settings: a path on this server or an http(s) address. Anything
 /// else (a `javascript:` or `data:` value, spaces) is ignored, so a setting can never inject script.
 async fn image_setting(
@@ -137,7 +151,7 @@ async fn image_setting(
     key: &str,
     org: Option<&aether_core::tenancy::OrgRef>,
 ) -> Option<String> {
-    let value = get_setting_text(state, key, org).await.ok().flatten()?;
+    let value = text_setting(state, key, org).await.ok().flatten()?;
     let value = value.trim();
     let local = value.starts_with('/') && !value.starts_with("//");
     let remote = value.starts_with("https://") || value.starts_with("http://");
@@ -158,7 +172,7 @@ async fn require_active_session(state: &Databases, headers: &HeaderMap) -> Resul
     let Some(token) = token else {
         return Err(failure(StatusCode::UNAUTHORIZED, "not authenticated"));
     };
-    let core = state.core().await.map_err(|err| {
+    let core = state.platform().await.map_err(|err| {
         log::error!("ui prefs auth: {err}");
         failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
     })?;
@@ -200,7 +214,11 @@ async fn prefs(
         .body(())
         .map_err(|_| failure(StatusCode::INTERNAL_SERVER_ERROR, "request error"))?;
     let org = resolve_org_slug(&req, &state.config.tenancy, None);
-    let raw = match get_setting(&state, LIST_PAGE_SIZE_KEY, org.as_ref()).await {
+    let setting = match &org {
+        Some(org) => get_org_setting(&state, org, LIST_PAGE_SIZE_KEY).await,
+        None => get_setting(&state, LIST_PAGE_SIZE_KEY).await,
+    };
+    let raw = match setting {
         Ok(Some(setting)) => Some(setting.value),
         Ok(None) => None,
         Err(err) => {

@@ -12,7 +12,8 @@ use surrealdb::types::ToSql;
 use crate::access::identity::SESSION_COOKIE;
 use crate::access::organizations::membership_db_names;
 use crate::application::settings::{
-    SettingValue, SettingsError, get_effective_settings, get_setting, list_catalog, set_setting,
+    SettingValue, SettingsError, get_effective_settings, get_org_effective_settings,
+    get_org_setting, get_setting, list_catalog, list_org_catalog, set_setting,
 };
 use crate::org_admin::can_manage_admin_role;
 use crate::state::{AppState, Databases};
@@ -90,10 +91,8 @@ pub async fn require_org_developer(
             Json(json!({ "error": "invalid session" })),
         ));
     }
-    let session = databases.fresh_session();
     match crate::org_admin::is_org_developer(
-        &session,
-        &databases.namespace(),
+        databases,
         db_name,
         &actor.user_id,
         false,
@@ -142,7 +141,7 @@ async fn load_session(
             Json(json!({ "error": "not authenticated" })),
         ));
     };
-    let core = databases.core().await.map_err(|err| {
+    let core = databases.platform().await.map_err(|err| {
         log::error!("settings auth core database: {err}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -243,8 +242,7 @@ async fn require_settings_access(
             Json(json!({ "error": "organization required" })),
         ));
     };
-    let core = databases.fresh_session();
-    match can_manage_admin_role(&core, &databases.namespace(), &org.db_name, &actor.user_id).await
+    match can_manage_admin_role(databases, &org.db_name, &actor.user_id).await
     {
         Ok(true) => Ok(()),
         Ok(false) => Err((
@@ -268,7 +266,11 @@ async fn catalog(
     let actor = load_session(state.databases(), &headers).await?;
     let org = resolve_settings_org(&state, &headers, "/api/settings/catalog", &actor).await;
     require_settings_access(state.databases(), &actor, org.as_ref()).await?;
-    match list_catalog(&state, org.as_ref()).await {
+    let groups = match &org {
+        Some(org) => list_org_catalog(&state, org).await,
+        None => list_catalog(&state).await,
+    };
+    match groups {
         Ok(groups) => Ok(Json(json!({
             "groups": groups,
             "org": org.map(|o| o.slug),
@@ -292,7 +294,11 @@ async fn get_one(
     let actor = load_session(state.databases(), &headers).await?;
     let org = resolve_settings_org(&state, &headers, &format!("/api/settings/{key}"), &actor).await;
     require_settings_access(state.databases(), &actor, org.as_ref()).await?;
-    match get_setting(&state, &key, org.as_ref()).await {
+    let value = match &org {
+        Some(org) => get_org_setting(&state, org, &key).await,
+        None => get_setting(&state, &key).await,
+    };
+    match value {
         Ok(Some(value)) => Ok(Json(value)),
         Ok(None) => Err((
             StatusCode::NOT_FOUND,
@@ -328,7 +334,11 @@ async fn get_many(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    match get_effective_settings(&state, &keys, org.as_ref()).await {
+    let values = match &org {
+        Some(org) => get_org_effective_settings(&state, org, &keys).await,
+        None => get_effective_settings(&state, &keys).await,
+    };
+    match values {
         Ok(values) => Ok(Json(values)),
         Err(err) => {
             log::error!("settings batch get failed: {err}");

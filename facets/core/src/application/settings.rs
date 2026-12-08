@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId, types::SurrealValue};
+use surrealdb::types::{RecordId, SurrealValue};
 use thiserror::Error;
 
 use crate::secrets::SecretBox;
@@ -199,7 +199,8 @@ fn bust_setting_warm(cache: &crate::cache::Cache, key: &str, org: Option<&OrgRef
     let _ = cache.warm_invalidate_setting(warm_org_key(org), key);
 }
 
-/// Read a setting key: the organization's own value if it has one, else the global one.
+/// Read a setting key: the organization's own value if it has one, else the global one. An error
+/// reading the organization's database is returned, never replaced by the global value.
 async fn lookup(
     state: &AppState,
     key: &str,
@@ -226,34 +227,29 @@ async fn lookup(
         .unwrap_or(false);
 
     if let Some(org) = org {
-        match state.org(&org.db_name).await {
-            Err(err) => log::warn!(
-                "org DB `{}` unavailable for settings override: {err}",
-                org.db_name
-            ),
-            Ok(org_db) => {
-                let mut org_response = org_db
-                    .query("SELECT s_key, s_value, is_secret FROM settings_items WHERE s_key = $key LIMIT 1;")
-                    .bind(("key", key.to_string()))
-                    .await?
-                    .check()?;
-                let org_rows: Vec<SettingRow> = org_response.take(0)?;
-                if let Some(row) = org_rows.into_iter().next() {
-                    let stored = Stored {
-                        secret: secret || row.is_secret.unwrap_or(false),
-                        value: SettingValue {
-                            key: row.s_key,
-                            value: row.s_value,
-                            source: "org".into(),
-                            org: Some(org.slug.clone()),
-                            secret: false,
-                            has_value: false,
-                        },
-                    };
-                    cache_store(state, key, Some(org), &stored);
-                    return Ok(Some(stored));
-                }
-            }
+        // No fallback to the global value when the org DB cannot be read: an org's `required`
+        // must never read as the global `optional`.
+        let org_db = state.org(&org.db_name).await?;
+        let mut org_response = org_db
+            .query("SELECT s_key, s_value, is_secret FROM settings_items WHERE s_key = $key LIMIT 1;")
+            .bind(("key", key.to_string()))
+            .await?
+            .check()?;
+        let org_rows: Vec<SettingRow> = org_response.take(0)?;
+        if let Some(row) = org_rows.into_iter().next() {
+            let stored = Stored {
+                secret: secret || row.is_secret.unwrap_or(false),
+                value: SettingValue {
+                    key: row.s_key,
+                    value: row.s_value,
+                    source: "org".into(),
+                    org: Some(org.slug.clone()),
+                    secret: false,
+                    has_value: false,
+                },
+            };
+            cache_store(state, key, Some(org), &stored);
+            return Ok(Some(stored));
         }
     }
 
@@ -288,9 +284,23 @@ fn masked(mut stored: Stored) -> SettingValue {
     stored.value
 }
 
-/// Read a setting key for display or the API: the organization's value if it has one, else the
-/// global one. A secret setting's value is never returned (see [`get_setting_plain`]).
-pub async fn get_setting(
+/// A global setting for display or the API. A secret setting's value is never returned (see
+/// [`get_setting_plain`]).
+pub async fn get_setting(state: &AppState, key: &str) -> Result<Option<SettingValue>, SettingsError> {
+    setting(state, key, None).await
+}
+
+/// An organization's setting for display or the API: its own value if it has one, else the global
+/// one. An error reading the organization's database is an error, not the global value.
+pub async fn get_org_setting(
+    state: &AppState,
+    org: &OrgRef,
+    key: &str,
+) -> Result<Option<SettingValue>, SettingsError> {
+    setting(state, key, Some(org)).await
+}
+
+async fn setting(
     state: &AppState,
     key: &str,
     org: Option<&OrgRef>,
@@ -298,31 +308,48 @@ pub async fn get_setting(
     Ok(lookup(state, key, org).await?.map(masked))
 }
 
-/// A text setting for display: the organization's value when it set a non-blank one, else the
-/// global value when non-blank, else `None`. Unlike [`get_setting`], a blank organization value
-/// means "use the global one" instead of "show nothing".
-pub async fn get_setting_text(
-    state: &AppState,
-    key: &str,
-    org: Option<&OrgRef>,
-) -> Result<Option<String>, SettingsError> {
-    let text_of = |setting: Option<SettingValue>| {
-        setting
-            .and_then(|s| s.value.as_str().map(|t| t.trim().to_string()))
-            .filter(|t| !t.is_empty())
-    };
-    if let Some(found) = text_of(get_setting(state, key, org).await?) {
-        return Ok(Some(found));
-    }
-    if org.is_some() {
-        return Ok(text_of(get_setting(state, key, None).await?));
-    }
-    Ok(None)
+fn text_of(setting: Option<SettingValue>) -> Option<String> {
+    setting
+        .and_then(|s| s.value.as_str().map(|t| t.trim().to_string()))
+        .filter(|t| !t.is_empty())
 }
 
-/// The value the kernel itself uses, with secrets decrypted. Only for server-side code (bridges,
-/// the scheduler): never return it from an API. A blank or missing value is `None`.
-pub async fn get_setting_plain(
+/// A global text setting for display, trimmed; `None` when missing or blank.
+pub async fn get_setting_text(state: &AppState, key: &str) -> Result<Option<String>, SettingsError> {
+    Ok(text_of(get_setting(state, key).await?))
+}
+
+/// An organization's text setting for display: its value when it set a non-blank one, else the
+/// global value when non-blank, else `None`. Unlike [`get_org_setting`], a blank organization
+/// value means "use the global one" instead of "show nothing".
+pub async fn get_org_setting_text(
+    state: &AppState,
+    org: &OrgRef,
+    key: &str,
+) -> Result<Option<String>, SettingsError> {
+    if let Some(found) = text_of(get_org_setting(state, org, key).await?) {
+        return Ok(Some(found));
+    }
+    get_setting_text(state, key).await
+}
+
+/// The global value the kernel itself uses, with secrets decrypted. Only for server-side code
+/// (bridges, the scheduler): never return it from an API. A blank or missing value is `None`.
+pub async fn get_setting_plain(state: &AppState, key: &str) -> Result<Option<JsonValue>, SettingsError> {
+    setting_plain(state, key, None).await
+}
+
+/// Like [`get_setting_plain`] for an organization: its own value if it has one, else the global
+/// one. An error reading the organization's database is an error, not the global value.
+pub async fn get_org_setting_plain(
+    state: &AppState,
+    org: &OrgRef,
+    key: &str,
+) -> Result<Option<JsonValue>, SettingsError> {
+    setting_plain(state, key, Some(org)).await
+}
+
+async fn setting_plain(
     state: &AppState,
     key: &str,
     org: Option<&OrgRef>,
@@ -413,22 +440,52 @@ pub async fn get_setting_plain_in(
     }
 }
 
+/// Several global settings; missing keys are left out.
 pub async fn get_effective_settings(
+    state: &AppState,
+    keys: &[&str],
+) -> Result<Vec<SettingValue>, SettingsError> {
+    effective_settings(state, keys, None).await
+}
+
+/// Several settings of an organization (see [`get_org_setting`]); missing keys are left out.
+pub async fn get_org_effective_settings(
+    state: &AppState,
+    org: &OrgRef,
+    keys: &[&str],
+) -> Result<Vec<SettingValue>, SettingsError> {
+    effective_settings(state, keys, Some(org)).await
+}
+
+async fn effective_settings(
     state: &AppState,
     keys: &[&str],
     org: Option<&OrgRef>,
 ) -> Result<Vec<SettingValue>, SettingsError> {
     let mut out = Vec::with_capacity(keys.len());
     for key in keys {
-        if let Some(value) = get_setting(state, key, org).await? {
+        if let Some(value) = setting(state, key, org).await? {
             out.push(value);
         }
     }
     Ok(out)
 }
 
-/// Full settings catalog with groups and effective values.
-pub async fn list_catalog(
+/// Full settings catalog with groups and global values.
+pub async fn list_catalog(state: &AppState) -> Result<Vec<CatalogGroup>, SettingsError> {
+    catalog_for(state, None).await
+}
+
+/// Full settings catalog with an organization's effective values. An error reading the
+/// organization's database is an error, not a catalog of global values.
+pub async fn list_org_catalog(
+    state: &AppState,
+    org: &OrgRef,
+) -> Result<Vec<CatalogGroup>, SettingsError> {
+    catalog_for(state, Some(org)).await
+}
+
+async fn catalog_for(
     state: &AppState,
     org: Option<&OrgRef>,
 ) -> Result<Vec<CatalogGroup>, SettingsError> {
@@ -478,14 +535,14 @@ pub async fn list_catalog(
     // Preload org overrides once.
     let mut org_overrides: std::collections::HashMap<String, JsonValue> =
         std::collections::HashMap::new();
-    if let Some(org) = org
-        && let Ok(org_db) = state.org(&org.db_name).await
-        && let Ok(resp) = org_db
+    if let Some(org) = org {
+        let rows: Vec<SettingRow> = state
+            .org(&org.db_name)
+            .await?
             .query("SELECT s_key, s_value FROM settings_items;")
-            .await
-        && let Ok(mut checked) = resp.check()
-        && let Ok(rows) = checked.take::<Vec<SettingRow>>(0)
-    {
+            .await?
+            .check()?
+            .take(0)?;
         for row in rows {
             org_overrides.insert(row.s_key, row.s_value);
         }
@@ -714,53 +771,3 @@ pub async fn set_setting(
     }))
 }
 
-/// Convenience against a raw Surreal handle (e.g. CLI seeds).
-pub async fn get_setting_on_db(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_db: &str,
-    key: &str,
-    org: Option<&OrgRef>,
-) -> Result<Option<SettingValue>, SettingsError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_db).await?;
-
-    let mut response = db
-        .query("SELECT s_key, s_value FROM gl_settings_items WHERE s_key = $key LIMIT 1;")
-        .bind(("key", key.to_string()))
-        .await?
-        .check()?;
-    let global_rows: Vec<SettingRow> = response.take(0)?;
-    let global = global_rows.into_iter().next();
-
-    if let Some(org) = org {
-        db.use_db(&org.db_name).await?;
-        let mut org_response = db
-            .query("SELECT s_key, s_value FROM settings_items WHERE s_key = $key LIMIT 1;")
-            .bind(("key", key.to_string()))
-            .await?
-            .check()?;
-        let org_rows: Vec<SettingRow> = org_response.take(0)?;
-        if let Some(row) = org_rows.into_iter().next() {
-            db.use_db(core_db).await?;
-            return Ok(Some(SettingValue {
-                key: row.s_key,
-                value: row.s_value,
-                source: "org".into(),
-                org: Some(org.slug.clone()),
-                secret: false,
-                has_value: false,
-            }));
-        }
-        db.use_db(core_db).await?;
-    }
-
-    Ok(global.map(|row| SettingValue {
-        key: row.s_key,
-        value: row.s_value,
-        source: "global".into(),
-        org: None,
-        secret: false,
-        has_value: false,
-    }))
-}

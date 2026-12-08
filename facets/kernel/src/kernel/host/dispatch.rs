@@ -16,6 +16,15 @@ pub async fn kernel_command(
     command: &str,
     payload: JsonValue,
 ) -> Result<JsonValue, HostError> {
+    if ctx.dry_run {
+        match in_dry_run(command) {
+            DryRun::Run => {}
+            DryRun::Skip => return Ok(serde_json::json!({ "ok": true, "data": null })),
+            DryRun::Refuse => {
+                return Err(HostError::Message(format!("`{command}` is not done in a dry run")));
+            }
+        }
+    }
     match command {
         // Structured DB — no raw SurQL from the plugin.
         "db::get" => db::db_get(ctx, &payload).await.map(|reply| db::omit_fields(&payload, reply)),
@@ -43,8 +52,15 @@ pub async fn kernel_command(
         "report::export" => super::report::report_export(ctx, &payload).await,
         "report::sources" => super::report::report_sources(ctx, &payload).await,
         "db::search" => db::db_search(ctx, &payload).await,
-        "db::create" => db::db_create(ctx, &payload).await,
-        "db::update" => db::db_update(ctx, &payload).await,
+        "db::create" => {
+            let reply = db::db_create(ctx, &payload).await?;
+            dry_answer(ctx, &payload, reply, None).await
+        }
+        "db::update" => {
+            let reply = db::db_update(ctx, &payload).await?;
+            let id = payload.get("id").and_then(JsonValue::as_str).map(str::to_string);
+            dry_answer(ctx, &payload, reply, id).await
+        }
         "db::delete" => db::db_delete(ctx, &payload).await,
         "db::increment" => db::db_increment(ctx, &payload).await,
         "db::upsert" => db::db_upsert(ctx, &payload).await,
@@ -102,6 +118,8 @@ pub async fn kernel_command(
         "org::members" => super::org::members(ctx, &payload).await,
         "org::plugins" => super::org::plugins(ctx).await,
         "org::scoped_role" => super::org::scoped_role(ctx, &payload).await,
+        "org::scope_database" => super::org::scope_database(ctx, &payload).await,
+        "org::visit_scope" => super::org::visit_scope(ctx, &payload).await,
         "org::create_member" => super::org::create_member(ctx, &payload).await,
         "org::invite" => super::org::invite(ctx, &payload).await,
         "magic_link::create" => super::magic_link::create(ctx, &payload).await,
@@ -165,7 +183,8 @@ pub async fn kernel_command(
                         None => serde_json::Value::Null,
                     }
                 }
-                _ => serde_json::Value::Null,
+                // A visitor sent into a company by its provider (`org::visit_scope`) works in that one.
+                _ => ctx.rule_cache.get("scope.visited").unwrap_or(serde_json::Value::Null),
             };
             Ok(serde_json::json!({
             "ok": true,
@@ -438,6 +457,90 @@ fn emit_ui_event(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonVal
     Ok(serde_json::json!({ "ok": true }))
 }
 
+/// A dry-run write keeps nothing, so the database has no record to answer with. The caller gets the
+/// record as it would be instead, so a function that writes once and answers the record works the
+/// same in a dry run: a create answers its data with the placeholder id `<table>:dry_run`, an update
+/// the current record (read under the caller's rules) with the changes applied.
+async fn dry_answer(
+    ctx: &PluginHostContext,
+    payload: &JsonValue,
+    reply: JsonValue,
+    updated: Option<String>,
+) -> Result<JsonValue, HostError> {
+    if !ctx.dry_run || !reply.get("data").is_some_and(JsonValue::is_null) {
+        return Ok(reply);
+    }
+    let model = payload.get("model").and_then(JsonValue::as_str).unwrap_or_default();
+    let changes = payload.get("data").and_then(JsonValue::as_object).cloned().unwrap_or_default();
+    let record = match updated {
+        None => {
+            let table = ctx.model(model).map_or(model.to_string(), |grant| grant.table.clone());
+            let mut record = changes;
+            record.insert("id".into(), JsonValue::String(format!("{table}:dry_run")));
+            JsonValue::Object(record)
+        }
+        Some(id) => {
+            let current = db::db_get(ctx, &serde_json::json!({ "model": model, "id": id })).await?;
+            match current.get("data").and_then(JsonValue::as_object) {
+                Some(found) => {
+                    let mut record = found.clone();
+                    record.extend(changes);
+                    JsonValue::Object(record)
+                }
+                None => JsonValue::Null,
+            }
+        }
+    };
+    Ok(serde_json::json!({ "ok": true, "data": record }))
+}
+
+/// What a dry run does with a command.
+#[derive(Debug, PartialEq, Eq)]
+enum DryRun {
+    /// Reads, and writes the database takes back.
+    Run,
+    /// Effects nobody may see from a dry run (events, notifications, live updates, the cache):
+    /// answered as done, not done.
+    Skip,
+    /// Everything else with an effect outside the database: refused.
+    Refuse,
+}
+
+/// How a dry run treats `command` (see `PluginHostContext::dry_run`). Only commands known to be
+/// safe run; a new command is refused until it is listed here.
+fn in_dry_run(command: &str) -> DryRun {
+    match command {
+        "db::get" | "db::find" | "db::query" | "db::related" | "db::transitions" | "db::tree" | "db::count"
+        | "db::aggregate" | "db::search" | "report::query" | "report::sources" | "db::create" | "db::update"
+        | "db::upsert" | "db::increment" | "db::transaction" | "cache::get" | "cache::get_row"
+        | "cache::get_list" | "cache::get_meta" | "fs::read" | "fs::list" | "fs::stat" | "storage::read"
+        | "storage::list" | "settings::get" | "overlay::get" | "hook::list" | "hook::get" | "org::members"
+        | "org::plugins" | "org::scoped_role" | "media::read" | "context::get" | "organization::get"
+        | "plugins::call" | "plugins::available" | "history::list" | "history::diff" | "mail::thread" => DryRun::Run,
+        "events::emit" | "notify::send" | "realtime::publish" | "cache::set" | "cache::set_row"
+        | "cache::invalidate_row" | "cache::set_list" | "cache::set_meta" | "cache::set_agg"
+        | "cache::invalidate" | "cache::clear" => DryRun::Skip,
+        _ => DryRun::Refuse,
+    }
+}
+
+#[cfg(test)]
+mod dry_run_tests {
+    use super::{DryRun, in_dry_run};
+
+    #[test]
+    fn a_dry_run_reads_and_takes_writes_back_but_reaches_nothing_outside() {
+        assert_eq!(in_dry_run("db::find"), DryRun::Run);
+        assert_eq!(in_dry_run("db::create"), DryRun::Run);
+        assert_eq!(in_dry_run("plugins::call"), DryRun::Run, "the called plugin runs dry too");
+        assert_eq!(in_dry_run("events::emit"), DryRun::Skip);
+        assert_eq!(in_dry_run("notify::send"), DryRun::Skip);
+        for effect in ["http::request", "bridge::call", "communication::send", "scheduler::enqueue", "db::relate", "db::delete", "storage::write", "import::start"] {
+            assert_eq!(in_dry_run(effect), DryRun::Refuse, "{effect}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,7 +548,7 @@ mod tests {
     use crate::kernel::host::test_support::{dummy_ctx, in_memory_media, with_services};
     use std::collections::{HashMap, HashSet};
     use surrealdb::Surreal;
-    use surrealdb::engine::remote::ws::Client;
+    use surrealdb::engine::any::Any as Client;
 
     #[tokio::test]
     async fn denies_without_capability() {
@@ -542,6 +645,8 @@ mod tests {
             "org::members",
             "org::plugins",
             "org::scoped_role",
+            "org::scope_database",
+            "org::visit_scope",
             "org::create_member",
             "org::invite",
             "events::emit",

@@ -42,9 +42,9 @@ pub fn org_ref(db_name: &str) -> OrgRef {
     }
 }
 
-/// The trash retention for an organization, from settings.
-pub async fn retention_days(state: &AppState, org: &OrgRef) -> u32 {
-    match crate::application::settings::get_setting(state, RETENTION_SETTING, Some(org)).await {
+/// The trash retention for an organization, from settings; `None` when it cannot be read.
+pub async fn retention_days(state: &AppState, org: &OrgRef) -> Option<u32> {
+    Some(match crate::application::settings::get_org_setting(state, org, RETENTION_SETTING).await {
         Ok(Some(setting)) => setting
             .value
             .as_u64()
@@ -55,15 +55,15 @@ pub async fn retention_days(state: &AppState, org: &OrgRef) -> u32 {
             }),
         Ok(None) => DEFAULT_RETENTION_DAYS,
         Err(error) => {
-            log::warn!("could not read `{RETENTION_SETTING}`: {error}; using {DEFAULT_RETENTION_DAYS}");
-            DEFAULT_RETENTION_DAYS
+            log::warn!("could not read `{RETENTION_SETTING}`: {error}; trash cleanup skipped");
+            return None;
         }
-    }
+    })
 }
 
 /// Whether chatter is allowed in an organization: on unless the setting says `false`.
 pub async fn enabled_in(state: &AppState, org: &OrgRef) -> bool {
-    match crate::application::settings::get_setting(state, ENABLED_SETTING, Some(org)).await {
+    match crate::application::settings::get_org_setting(state, org, ENABLED_SETTING).await {
         Ok(Some(setting)) => setting.value != serde_json::Value::Bool(false),
         Ok(None) => true,
         Err(error) => {
@@ -96,7 +96,8 @@ async fn cleanup(state: &AppState) -> Result<u64, surrealdb::Error> {
     let mut removed = 0;
     for db_name in organizations {
         let org = org_ref(&db_name);
-        let days = retention_days(state, &org).await;
+        // The default may be shorter than the organization's own retention, so nothing is purged on a guess.
+        let Some(days) = retention_days(state, &org).await else { continue };
         let db = state.org(&db_name).await?;
         removed += store::purge(&db, days).await?;
     }

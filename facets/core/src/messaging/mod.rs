@@ -388,6 +388,7 @@ mod tests {
             include_str!("../../../../seeds/settings/history.json"),
             include_str!("../../../../seeds/settings/audit.json"),
             include_str!("../../../../seeds/settings/api.json"),
+            include_str!("../../../../seeds/settings/auth.json"),
             include_str!("../../../../seeds/settings/webhooks.json"),
             include_str!("../../../../seeds/settings/import.json"),
             include_str!("../../../../seeds/settings/meetings.json"),

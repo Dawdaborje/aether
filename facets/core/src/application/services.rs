@@ -1,5 +1,5 @@
 use aether_orm::{UserServiceError, find_user_by_login, hash_password};
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 pub fn initialize_plugins(plugins_paths: Vec<String>) {
     log::info!("Initializing plugins... {:?}", plugins_paths);

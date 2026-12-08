@@ -124,7 +124,7 @@
 			ready = true;
 			return;
 		}
-		void gotoLogin(page.url.pathname.replace(/^\/web/, '') || '/');
+		void gotoLogin((page.url.pathname.replace(/^\/web/, '') || '/') + page.url.search);
 	});
 </script>
 

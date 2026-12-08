@@ -63,6 +63,18 @@ replaces it. An organization that saves a blank secret goes back to using the gl
 [Communication](communication.md#secret-settings) for how the encryption key is found and what must
 be shared between processes.
 
+## Reading settings in kernel code
+
+`aether_core::application::settings` has one function per scope, so code says which one it means:
+
+- global only: `get_setting`, `get_setting_text`, `get_setting_plain`, `get_effective_settings`, `list_catalog`;
+- an organization: `get_org_setting`, `get_org_setting_text`, `get_org_setting_plain`,
+  `get_org_effective_settings`, `list_org_catalog`. They give the organization's own value, else the global
+  one. When the organization's database cannot be read they return an error, never the global value, so an
+  organization's `auth.mfa.policy = required` cannot read as a global `optional`.
+
+`get_setting_plain_in` with `Scope::Global` or `Scope::Org` reads exactly one place, with no fallback.
+
 ## Settings added by the kernel
 
 Besides the groups above, *Communication* holds email, SMS and every provider (SMTP, Resend, Twilio,

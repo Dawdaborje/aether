@@ -616,6 +616,9 @@ pub struct PluginManifest {
     /// Models offered through the record API (`[[api]]`); see [`PluginApiDef`]. Without any, none is.
     #[serde(default)]
     pub api: Vec<PluginApiDef>,
+    /// What the native app may call (`[nexus]`); see [`PluginNexusDef`].
+    #[serde(default)]
+    pub nexus: Option<PluginNexusDef>,
     /// Addresses outside systems may call (`[[inbound]]`); see [`PluginInboundDef`].
     #[serde(default)]
     pub inbound: Vec<PluginInboundDef>,
@@ -658,6 +661,11 @@ impl PluginManifest {
     pub fn data_scope(&self, model: &str) -> Option<String> {
         self.data.as_ref().and_then(|d| d.scope_of(model)).map(str::to_string)
     }
+
+    /// What `[data]` declares for `model` (`user`, a provided scope, ...), when it covers the model.
+    pub fn data_isolation(&self, model: &str) -> Option<String> {
+        self.data.as_ref().and_then(|d| d.isolation_of(model)).map(str::to_string)
+    }
 }
 
 /// How far the plugin's data is shared: `platform`, `organization` (the default), `user`, or a scope another plugin
@@ -698,6 +706,10 @@ pub struct PluginDataDef {
     pub isolation: String,
     #[serde(default)]
     pub applies_to_models: DataModels,
+    /// With `isolation = "user"`: roles (`<plugin>.<role>`, or a bare name for this plugin's) whose holders may read
+    /// every person's records, not only their own. Writing stays with each record's owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub see_all_roles: Vec<String>,
 }
 
 fn default_isolation() -> String {
@@ -706,11 +718,30 @@ fn default_isolation() -> String {
 
 impl Default for PluginDataDef {
     fn default() -> Self {
-        Self { isolation: default_isolation(), applies_to_models: DataModels::default() }
+        Self { isolation: default_isolation(), applies_to_models: DataModels::default(), see_all_roles: Vec::new() }
     }
 }
 
 impl PluginDataDef {
+    /// The isolation the declaration gives `model`, when it covers it.
+    pub fn isolation_of(&self, model: &str) -> Option<&str> {
+        let covered = match &self.applies_to_models {
+            DataModels::Keyword(_) => true,
+            DataModels::Named(names) => names.iter().any(|n| n == model),
+        };
+        covered.then_some(self.isolation.as_str())
+    }
+
+    /// Whether `model`'s records are shared by every organization (`isolation = "platform"`).
+    pub fn shared(&self, model: &str) -> bool {
+        self.isolation_of(model) == Some("platform")
+    }
+
+    /// Whether `model`'s records are kept per person (`isolation = "user"`).
+    pub fn owned(&self, model: &str) -> bool {
+        self.isolation_of(model) == Some("user")
+    }
+
     /// The provided scope (`<plugin>.<scope>`) `model`'s records belong to, when the plugin declared one for it.
     pub fn scope_of(&self, model: &str) -> Option<&str> {
         let covered = match &self.applies_to_models {
@@ -736,6 +767,9 @@ impl PluginDataDef {
 
     fn validate(&self) -> Result<(), String> {
         self.check_isolation()?;
+        if !self.see_all_roles.is_empty() && self.isolation != "user" {
+            return Err("`see_all_roles` is only for `isolation = \"user\"`".into());
+        }
         match &self.applies_to_models {
             DataModels::Keyword(word) if word == "all" => Ok(()),
             DataModels::Keyword(_) => Err("`applies_to_models` is \"all\" or a list of model names".into()),
@@ -1319,6 +1353,84 @@ fn default_api_operations() -> Vec<String> {
     vec!["list".into(), "get".into()]
 }
 
+/// What the native app (Nexus) may use beyond the record API (`[nexus]`). Without this table it may use none.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct PluginNexusDef {
+    #[serde(default)]
+    pub operations: Vec<NexusOperationDef>,
+}
+
+/// A plugin function a native page may call (`[[nexus.operations]]`). A function that is not listed cannot be called by
+/// the app. The call goes through the normal plugin call path as the person: roles, capabilities, record rules and audit
+/// apply as for any call. `input` and `result` are the whole contract: the app can send only these inputs, with these
+/// types, and sees only these fields of the answer.
+///
+/// ```toml
+/// [[nexus.operations]]
+/// name = "request_leave"
+/// function = "request_leave"
+/// writes = true
+/// input = { leave_type = "string", start_date = "date", end_date = "date", reason = "text" }
+/// result = ["id", "reference", "state"]
+/// ```
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NexusOperationDef {
+    /// What pages call it by.
+    pub name: String,
+    /// The plugin function it runs.
+    pub function: String,
+    /// A write changes data: it needs an `Idempotency-Key` and is never read from a data source. Default: a read.
+    #[serde(default)]
+    pub writes: bool,
+    /// Input name -> type: `string`, `text`, `int`, `decimal`, `bool` or `date` (YYYY-MM-DD).
+    #[serde(default)]
+    pub input: std::collections::BTreeMap<String, String>,
+    /// The fields of the answer the app may see. A read answers a list of records, a write one record or nothing.
+    #[serde(default)]
+    pub result: Vec<String>,
+}
+
+pub const NEXUS_INPUT_TYPES: [&str; 6] = ["string", "text", "int", "decimal", "bool", "date"];
+
+fn nexus_name(name: &str, max: usize) -> bool {
+    !name.is_empty() && name.len() <= max && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+impl PluginNexusDef {
+    pub fn operation(&self, name: &str) -> Option<&NexusOperationDef> {
+        self.operations.iter().find(|o| o.name == name)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for op in &self.operations {
+            let name = &op.name;
+            if !nexus_name(name, 64) || !nexus_name(&op.function, 64) {
+                return Err(format!("`{name}`: names are lower case letters, digits and `_`, starting with a letter"));
+            }
+            if !seen.insert(name.as_str()) {
+                return Err(format!("`{name}` is declared twice"));
+            }
+            if op.input.len() > 32 || op.result.len() > 64 {
+                return Err(format!("`{name}`: at most 32 inputs and 64 result fields"));
+            }
+            if let Some((key, ty)) = op.input.iter().find(|(key, ty)| !nexus_name(key, 64) || !NEXUS_INPUT_TYPES.contains(&ty.as_str())) {
+                return Err(format!("`{name}`: input `{key}` = `{ty}` is not a name and one of {}", NEXUS_INPUT_TYPES.join(", ")));
+            }
+            if op.result.iter().any(|f| !nexus_name(f, 64)) {
+                return Err(format!("`{name}`: a result field is not a plain name"));
+            }
+            if op.result.is_empty() && !op.writes {
+                return Err(format!("`{name}`: a read lists the `result` fields the app may see"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PluginApiDef {
     /// Whether the block allows `operation` (one of [`API_OPERATIONS`]).
     pub fn allows(&self, operation: &str) -> bool {
@@ -1856,6 +1968,9 @@ pub enum ManifestError {
     #[error("`[[api]]`: {0}")]
     Api(String),
 
+    #[error("`[[nexus.operations]]`: {0}")]
+    Nexus(String),
+
     #[error("`[[inbound]]`: {0}")]
     Inbound(String),
 
@@ -2050,6 +2165,9 @@ impl PluginManifest {
                 )));
             }
         }
+        if let Some(nexus) = &manifest.nexus {
+            nexus.validate().map_err(ManifestError::Nexus)?;
+        }
         let mut hooks = std::collections::HashSet::new();
         for hook in &manifest.inbound {
             hook.validate().map_err(ManifestError::Inbound)?;
@@ -2230,6 +2348,31 @@ mod command_tests {
     }
 
     #[test]
+    fn nexus_operations_are_the_whole_contract_of_what_the_app_may_call() -> Result<(), ManifestError> {
+        let manifest = parse(
+            "[[nexus.operations]]\nname = \"request_leave\"\nfunction = \"request_leave\"\nwrites = true\n\
+             input = { leave_type = \"string\", start_date = \"date\" }\nresult = [\"id\"]\n\
+             [[nexus.operations]]\nname = \"my_leave\"\nfunction = \"my_leave_requests\"\nresult = [\"id\", \"state\"]\n",
+        )?;
+        let nexus = manifest.nexus.as_ref().expect("declared");
+        assert!(nexus.operation("request_leave").is_some_and(|o| o.writes && o.input.len() == 2));
+        assert!(nexus.operation("my_leave").is_some_and(|o| !o.writes), "a read by default");
+        assert!(nexus.operation("anything_else").is_none());
+        assert!(parse("")?.nexus.is_none(), "nothing is callable without the table");
+        for (label, text) in [
+            ("twice", "[[nexus.operations]]\nname = \"a\"\nfunction = \"f\"\nresult = [\"x\"]\n[[nexus.operations]]\nname = \"a\"\nfunction = \"g\"\nresult = [\"x\"]\n"),
+            ("bad name", "[[nexus.operations]]\nname = \"A-b\"\nfunction = \"f\"\nresult = [\"x\"]\n"),
+            ("bad function", "[[nexus.operations]]\nname = \"a\"\nfunction = \"f g\"\nresult = [\"x\"]\n"),
+            ("bad input type", "[[nexus.operations]]\nname = \"a\"\nfunction = \"f\"\nresult = [\"x\"]\ninput = { n = \"object\" }\n"),
+            ("a read shows nothing", "[[nexus.operations]]\nname = \"a\"\nfunction = \"f\"\n"),
+            ("unknown key", "[[nexus.operations]]\nname = \"a\"\nfunction = \"f\"\nresult = [\"x\"]\nextra = 1\n"),
+        ] {
+            assert!(matches!(parse(text), Err(ManifestError::Nexus(_) | ManifestError::Toml(_))), "{label}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn inbound_hooks_name_who_may_call_and_how_they_prove_it() -> Result<(), ManifestError> {
         let manifest = parse(
             "[[inbound]]\nname = \"signed\"\nfunction = \"on_signed\"\n\
@@ -2311,6 +2454,11 @@ mod command_tests {
         assert_eq!(all.data_scope("note").as_deref(), Some("branches.branch"));
         let some = parse("[data]\nisolation = \"user\"\napplies_to_models = [\"note\"]\n")?;
         assert_eq!(some.data_scope("note"), None, "built-in scopes are not provided ones");
+        assert!(some.data.as_ref().is_some_and(|d| d.owned("note") && !d.owned("other") && !d.shared("note")));
+        let shared = parse("[data]\nisolation = \"platform\"\n")?;
+        assert!(shared.data.as_ref().is_some_and(|d| d.shared("note")));
+        assert!(parse("[data]\nisolation = \"user\"\nsee_all_roles = [\"reviewer\"]\n").is_ok());
+        assert!(parse("[data]\nisolation = \"platform\"\nsee_all_roles = [\"reviewer\"]\n").is_err(), "see_all_roles is for user");
         let named = parse("[data]\nisolation = \"a.b\"\napplies_to_models = [\"note\"]\n")?;
         assert_eq!(named.data_scope("note").as_deref(), Some("a.b"));
         assert_eq!(named.data_scope("other"), None);

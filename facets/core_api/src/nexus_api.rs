@@ -38,12 +38,17 @@ const MAX_BODY: usize = 16 * 1024;
 /// Sign-in attempts per address per minute, and requests per device per minute.
 const TOKEN_PER_MINUTE: u32 = 30;
 const DEVICE_PER_MINUTE: u32 = 600;
+/// Lookups and decisions of device codes one signed-in person may make a minute, from all addresses together.
+const PERSON_TRIES_PER_MINUTE: u32 = 10;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/nexus/v1/discovery", get(discovery))
         .route("/api/nexus/v1/auth/authorize", post(authorize))
         .route("/api/nexus/v1/auth/token", post(token))
+        .route("/api/nexus/v1/auth/device", post(device_start))
+        .route("/api/nexus/v1/auth/device/request", get(device_request))
+        .route("/api/nexus/v1/auth/device/decision", post(device_decision))
         .route("/api/nexus/v1/auth/revoke", post(revoke_self))
         .route("/api/nexus/v1/catalog", get(catalog))
         .route("/api/nexus/v1/pages/{id}", get(page))
@@ -96,13 +101,18 @@ async fn core(state: &AppState, rid: &RequestId) -> Result<aether_core::database
 }
 
 /// Is the native app allowed in this organization? An administrator switches it off with `nexus.enabled = false`.
-async fn enabled(state: &AppState, org_db: &str) -> bool {
-    let value = aether_core::application::settings::get_setting(state, "nexus.enabled", Some(&aether_core::chatter::org_ref(org_db)))
-        .await
-        .ok()
-        .flatten()
-        .map(|setting| setting.value);
-    value != Some(Value::Bool(false))
+/// Off answers 403; a switch that cannot be read answers 503, so the app does not take a short outage for "switched off".
+async fn enabled(state: &AppState, rid: &RequestId, org_db: &str) -> Result<(), Response> {
+    match aether_core::application::settings::get_org_setting(state, &aether_core::chatter::org_ref(org_db), "nexus.enabled").await {
+        Ok(Some(setting)) if setting.value == Value::Bool(false) => {
+            Err(fail(rid, StatusCode::FORBIDDEN, "the app is switched off for this organization"))
+        }
+        Ok(_) => Ok(()),
+        Err(error) => {
+            log::warn!("nexus.enabled for `{org_db}`: {error}");
+            Err(fail(rid, StatusCode::SERVICE_UNAVAILABLE, "try again shortly"))
+        }
+    }
 }
 
 /// Count one more request for `bucket` from this address; `false` when it is over `per_minute`.
@@ -124,9 +134,7 @@ async fn session(state: &AppState, rid: &RequestId, headers: &HeaderMap) -> Resu
     let Some(found) = found else {
         return Err(fail(rid, StatusCode::UNAUTHORIZED, "sign in again"));
     };
-    if !enabled(state, &found.owner.org_db).await {
-        return Err(fail(rid, StatusCode::FORBIDDEN, "the app is switched off for this organization"));
-    }
+    enabled(state, rid, &found.owner.org_db).await?;
     if !api_token::allow(&format!("nexus-device:{}", found.device), DEVICE_PER_MINUTE) {
         return Err(fail(rid, StatusCode::TOO_MANY_REQUESTS, "slow down"));
     }
@@ -148,7 +156,7 @@ async fn discovery(State(state): State<AppState>, Extension(rid): Extension<Requ
             "server_id": server_id,
             "protocol_min": 1,
             "protocol_max": 1,
-            "auth_methods": ["authorization_code_pkce"],
+            "auth_methods": ["authorization_code_pkce", "device_code"],
             "min_client_versions": {},
             "organizations_selectable": false,
             "server_time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
@@ -322,6 +330,172 @@ struct Write {
     fields: Vec<String>,
 }
 
+/// The first answer of a request that already has one, or the refusal of a key that cannot be used; `None` when this
+/// request is the first and may go on.
+async fn early_answer(rid: &RequestId, org: &aether_core::databases::Db, user: &str, key: &str, request: &str) -> Option<Response> {
+    use crate::plugin_record_api::{Reservation, reserve};
+    match reserve(org, user, key, request).await {
+        Ok(Reservation::Mine) => None,
+        Ok(Reservation::Answered { status, body }) => Some(
+            (StatusCode::from_u16(status).unwrap_or(StatusCode::OK), [("content-type", "application/json"), ("idempotent-replayed", "true")], body).into_response(),
+        ),
+        Ok(Reservation::Busy) => Some(fail(rid, StatusCode::CONFLICT, "a request with this Idempotency-Key is still running; try again shortly")),
+        Ok(Reservation::Reused) => Some(fail(rid, StatusCode::UNPROCESSABLE_ENTITY, "this Idempotency-Key was already used for a different request")),
+        Err(error) => Some(database_failure(rid, error)),
+    }
+}
+
+/// The operation a page's action runs, when it runs one: the action's source is an `operation` source.
+fn operation_of(page: &Value, action: &str, kind: &str) -> Option<String> {
+    let declared = page["actions"].as_array()?.iter().find(|a| a["id"] == action && a["kind"] == kind)?;
+    let source = page["data"].as_array()?.iter().find(|d| d["id"] == declared["source"] && d["kind"] == "operation")?;
+    source["operation"].as_str().map(str::to_string)
+}
+
+/// Is `value` what the plugin declared for this input?
+fn input_fits(kind: &str, value: &Value) -> bool {
+    match (kind, value) {
+        ("string", Value::String(s)) => s.len() <= 500,
+        ("text", Value::String(s)) => s.len() <= 10_000,
+        ("int", Value::Number(n)) => n.is_i64() || n.is_u64(),
+        ("decimal", Value::Number(_)) => true,
+        ("decimal", Value::String(s)) => s.len() <= 40 && s.parse::<f64>().is_ok_and(f64::is_finite),
+        ("bool", Value::Bool(_)) => true,
+        ("date", Value::String(s)) => {
+            let part = |range: std::ops::Range<usize>| s.get(range).and_then(|p| p.parse::<u32>().ok());
+            s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && part(0..4).is_some() && part(5..7).is_some_and(|m| (1..=12).contains(&m)) && part(8..10).is_some_and(|d| (1..=31).contains(&d))
+        }
+        _ => false,
+    }
+}
+
+/// Only the fields the plugin declared as the operation's result.
+fn only_result(value: Value, fields: &[String]) -> Value {
+    match value {
+        Value::Object(mut map) => {
+            map.retain(|key, _| fields.contains(key));
+            Value::Object(map)
+        }
+        _ => Value::Null,
+    }
+}
+
+/// `GET /pages/{id}/data/{source}` for an operation source: the plugin's function runs as the caller and answers a list of
+/// records, of which only the declared `result` fields are sent. The function takes no input from the app.
+///
+/// The query carries the operation's declared inputs, and `limit` and `after` page through the answer by the `id` of its
+/// rows (an operation whose `result` has no `id` is not paged). The function still computes the whole answer each time.
+#[allow(clippy::too_many_arguments)]
+async fn operation_read(state: &AppState, peer: Option<Extension<ConnectInfo<SocketAddr>>>, rid: &RequestId, headers: &HeaderMap, session: &NexusSession, plugin: &str, operation: &str, raw: std::collections::HashMap<String, String>) -> Response {
+    let label = format!("nexus:{operation}");
+    let (mut identity, prepared, org) = match caller(state, rid, headers, peer, session, plugin, &label).await {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let def = prepared.loaded.manifest.nexus.as_ref().and_then(|n| n.operation(operation)).filter(|def| !def.writes).cloned();
+    let Some(def) = def else { return audited(rid, &org, &identity, plugin, &label, fail(rid, StatusCode::NOT_FOUND, "no such data source")).await };
+    let (inputs, query) = match (operation_inputs(&def, &raw), record_query(&raw.iter().filter(|(k, _)| matches!(k.as_str(), "after" | "limit")).map(|(k, v)| (k.clone(), v.clone())).collect())) {
+        (Ok(inputs), Ok(query)) => (inputs, query),
+        (Err(message), _) | (_, Err(message)) => return audited(rid, &org, &identity, plugin, &label, fail(rid, StatusCode::UNPROCESSABLE_ENTITY, &message)).await,
+    };
+    let limit = match query.limit {
+        None => 200,
+        Some(n) if (1..=200).contains(&n) => n as usize,
+        Some(_) => return audited(rid, &org, &identity, plugin, &label, fail(rid, StatusCode::UNPROCESSABLE_ENTITY, "`limit` is between 1 and 200")).await,
+    };
+    match aether_core::plugin_manager::api::run_as_caller(state, &mut identity, plugin, &def.function, Value::Object(inputs)).await {
+        Ok(answer) => {
+            let rows = match answer {
+                Value::Array(rows) => rows,
+                // `{ "data": [...] }` is a list; any other object is one row (a computed answer, like a preview).
+                Value::Object(mut map) => match map.remove("data") {
+                    Some(Value::Array(rows)) => rows,
+                    Some(other) => {
+                        map.insert("data".into(), other);
+                        vec![Value::Object(map)]
+                    }
+                    None => vec![Value::Object(map)],
+                },
+                _ => Vec::new(),
+            };
+            let mut rows: Vec<Value> = rows.into_iter().map(|row| only_result(row, &def.result)).collect();
+            let paged = def.result.iter().any(|f| f == "id");
+            if let (true, Some(after)) = (paged, &query.after) {
+                let start = rows.iter().position(|row| row["id"] == after.as_str()).map_or(rows.len(), |i| i + 1);
+                rows.drain(..start);
+            }
+            let more = rows.len() > limit;
+            rows.truncate(limit);
+            let next = if more && paged { rows.last().map(|row| row["id"].clone()) } else { None };
+            Json(json!({ "data": rows, "next": next })).into_response()
+        }
+        Err((status, message)) => fail(rid, StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), &message),
+    }
+}
+
+/// `POST /pages/{id}/actions/{action}` for an action that runs a write operation: the person's inputs, checked against the
+/// types the plugin declared, go to its function as the caller. An `Idempotency-Key` is required, so a retry cannot run it
+/// twice. The answer is the declared `result` fields.
+#[allow(clippy::too_many_arguments)]
+async fn operation_write(
+    state: &AppState,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    rid: &RequestId,
+    headers: &HeaderMap,
+    session: &NexusSession,
+    page: &str,
+    action: &str,
+    plugin: &str,
+    operation: &str,
+    body: ActionBody,
+) -> Response {
+    use crate::plugin_record_api::{answered, parse_idempotency_key, released};
+    let invalid = |message: &str| fail(rid, StatusCode::UNPROCESSABLE_ENTITY, message);
+    let key = match parse_idempotency_key(headers) {
+        Ok(Some(key)) => key,
+        Ok(None) => return invalid("send an Idempotency-Key: this action changes data"),
+        Err(message) => return invalid(&message),
+    };
+    let mut body = body;
+    let label = format!("nexus:{operation}");
+    let (mut identity, prepared, org) = match caller(state, rid, headers, peer, session, plugin, &label).await {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let def = prepared.loaded.manifest.nexus.as_ref().and_then(|n| n.operation(operation)).filter(|def| def.writes).cloned();
+    let Some(def) = def else { return audited(rid, &org, &identity, plugin, &label, fail(rid, StatusCode::NOT_FOUND, "no such action")).await };
+    // The record a row action was pressed on arrives as `id`; it is the operation's `id` input, if it declares one.
+    if let Some(row) = body.id.take() {
+        if !def.input.contains_key("id") || body.input.insert("id".into(), Value::String(row)).is_some() {
+            return audited(rid, &org, &identity, plugin, &label, invalid("this action takes no `id`")).await;
+        }
+    }
+    for (name, value) in &body.input {
+        match def.input.get(name) {
+            None => return audited(rid, &org, &identity, plugin, &label, invalid(&format!("`{name}` is not an input of this action"))).await,
+            Some(kind) if !input_fits(kind, value) => return audited(rid, &org, &identity, plugin, &label, invalid(&format!("`{name}` is not a {kind}"))).await,
+            Some(_) => {}
+        }
+    }
+    let user = session.owner.user.as_str();
+    let request = format!("nexus {page}/{action} {}", Value::Object(body.input.clone()));
+    if let Some(response) = early_answer(rid, &org, user, &key, &request).await {
+        return audited(rid, &org, &identity, plugin, &label, response).await;
+    }
+    // The plugin's call is audited by the call itself.
+    match aether_core::plugin_manager::api::run_as_caller(state, &mut identity, plugin, &def.function, Value::Object(body.input)).await {
+        Ok(answer) => {
+            let reply = json!({ "data": only_result(answer, &def.result) });
+            answered(&org, user, &key, 200, &reply.to_string()).await;
+            Json(reply).into_response()
+        }
+        Err((status, message)) => {
+            released(&org, user, &key).await;
+            fail(rid, StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY), &message)
+        }
+    }
+}
+
 /// What `action` of `page` may do with `body`. The page decides the model, the operation and the fields; the request only
 /// fills in values, so an action cannot write a field its page does not show (NXS-SEC-13, NXS-SEC-15).
 fn plan(page: &Value, action: &str, body: ActionBody) -> Result<Write, (StatusCode, String)> {
@@ -374,7 +548,7 @@ async fn page_action(
     headers: HeaderMap,
     Json(body): Json<ActionBody>,
 ) -> Response {
-    use crate::plugin_record_api::{Reservation, answered, parse_idempotency_key, released, reserve};
+    use crate::plugin_record_api::{answered, parse_idempotency_key, released};
     use aether_core::kernel::kernel_command;
     // shortcut: every session counts as "full" until multi-factor exists (auth_hardening.md); a write needs it then (NXS-SEC-37).
     let session = match session(&state, &rid, &headers).await {
@@ -385,6 +559,9 @@ async fn page_action(
         Ok(found) => found,
         Err(response) => return response,
     };
+    if let Some(operation) = operation_of(&artifact.page, &action, "invoke") {
+        return operation_write(&state, peer, &rid, &headers, &session, &id, &action, &artifact.plugin, &operation, body).await;
+    }
     let write = match plan(&artifact.page, &action, body) {
         Ok(write) => write,
         Err((status, message)) => return fail(&rid, status, &message),
@@ -405,21 +582,7 @@ async fn page_action(
     let user = session.owner.user.as_str();
     if let Some(key) = &key {
         let request = format!("nexus {id}/{action} {} {}", write.id.as_deref().unwrap_or(""), Value::Object(write.input.clone()));
-        let early = match reserve(&org, user, key, &request).await {
-            Ok(Reservation::Mine) => None,
-            Ok(Reservation::Answered { status, body }) => Some(
-                (
-                    StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
-                    [("content-type", "application/json"), ("idempotent-replayed", "true")],
-                    body,
-                )
-                    .into_response(),
-            ),
-            Ok(Reservation::Busy) => Some(fail(&rid, StatusCode::CONFLICT, "a request with this Idempotency-Key is still running; try again shortly")),
-            Ok(Reservation::Reused) => Some(fail(&rid, StatusCode::UNPROCESSABLE_ENTITY, "this Idempotency-Key was already used for a different request")),
-            Err(error) => Some(database_failure(&rid, error)),
-        };
-        if let Some(response) = early {
+        if let Some(response) = early_answer(&rid, &org, user, key, &request).await {
             return audited(&rid, &org, &identity, &plugin, &function, response).await;
         }
     }
@@ -476,6 +639,33 @@ struct DataQuery {
     limit: Option<u32>,
 }
 
+/// The query of a record source: `after` and `limit`, nothing else.
+fn record_query(raw: &std::collections::HashMap<String, String>) -> Result<DataQuery, String> {
+    if let Some(extra) = raw.keys().find(|key| !matches!(key.as_str(), "after" | "limit")) {
+        return Err(format!("`{extra}` is not a parameter of this data source"));
+    }
+    let limit = raw.get("limit").map(|n| n.parse::<u32>().map_err(|_| "`limit` is a number".to_string())).transpose()?;
+    Ok(DataQuery { after: raw.get("after").cloned(), limit })
+}
+
+/// An operation's inputs from a query string, each checked against the type the plugin declared.
+fn operation_inputs(def: &aether_core::plugin_manager::models::plugin_def::NexusOperationDef, raw: &std::collections::HashMap<String, String>) -> Result<serde_json::Map<String, Value>, String> {
+    let mut inputs = serde_json::Map::new();
+    for (name, text) in raw.iter().filter(|(key, _)| !matches!(key.as_str(), "after" | "limit")) {
+        let kind = def.input.get(name).ok_or_else(|| format!("`{name}` is not an input of this data source"))?;
+        let value = match kind.as_str() {
+            "int" => text.parse::<i64>().map(Value::from).map_err(|_| format!("`{name}` is not an int"))?,
+            "bool" => Value::Bool(match text.as_str() { "true" => true, "false" => false, _ => return Err(format!("`{name}` is not a bool")) }),
+            _ => Value::String(text.clone()),
+        };
+        if !input_fits(kind, &value) {
+            return Err(format!("`{name}` is not a {kind}"));
+        }
+        inputs.insert(name.clone(), value);
+    }
+    Ok(inputs)
+}
+
 /// `GET /pages/{id}/data/{source}`: the rows of one record source of a page, as the caller. The page decides the model and
 /// the fields; the request decides nothing else, so a page cannot be used to read what it does not show. The plugin must
 /// still offer the model for `list` in `[[api]]`, and the record and field rules apply exactly as for the web API.
@@ -484,7 +674,7 @@ async fn page_data(
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Extension(rid): Extension<RequestId>,
     Path((id, source)): Path<(String, String)>,
-    axum::extract::Query(query): axum::extract::Query<DataQuery>,
+    axum::extract::Query(raw): axum::extract::Query<std::collections::HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     use aether_core::kernel::kernel_command;
@@ -495,6 +685,13 @@ async fn page_data(
     let (_, artifact) = match open_page(&state, &rid, &session, &id).await {
         Ok(found) => found,
         Err(response) => return response,
+    };
+    if let Some(operation) = artifact.page["data"].as_array().and_then(|list| list.iter().find(|d| d["id"] == source.as_str() && d["kind"] == "operation")).and_then(|d| d["operation"].as_str()) {
+        return operation_read(&state, peer, &rid, &headers, &session, &artifact.plugin, operation, raw).await;
+    }
+    let query = match record_query(&raw) {
+        Ok(query) => query,
+        Err(message) => return fail(&rid, StatusCode::UNPROCESSABLE_ENTITY, &message),
     };
     let declared = artifact.page.get("data").and_then(Value::as_array).and_then(|list| {
         list.iter().find(|d| d["id"] == source.as_str() && d["kind"] == "record")
@@ -584,6 +781,23 @@ struct AuthorizeBody {
     redirect_uri: String,
     #[serde(default)]
     state: Option<String>,
+    /// The person's second factor, when the organization's policy asks for it (`mfa_api::require`).
+    #[serde(default)]
+    mfa_code: Option<String>,
+}
+
+/// `None` when the person may go on: no second factor is needed, or the code was right. Otherwise the answer to send, which
+/// says in `error.mfa` what the page does next (`code`, `enroll` or `wait`).
+async fn second_factor(state: &AppState, rid: &RequestId, identity: &aether_core::access::identity::Identity, user: &str, code: Option<&str>) -> Option<Response> {
+    match crate::mfa_api::require(state, identity, user, code).await {
+        Ok(Ok(())) => None,
+        Ok(Err(refusal)) => {
+            let status = if refusal == crate::mfa_api::Refusal::Locked { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::FORBIDDEN };
+            let code = if status == StatusCode::FORBIDDEN { "denied" } else { "rate_limited" };
+            Some((status, Json(json!({ "error": { "code": code, "message": refusal.message(), "request_id": rid.0, "mfa": refusal.next() } }))).into_response())
+        }
+        Err(error) => Some(database_failure(rid, error)),
+    }
 }
 
 /// A person signed in on the web asks for a login code for their app. The page that calls this shows the person what
@@ -604,13 +818,16 @@ async fn authorize(
             return fail(&rid, status, message);
         }
     };
-    // shortcut: every session counts as "full" until multi-factor exists (auth_hardening.md); check it here then (NXS-SEC-37).
     let user = match (&identity.actor, &identity.session) {
         (Actor::User(user), Some(_)) => user.clone(),
         _ => return fail(&rid, StatusCode::UNAUTHORIZED, "sign in to connect the app"),
     };
-    if !enabled(&state, &identity.org_db).await {
-        return fail(&rid, StatusCode::FORBIDDEN, "the app is switched off for this organization");
+    if let Err(response) = enabled(&state, &rid, &identity.org_db).await {
+        return response;
+    }
+    // The organization's second-factor policy (NXS-SEC-37): the app is no way around it.
+    if let Some(response) = second_factor(&state, &rid, &identity, &user, body.mfa_code.as_deref()).await {
+        return response;
     }
     if body.state.as_ref().is_some_and(|s| s.len() > 256) {
         return fail(&rid, StatusCode::BAD_REQUEST, "state is too long");
@@ -652,6 +869,8 @@ struct ProofBody {
 #[serde(tag = "grant_type", rename_all = "snake_case", deny_unknown_fields)]
 enum TokenRequest {
     AuthorizationCode { code: String, code_verifier: String, redirect_uri: String, device: DeviceBody },
+    #[serde(rename = "urn:ietf:params:oauth:grant-type:device_code")]
+    DeviceCode { device_code: String, device: DeviceBody },
     RefreshToken { refresh_token: String, proof: ProofBody },
 }
 
@@ -665,6 +884,175 @@ fn tokens_response(tokens: &store::Tokens, server_id: &str) -> Response {
         "server_id": server_id,
     }))
     .into_response()
+}
+
+/// Like [`fail`], with a `reason` the app can act on (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`).
+fn fail_reason(rid: &RequestId, status: StatusCode, message: &str, reason: &str) -> Response {
+    let code = if status == StatusCode::FORBIDDEN { "denied" } else { "invalid" };
+    (status, Json(json!({ "error": { "code": code, "message": message, "request_id": rid.0, "reason": reason } }))).into_response()
+}
+
+/// Register the app's device for a person whose sign-in was just approved (a login code or a device code) and start its session.
+async fn begin_device(state: &AppState, core: &aether_core::databases::Db, rid: &RequestId, owner: &Owner, device: &DeviceBody, now: u64) -> Result<Result<store::Tokens, StoreError>, Response> {
+    enabled(state, rid, &owner.org_db).await?;
+    let new = NewDevice { name: &device.name, platform: &device.platform, app_version: &device.app_version, public_key: &device.public_key };
+    let id = match store::register_device(core, owner, new).await {
+        Ok(id) => id,
+        Err(StoreError::Invalid(message)) => return Err(fail(rid, StatusCode::BAD_REQUEST, &message)),
+        Err(error) => return Err(database_failure(rid, error)),
+    };
+    Ok(store::start_session(core, &id, owner, now).await)
+}
+
+/// The address a request came from, as text, for the person who is asked to approve it.
+fn address_of(state: &AppState, headers: &HeaderMap, peer: Option<ConnectInfo<SocketAddr>>) -> String {
+    let trusted = state.config.server.as_ref().map(|s| s.trusted_proxies.as_slice()).unwrap_or(&[]);
+    aether_core::access::ip::client_ip(headers, peer.map(|ConnectInfo(a)| a.ip()), trusted).map(|ip| ip.to_string()).unwrap_or_default()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceStartBody {
+    name: String,
+    platform: String,
+}
+
+/// `POST /auth/device`: an app with no usable browser asks for a code to show. No sign-in. The person types the short code
+/// at `verification_path` on the server's web app, and the app polls `/auth/token` with the `device_code` grant.
+async fn device_start(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Extension(rid): Extension<RequestId>,
+    headers: HeaderMap,
+    Json(body): Json<DeviceStartBody>,
+) -> Response {
+    use aether_core::access::nexus_device::{self as device_codes, INTERVAL, Requested, TTL};
+    let peer = peer.map(|Extension(p)| p);
+    if !within_budget(&state, &headers, peer, "device_start", 10) {
+        return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute");
+    }
+    if body.name.trim().is_empty() || body.platform.trim().is_empty() {
+        return fail(&rid, StatusCode::BAD_REQUEST, "name and platform are required");
+    }
+    let core = match core(&state, &rid).await {
+        Ok(core) => core,
+        Err(response) => return response,
+    };
+    let ip = address_of(&state, &headers, peer);
+    match device_codes::start(&core, &Requested { name: &body.name, platform: &body.platform, ip: &ip }, unix_now()).await {
+        Err(StoreError::Invalid(message)) => fail(&rid, StatusCode::TOO_MANY_REQUESTS, &message),
+        Ok(grant) => Json(json!({
+            "device_code": grant.device_code,
+            "user_code": grant.user_code,
+            "verification_path": "/web/nexus/device",
+            "expires_in": TTL,
+            "interval": INTERVAL,
+        }))
+        .into_response(),
+        Err(error) => database_failure(&rid, error),
+    }
+}
+
+/// A person signed in on the web (a session cookie, as for `authorize`), and the organization the request is for.
+async fn web_person(state: &AppState, rid: &RequestId, headers: &HeaderMap, peer: Option<ConnectInfo<SocketAddr>>, uri: &Uri) -> Result<(aether_core::access::identity::Identity, String), Response> {
+    let identity = identify(state, headers, peer.map(|ConnectInfo(a)| a.ip()), uri).await.map_err(|error| {
+        let (status, message) = error.http();
+        fail(rid, status, message)
+    })?;
+    match (&identity.actor, &identity.session) {
+        (Actor::User(user), Some(_)) => {
+            let user = user.clone();
+            Ok((identity, user))
+        }
+        _ => Err(fail(rid, StatusCode::UNAUTHORIZED, "sign in to connect the app")),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodeQuery {
+    user_code: String,
+}
+
+/// `GET /auth/device/request?user_code=`: what the person is about to approve, to check it is their own app.
+async fn device_request(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Extension(rid): Extension<RequestId>,
+    headers: HeaderMap,
+    uri: Uri,
+    axum::extract::Query(query): axum::extract::Query<CodeQuery>,
+) -> Response {
+    let peer = peer.map(|Extension(p)| p);
+    if !within_budget(&state, &headers, peer, "device_lookup", 20) {
+        return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute");
+    }
+    let user = match web_person(&state, &rid, &headers, peer, &uri).await {
+        Ok((_, user)) => user,
+        Err(response) => return response,
+    };
+    // Per person as well as per address: many addresses do not multiply what one account may try.
+    if !api_token::allow(&format!("nexus:device_try:{user}"), PERSON_TRIES_PER_MINUTE) {
+        return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute");
+    }
+    let core = match core(&state, &rid).await {
+        Ok(core) => core,
+        Err(response) => return response,
+    };
+    match aether_core::access::nexus_device::lookup(&core, &query.user_code, unix_now()).await {
+        Ok(Some(found)) => Json(json!({ "name": found.name, "platform": found.platform, "ip": found.ip, "requested_at": found.issued_at })).into_response(),
+        Ok(None) => fail(&rid, StatusCode::NOT_FOUND, "there is no such code, or it ran out"),
+        Err(error) => database_failure(&rid, error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionBody {
+    user_code: String,
+    approve: bool,
+    #[serde(default)]
+    mfa_code: Option<String>,
+}
+
+/// `POST /auth/device/decision`: the person approves the app (after their second factor, where the policy asks for it) or refuses it.
+async fn device_decision(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Extension(rid): Extension<RequestId>,
+    headers: HeaderMap,
+    uri: Uri,
+    Json(body): Json<DecisionBody>,
+) -> Response {
+    let peer = peer.map(|Extension(p)| p);
+    if !within_budget(&state, &headers, peer, "device_decision", 20) {
+        return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute");
+    }
+    let (identity, user) = match web_person(&state, &rid, &headers, peer, &uri).await {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if !api_token::allow(&format!("nexus:device_try:{user}"), PERSON_TRIES_PER_MINUTE) {
+        return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute");
+    }
+    if body.approve {
+        if let Err(response) = enabled(&state, &rid, &identity.org_db).await {
+            return response;
+        }
+        if let Some(response) = second_factor(&state, &rid, &identity, &user, body.mfa_code.as_deref()).await {
+            return response;
+        }
+    }
+    let core = match core(&state, &rid).await {
+        Ok(core) => core,
+        Err(response) => return response,
+    };
+    let approver = Owner { user, org_db: identity.org_db.clone() };
+    match aether_core::access::nexus_device::decide(&core, &body.user_code, body.approve.then_some(&approver), unix_now()).await {
+        Ok(true) => Json(json!({ "done": true })).into_response(),
+        Ok(false) => fail(&rid, StatusCode::NOT_FOUND, "there is no such code, or it ran out"),
+        Err(error) => database_failure(&rid, error),
+    }
 }
 
 /// Sign in with a code, or refresh. A refused attempt says no more than "could not be completed", whichever rule it
@@ -696,16 +1084,25 @@ async fn token(
                 Err(StoreError::Auth(_)) => return fail(&rid, StatusCode::BAD_REQUEST, "the sign-in could not be completed"),
                 Err(error) => return database_failure(&rid, error),
             };
-            if !enabled(&state, &owner.org_db).await {
-                return fail(&rid, StatusCode::FORBIDDEN, "the app is switched off for this organization");
+            match begin_device(&state, &core, &rid, &owner, &device, now).await {
+                Ok(issued) => issued,
+                Err(response) => return response,
             }
-            let new = NewDevice { name: &device.name, platform: &device.platform, app_version: &device.app_version, public_key: &device.public_key };
-            let id = match store::register_device(&core, &owner, new).await {
-                Ok(id) => id,
-                Err(StoreError::Invalid(message)) => return fail(&rid, StatusCode::BAD_REQUEST, &message),
+        }
+        TokenRequest::DeviceCode { device_code, device } => {
+            use aether_core::access::nexus_device::{self as device_codes, Poll};
+            let owner = match device_codes::poll(&core, &device_code, now).await {
+                Ok(Poll::Approved(owner)) => owner,
+                Ok(Poll::Pending) => return fail_reason(&rid, StatusCode::BAD_REQUEST, "the person has not decided yet", "authorization_pending"),
+                Ok(Poll::SlowDown) => return fail_reason(&rid, StatusCode::BAD_REQUEST, "ask less often", "slow_down"),
+                Ok(Poll::Denied) => return fail_reason(&rid, StatusCode::FORBIDDEN, "the person refused this app", "access_denied"),
+                Ok(Poll::Expired) => return fail_reason(&rid, StatusCode::BAD_REQUEST, "the code ran out: start again", "expired_token"),
                 Err(error) => return database_failure(&rid, error),
             };
-            store::start_session(&core, &id, &owner, now).await
+            match begin_device(&state, &core, &rid, &owner, &device, now).await {
+                Ok(issued) => issued,
+                Err(response) => return response,
+            }
         }
         TokenRequest::RefreshToken { refresh_token, proof } => {
             let Ok(signature) = STANDARD.decode(&proof.signature) else {
@@ -716,10 +1113,23 @@ async fn token(
     };
     match issued {
         Ok(tokens) => tokens_response(&tokens, &server_id),
-        Err(StoreError::Auth(error)) => {
-            // shortcut: no audit row yet; the audit chain write for reuse and revocation belongs here (NXS-SEC-07).
-            if error == AuthError::ReuseDetected {
-                log::warn!("nexus: a refresh token was reused, its device was signed out ({})", rid.0);
+        Err(StoreError::Auth(_)) => fail(&rid, StatusCode::UNAUTHORIZED, "sign in again"),
+        Err(StoreError::Reused(owner)) => {
+            // The device is already signed out; the person's audit trail says so (NXS-SEC-07).
+            log::warn!("nexus: a refresh token was reused, its device was signed out ({})", rid.0);
+            let context = aether_core::access::audit::AuditContext {
+                actor: Actor::User(owner.user.clone()),
+                request_id: rid.0.clone(),
+                ip: Some(address_of(&state, &headers, peer)).filter(|ip| !ip.is_empty()),
+                user_agent: None,
+            };
+            match state.org(&owner.org_db).await {
+                Ok(org) => {
+                    if let Err(error) = aether_core::access::audit::record_plugin_call(&org, &context, "kernel", "nexus:token_reuse", 401).await {
+                        log::error!("nexus: the audit row for a reused refresh token was not written: {error}");
+                    }
+                }
+                Err(error) => log::error!("nexus: the audit row for a reused refresh token was not written: {error}"),
             }
             fail(&rid, StatusCode::UNAUTHORIZED, "sign in again")
         }
@@ -859,6 +1269,47 @@ mod tests {
             assert_eq!(refused("remove", &json!({ "id": bad }).to_string()).0, 422, "{bad:?}");
         }
         assert!(serde_json::from_str::<ActionBody>(r#"{"input":{"title":"A"},"model":"lead"}"#).is_err(), "the request cannot name a model");
+    }
+
+    #[test]
+    fn an_operation_gets_only_inputs_of_the_declared_types_and_shows_only_declared_fields() {
+        let page = json!({
+            "data": [{ "kind": "operation", "id": "ask", "operation": "request_leave" }, { "kind": "record", "id": "rows", "model": "m", "fields": [], "page_size": 5 }],
+            "actions": [{ "kind": "invoke", "id": "go", "source": "ask" }, { "kind": "invoke", "id": "save", "source": "rows", "operation": "create" }, { "kind": "refresh", "id": "again" }],
+        });
+        assert_eq!(operation_of(&page, "go", "invoke").as_deref(), Some("request_leave"));
+        assert_eq!(operation_of(&page, "save", "invoke"), None, "a record write is not an operation");
+        assert_eq!(operation_of(&page, "again", "invoke"), None);
+        assert_eq!(operation_of(&page, "nope", "invoke"), None);
+        for (kind, good, bad) in [
+            ("string", json!("x"), json!(1)),
+            ("text", json!("long"), json!(null)),
+            ("int", json!(3), json!(1.5)),
+            ("decimal", json!("2.50"), json!("2,5")),
+            ("bool", json!(true), json!("true")),
+            ("date", json!("2026-12-06"), json!("2026-13-06")),
+        ] {
+            assert!(input_fits(kind, &good), "{kind} accepts {good}");
+            assert!(!input_fits(kind, &bad), "{kind} refuses {bad}");
+        }
+        assert!(!input_fits("date", &json!("12/06/2026")) && !input_fits("string", &json!("x".repeat(501))) && !input_fits("object", &json!({})));
+        let shown = only_result(json!({ "id": "r1", "state": "ok", "secret": "no" }), &["id".into(), "state".into()]);
+        assert_eq!(shown, json!({ "id": "r1", "state": "ok" }));
+        assert_eq!(only_result(json!("text"), &["id".into()]), Value::Null);
+    }
+
+    #[test]
+    fn a_read_takes_its_declared_inputs_from_the_query_and_a_record_source_only_after_and_limit() {
+        use aether_core::plugin_manager::models::plugin_def::NexusOperationDef;
+        let def = NexusOperationDef { name: "p".into(), function: "f".into(), writes: false, input: [("on".to_string(), "date".to_string()), ("n".to_string(), "int".to_string()), ("all".to_string(), "bool".to_string())].into(), result: vec!["id".into()] };
+        let query = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<std::collections::HashMap<_, _>>();
+        let inputs = operation_inputs(&def, &query(&[("on", "2026-12-06"), ("n", "3"), ("all", "true"), ("limit", "5"), ("after", "x")])).unwrap();
+        assert_eq!(Value::Object(inputs), json!({ "on": "2026-12-06", "n": 3, "all": true }), "paging is not an input");
+        for bad in [("on", "6/12"), ("n", "x"), ("all", "yes"), ("other", "1")] {
+            assert!(operation_inputs(&def, &query(&[bad])).is_err(), "{bad:?}");
+        }
+        assert_eq!(record_query(&query(&[("limit", "5"), ("after", "r:1")])).unwrap().limit, Some(5));
+        assert!(record_query(&query(&[("limit", "five")])).is_err() && record_query(&query(&[("on", "x")])).is_err());
     }
 
     #[test]

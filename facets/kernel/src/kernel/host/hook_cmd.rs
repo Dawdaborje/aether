@@ -27,15 +27,13 @@ async fn author(ctx: &PluginHostContext) -> Result<String, HostError> {
         Actor::User(user) => user.clone(),
         _ => return Err(HostError::Denied("hooks are kept for a signed-in person or the system".into())),
     };
-    let core = ctx
+    let databases = ctx
         .services()?
-        .core
+        .databases
         .clone()
         .ok_or_else(|| HostError::Message("hooks are not available here".into()))?;
-    // `has_permission` moves its session between databases: a session of its own.
-    let session = surrealdb::Surreal::clone(&core);
     for permission in [UI_CUSTOMIZE, HOOK_MANAGE] {
-        let allowed = crate::org_admin::has_permission(&session, &ctx.namespace, &ctx.database, &user, permission)
+        let allowed = crate::org_admin::has_permission(&databases, &ctx.database, &user, permission)
             .await
             .map_err(|error| HostError::Message(format!("permission check: {error}")))?;
         if !allowed {

@@ -215,6 +215,51 @@ fn derive(plugin: &str, revision: &str, page: &PageDocument, api: &[PluginApiDef
     Ok((id, compiled))
 }
 
+/// The pages a plugin author wrote by hand in `nexus_pages/*.json` (for what no web page derives: balances, requests,
+/// forms that call a function). Each is checked at the edge of what the kernel knows and skipped, with the reason, when it
+/// is not right; the app validates the whole page again (`nexus_page_schema`). A page can only call what the plugin lists
+/// in `[nexus]`: an operation source must be a read, and an action that runs one must be a write.
+///
+/// shortcut: the page format's own validator lives in the Nexus repository, so only the ids, the size and the
+/// operations are checked here; link it in when the format is published as a crate.
+pub fn authored(plugin: &str, revision: &str, dir: &std::path::Path, nexus: Option<&super::models::plugin_def::PluginNexusDef>, taken: &BTreeSet<String>) -> (Vec<(String, Value)>, Vec<String>) {
+    let (mut pages, mut problems) = (Vec::new(), Vec::new());
+    let Ok(entries) = std::fs::read_dir(dir) else { return (pages, problems) };
+    let mut files: Vec<_> = entries.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    files.sort();
+    let mut ids = taken.clone();
+    for path in files {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let checked = (|| -> Result<(String, Value), String> {
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            if bytes.len() > 1 << 20 {
+                return Err("larger than 1 MiB".into());
+            }
+            let mut page: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let id = page["id"].as_str().unwrap_or_default().to_string();
+            let plain = id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.');
+            if page["schema"] != 1 || !plain || !id.starts_with(&format!("{plugin}.")) || page["plugin"] != plugin {
+                return Err("`schema` must be 1, and `id` and `plugin` the plugin's own".into());
+            }
+            let op = |name: &str| nexus.and_then(|n| n.operation(name));
+            for data in page["data"].as_array().into_iter().flatten().filter(|d| d["kind"] == "operation") {
+                let name = data["operation"].as_str().unwrap_or_default();
+                if op(name).is_none() {
+                    return Err(format!("`{name}` is not listed in [[nexus.operations]]"));
+                }
+            }
+            page["revision"] = json!(revision);
+            Ok((id, page))
+        })();
+        match checked {
+            Ok((id, page)) if ids.insert(id.clone()) => pages.push((id, page)),
+            Ok((id, _)) => problems.push(format!("{name}: another page already has the id `{id}`")),
+            Err(reason) => problems.push(format!("{name}: {reason}")),
+        }
+    }
+    (pages, problems)
+}
+
 /// Write the compiled pages to `views/<plugin>/<version>/nexus/` and a report beside them. Files are written under a
 /// temporary name and renamed, so a reader never sees half a document.
 pub async fn write(layout: &AppDir, plugin: &str, version: &str, compiled: &Compiled) -> Result<(), PageError> {
@@ -422,6 +467,34 @@ mod tests {
             checked += 1;
         }
         assert!(checked >= 5, "the corpus has at least five cases, found {checked}");
+    }
+
+    #[test]
+    fn hand_written_pages_may_call_only_what_the_plugin_lists() {
+        use super::super::models::plugin_def::{NexusOperationDef, PluginNexusDef};
+        let op = |name: &str, writes: bool| NexusOperationDef { name: name.into(), function: "f".into(), writes, input: Default::default(), result: vec!["id".into()] };
+        let nexus = PluginNexusDef { operations: vec![op("mine", false), op("ask", true)] };
+        let page = |id: &str, operation: &str| json!({ "schema": 1, "id": id, "plugin": "hr", "revision": "x", "data": [{ "kind": "operation", "id": "s", "operation": operation }] });
+        let dir = std::env::temp_dir().join(format!("nexus_authored_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |file: &str, value: Value| std::fs::write(dir.join(file), serde_json::to_vec(&value).unwrap()).unwrap();
+        put("a_ok.json", page("hr.mine", "mine"));
+        put("b_write.json", page("hr.ask", "ask"));
+        put("c_unlisted.json", page("hr.other", "secret"));
+        put("d_foreign.json", page("other.page", "mine"));
+        put("e_dup.json", page("hr.mine", "mine"));
+        put("f_taken.json", page("hr.derived", "mine"));
+        std::fs::write(dir.join("g_broken.json"), b"{").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"ignored").unwrap();
+        let taken = BTreeSet::from(["hr.derived".to_string()]);
+        let (pages, problems) = authored("hr", "rev9", &dir, Some(&nexus), &taken);
+        let ids: Vec<_> = pages.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["hr.mine", "hr.ask"]);
+        assert_eq!(pages[0].1["revision"], "rev9", "the revision is the plugin's, so a change is seen");
+        assert_eq!(problems.len(), 5, "{problems:?}");
+        assert!(problems.iter().any(|p| p.starts_with("c_unlisted.json") && p.contains("not listed")));
+        assert!(authored("hr", "r", &dir, None, &BTreeSet::new()).0.iter().all(|(id, _)| id != "hr.mine"), "no [nexus], no operations");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

@@ -4,7 +4,7 @@ use argon2::{
 };
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
-use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::RecordId, types::SurrealValue};
 use thiserror::Error;
 
 #[derive(Debug, Error)]

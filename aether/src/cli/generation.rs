@@ -45,12 +45,13 @@ csrf_trusted_origins = ["http://localhost:7856", "http://127.0.0.1:7856"]
 is_development_mode = false
 is_development_with_assets = false
 
+# To run the database inside Aether instead of an external SurrealDB, delete `host`, `port`, `user` and `password`
+# below and set `path = "data/db"` (a folder; `memory` keeps nothing). Both together are an error.
 [database]
 host = "localhost"
 port = 8000
 user = "root"
 password = "root"
-namespace = "aether"
 
 [cache]
 backend = "moka"

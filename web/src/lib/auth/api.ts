@@ -55,7 +55,13 @@ export async function fetchAuthMethods(): Promise<AuthMethods> {
 	return res.json();
 }
 
-export async function loginLocal(username: string, password: string): Promise<MeResponse['user']> {
+/** The sign-in passed the password but still needs the second factor: its code, or setting one up first. */
+export type MfaNeeded = { mfa: 'code' | 'enroll' };
+
+export async function loginLocal(
+	username: string,
+	password: string
+): Promise<MfaNeeded | MeResponse['user']> {
 	let res: Response;
 	try {
 		res = await apiFetch('/api/auth/login', {
@@ -74,7 +80,7 @@ export async function loginLocal(username: string, password: string): Promise<Me
 		if (res.status >= 500 && typeof body.error !== 'string') throw new ServerUnavailableError();
 		throw new Error(body.error ?? 'Login failed');
 	}
-	return body.user;
+	return typeof body.mfa === 'string' ? { mfa: body.mfa } : body.user;
 }
 
 /**
@@ -208,7 +214,7 @@ export async function clearProfileAvatar(): Promise<AuthUser> {
 export async function consumeMagicLink(
 	token: string,
 	newPassword?: string
-): Promise<{ ok: boolean; purpose?: string; path?: string }> {
+): Promise<MfaNeeded | { ok: boolean; purpose?: string; path?: string }> {
 	const res = await apiFetch('/api/auth/magic-link/consume', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },

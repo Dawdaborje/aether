@@ -49,6 +49,14 @@ pub enum IdentityError {
     #[error("API access is switched off")]
     ApiDisabled,
 
+    /// The session gave no second factor and the organization's policy now asks for one.
+    #[error("{MFA_SIGN_IN_AGAIN}")]
+    MfaRequired,
+
+    /// The policy or the factor could not be read; the session is refused rather than let in.
+    #[error("second factor check: {0}")]
+    MfaCheck(String),
+
     #[error("database error: {0}")]
     Database(#[from] surrealdb::Error),
 
@@ -71,7 +79,8 @@ impl IdentityError {
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "too many requests"),
             Self::InvalidToken => (StatusCode::UNAUTHORIZED, "invalid or expired token"),
             Self::ApiDisabled => (StatusCode::FORBIDDEN, "API access is switched off"),
-            Self::Database(_) | Self::Audit(_) => {
+            Self::MfaRequired => (StatusCode::FORBIDDEN, MFA_SIGN_IN_AGAIN),
+            Self::Database(_) | Self::Audit(_) | Self::MfaCheck(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "database error")
             }
         }
@@ -79,6 +88,31 @@ impl IdentityError {
 }
 
 pub use aether_core_base::access::RuleCache;
+
+/// What a session refused for want of a second factor is told; [`mark_mfa_refusal`] recognises the refusal by it.
+pub const MFA_SIGN_IN_AGAIN: &str = "this organization requires a second factor; sign in again";
+
+/// Each endpoint writes `identify`'s refusal as `{ "error": message }` with its own helper; this adds
+/// `"mfa": "sign_in_again"` to the [`IdentityError::MfaRequired`] one in a single place (a layer on the router), so the
+/// web app knows to send the person to sign in again. Only small `403` bodies are read.
+pub async fn mark_mfa_refusal(response: axum::response::Response) -> axum::response::Response {
+    use axum::body::{Body, HttpBody};
+    if response.status() != axum::http::StatusCode::FORBIDDEN
+        || response.body().size_hint().upper().is_none_or(|size| size > 1024)
+    {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 1024).await.unwrap_or_default();
+    if let Ok(serde_json::Value::Object(mut object)) = serde_json::from_slice(&bytes)
+        && object.get("error").and_then(|error| error.as_str()) == Some(MFA_SIGN_IN_AGAIN)
+    {
+        object.insert("mfa".into(), "sign_in_again".into());
+        parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+        return axum::response::Response::from_parts(parts, Body::from(serde_json::Value::Object(object).to_string()));
+    }
+    axum::response::Response::from_parts(parts, Body::from(bytes))
+}
 
 /// The outcome of [`identify`].
 #[derive(Debug, Clone)]
@@ -226,6 +260,9 @@ async fn identify_inner(
         Some(session) => {
             let user_id = record_id_string(&session.user.id);
             if session.user.is_super_user || is_member(state, &user_id, &org_db).await? {
+                if session.mfa_at_unix.is_none() {
+                    refuse_without_factor(state, &core, &org_db, &user_id).await?;
+                }
                 actor = Actor::User(user_id);
                 Some(session)
             } else {
@@ -341,18 +378,22 @@ pub async fn identify_api(
     let setting = |key: &'static str| {
         let org_ref = org_ref.clone();
         async move {
-            crate::application::settings::get_setting(state, key, Some(&org_ref))
+            crate::application::settings::get_org_setting(state, &org_ref, key)
                 .await
-                .ok()
-                .flatten()
-                .map(|setting| setting.value)
+                .map(|setting| setting.map(|setting| setting.value))
         }
     };
-    if setting("api.enabled").await == Some(serde_json::Value::Bool(false)) {
+    // A switch that cannot be read refuses the token rather than letting it in.
+    let api_enabled = setting("api.enabled")
+        .await
+        .map_err(|error| IdentityError::Database(surrealdb::Error::internal(error.to_string())))?;
+    if api_enabled == Some(serde_json::Value::Bool(false)) {
         return Err(IdentityError::ApiDisabled);
     }
     let per_minute = setting("api.rate_per_minute")
         .await
+        .ok()
+        .flatten()
         .and_then(|v| v.as_u64())
         .map_or(600, |n| u32::try_from(n).unwrap_or(u32::MAX));
     if !super::api_token::allow(&row.id, per_minute) {
@@ -457,7 +498,7 @@ fn visitor_key(raw_token: &str) -> String {
 async fn find_visitor(
     state: &AppState,
     org_db: &str,
-    org: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    org: &surrealdb::Surreal<surrealdb::engine::any::Any>,
     raw_token: &str,
 ) -> Result<Option<visitor::Visitor>, surrealdb::Error> {
     let key = visitor_key(raw_token);
@@ -489,7 +530,7 @@ async fn find_visitor(
 async fn touch_visitor(
     state: &AppState,
     org_db: &str,
-    org: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    org: &surrealdb::Surreal<surrealdb::engine::any::Any>,
     visitor_id: &str,
 ) -> Result<(), surrealdb::Error> {
     let key = format!("visitor_seen:{visitor_id}");
@@ -598,6 +639,33 @@ async fn is_disabled(state: &AppState, names: &[String]) -> Result<bool, surreal
     let core = state.core().await?;
     let disabled = crate::org_admin::disabled_db_names(&core).await?;
     Ok(names.iter().any(|name| disabled.contains(name)))
+}
+
+/// A session that gave no second factor, in an organization whose policy asks this person for one, is refused: they
+/// must sign in again and give it. One cached settings read when the policy is `off`; the factor is read only otherwise.
+/// A policy that cannot be read refuses too, since reading it as "none" would let a `required` organization in.
+async fn refuse_without_factor(
+    state: &AppState,
+    core: &surrealdb::Surreal<surrealdb::engine::any::Any>,
+    org_db: &str,
+    user_id: &str,
+) -> Result<(), IdentityError> {
+    let check = |error: String| {
+        log::error!("second factor check for `{org_db}`: {error}");
+        IdentityError::MfaCheck(error)
+    };
+    let policy = super::mfa_policy::mfa_policy(state, org_db).await.map_err(|e| check(e.to_string()))?;
+    if policy.as_deref() == Some("off") {
+        return Ok(());
+    }
+    let enrolled = super::mfa::factor(core, user_id)
+        .await
+        .map_err(|e| check(e.to_string()))?
+        .is_some_and(|factor| factor.confirmed);
+    match super::mfa::step_up(policy.as_deref(), enrolled) {
+        super::mfa::Need::Nothing => Ok(()),
+        _ => Err(IdentityError::MfaRequired),
+    }
 }
 
 async fn is_member(

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use surrealdb::Surreal;
-use surrealdb::engine::remote::ws::Client;
+use surrealdb::engine::any::Any as Client;
 
 use super::context::{ModelGrant, PluginHostContext};
 
@@ -75,7 +75,7 @@ pub fn with_services(
                 bridges: None,
                 core: None,
                 public_base: String::new(),
-                open_session: None,
+                databases: None,
                 overlays: None,
             })
         }

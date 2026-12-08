@@ -193,7 +193,7 @@ pub async fn run_as_caller(
     payload: Value,
 ) -> Result<Value, (u16, String)> {
     let trail = vec![format!("{plugin}.{function}")];
-    let result = run_call(state, identity, plugin, function, payload, trail, 0).await;
+    let result = run_call(state, identity, plugin, function, payload, trail, 0, false).await;
     let status = match &result {
         Ok(_) => StatusCode::OK,
         Err(error) => error.status,
@@ -260,6 +260,7 @@ async fn invoke(
             payload,
             trail.clone(),
             0,
+            false,
         )
         .await
     };
@@ -460,18 +461,6 @@ pub async fn prepare_call(
         })?;
 
     let manifest = &loaded.manifest;
-    // A plugin that keeps its data per scope (a company) can be left out of a scope by the scope's provider.
-    if matches!(identity.actor, Actor::User(_))
-        && !function.starts_with(crate::kernel::host::guard::SCOPE_PREFIX)
-        && !function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX)
-        && let Some(spec) = manifest.provided_scope()
-        && scope_blocks(state, identity, spec, plugin_name).await
-    {
-        return Err(CallError::new(
-            StatusCode::FORBIDDEN,
-            "this plugin is not enabled where you are working",
-        ));
-    }
     let (granted, mut models) = if anonymous {
         let models = anonymous_grants(manifest, &loaded.schemas, &public_models);
         let readable = models.values().any(|grant| grant.can_read);
@@ -521,7 +510,7 @@ pub async fn prepare_call(
         granted,
         models,
         org.clone(),
-        DbScope::new(state.namespace.clone(), identity.org_db.clone()),
+        DbScope::new(state.databases().org_namespace(&identity.org_db), identity.org_db.clone()),
         state.notifications.clone(),
         CallInfo::new(identity.audit.clone(), function),
     )
@@ -552,7 +541,6 @@ pub async fn prepare_call(
     let host = match state.org_media(&identity.org_db) {
         Ok(media) => {
             let core = state.core().await.ok();
-            let sessions = state.clone();
             host.with_services(crate::kernel::HostServices {
                 cache: state.cache.clone(),
                 media,
@@ -567,7 +555,7 @@ pub async fn prepare_call(
                 })),
                 core,
                 public_base: crate::member_mail::public_base_for(&state, &identity.org_db).await,
-                open_session: Some(std::sync::Arc::new(move || sessions.fresh_session())),
+                databases: Some(state.databases().clone()),
                 overlays: state.overlays.get().cloned(),
             })
         }
@@ -589,10 +577,13 @@ async fn run_call(
     payload: Value,
     trail: Vec<String>,
     event_depth: u32,
+    dry_run: bool,
 ) -> Result<Value, CallError> {
     let anonymous = !matches!(identity.actor, Actor::User(_) | Actor::System(_));
     let Prepared { loaded, host } =
         prepare_call(state, identity, plugin_name, function, trail, event_depth).await?;
+    // A dry run reaches the called function and every call it makes (see `PluginHostContext::dry_run`).
+    let host = if dry_run { host.with_dry_run() } else { host };
     let org = state
         .org(&identity.org_db)
         .await
@@ -605,6 +596,15 @@ async fn run_call(
         && let Some(result) =
             crate::plugin_manager::record_actions::run(&host, function, &payload).await
     {
+        let mut result = result;
+        // The import screen shows the model's labels: in the reader's words, not `%key%`.
+        if function == "kernel.import_templates"
+            && let Ok(answer) = &mut result
+            && let Ok(translator) = crate::pages_api::translator(state, identity).await
+        {
+            let chain = aether_localization::fallback_chain(&[Some(state.config.i18n.default_locale.as_str())]);
+            aether_localization::resolve_tree(answer, plugin_name, &translator, &chain);
+        }
         return result.map_err(|message| CallError::new(StatusCode::UNPROCESSABLE_ENTITY, message));
     }
 
@@ -703,7 +703,7 @@ pub async fn call_as_identity(
     payload: Value,
 ) -> Result<Value, String> {
     let mut identity = identity.clone();
-    run_call(state, &mut identity, plugin, function, payload, Vec::new(), 0)
+    run_call(state, &mut identity, plugin, function, payload, Vec::new(), 0, false)
         .await
         .map_err(|error| error.message)
 }
@@ -717,14 +717,14 @@ struct NestedCalls {
     event_depth: u32,
 }
 
-#[async_trait::async_trait]
-impl crate::kernel::PluginCaller for NestedCalls {
-    async fn call(
+impl NestedCalls {
+    async fn nested(
         &self,
         plugin: &str,
         function: &str,
         payload: Value,
         trail: Vec<String>,
+        dry_run: bool,
     ) -> Result<Value, crate::kernel::HostError> {
         let mut identity = self.identity.clone();
         let result = run_call(
@@ -735,8 +735,10 @@ impl crate::kernel::PluginCaller for NestedCalls {
             payload,
             trail,
             self.event_depth,
+            dry_run,
         )
         .await;
+
         let status = match &result {
             Ok(_) => StatusCode::OK,
             Err(error) => error.status,
@@ -768,6 +770,29 @@ impl crate::kernel::PluginCaller for NestedCalls {
             }
         }
         result.map_err(|error| crate::kernel::HostError::Message(error.message))
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::kernel::PluginCaller for NestedCalls {
+    async fn call(
+        &self,
+        plugin: &str,
+        function: &str,
+        payload: Value,
+        trail: Vec<String>,
+    ) -> Result<Value, crate::kernel::HostError> {
+        self.nested(plugin, function, payload, trail, false).await
+    }
+
+    async fn call_dry(
+        &self,
+        plugin: &str,
+        function: &str,
+        payload: Value,
+        trail: Vec<String>,
+    ) -> Result<Value, crate::kernel::HostError> {
+        self.nested(plugin, function, payload, trail, true).await
     }
 
     async fn translate(
@@ -811,7 +836,7 @@ impl crate::kernel::PluginCaller for NestedCalls {
             let facts = crate::plugin_manager::scope_plugins::facts(&core, &layout, &row.plugin_name, &row.version)
                 .await
                 .unwrap_or_default();
-            out.push(json!({ "name": row.plugin_name, "label": facts.label, "scope": facts.scope, "dependencies": facts.dependencies }));
+            out.push(json!({ "name": row.plugin_name, "label": facts.label, "scope": facts.scope, "working_scope": facts.working_scope, "dependencies": facts.dependencies, "setup": facts.setup }));
         }
         out
     }
@@ -907,83 +932,6 @@ pub async fn working_choices(state: &AppState, org_db: &str, user: &str) -> Opti
     }
 }
 
-/// Whether the scope the caller works in leaves `plugin` out: `spec` (`<plugin>.<scope>`) is the scope the plugin keeps
-/// its data in, and that scope's provider says which plugins it has. Asked once per request. A provider that cannot
-/// answer limits nothing (the data stays scoped regardless).
-pub async fn scope_blocks(state: &AppState, identity: &Identity, spec: &str, plugin: &str) -> bool {
-    let Some((provider, name)) = spec.split_once('.') else {
-        return false;
-    };
-    if provider == plugin || !matches!(identity.actor, Actor::User(_)) {
-        return false;
-    }
-    let key = format!("scope.{spec}.plugins");
-    let answer = match identity.rule_cache.get(&key) {
-        Some(answer) => answer,
-        None => {
-            let function = crate::plugin_manager::scope_plugins::function_for(name);
-            let caller = NestedCalls { state: state.clone(), identity: identity.clone(), event_depth: 0 };
-            let answer = match crate::kernel::PluginCaller::call(&caller, provider, &function, json!({}), vec![format!("{provider}.{function}")]).await {
-                Ok(answer) => answer,
-                Err(error) => {
-                    log::warn!("{}: `{provider}.{function}`: {error:?}", identity.org_db);
-                    Value::Null
-                }
-            };
-            identity.rule_cache.set(&key, answer.clone());
-            answer
-        }
-    };
-    use crate::plugin_manager::scope_plugins::{facts, is_blocked};
-    if is_blocked(&answer, plugin) {
-        return true;
-    }
-    // A plugin whose dependency, kept in the same scope, is left out cannot work either.
-    let (Ok(org), Ok(core)) = (state.org(&identity.org_db).await, state.core().await) else {
-        return false;
-    };
-    let Ok(rows) = installed::list_cached(&state.cache, &identity.org_db, &org).await else {
-        return false;
-    };
-    let layout = crate::app_dir::AppDir::new(&state.config.app_dir);
-    let Some(own) = rows.iter().find(|row| row.plugin_name == plugin && row.is_enabled) else {
-        return false;
-    };
-    let Some(own) = facts(&core, &layout, plugin, &own.version).await else {
-        return false;
-    };
-    for dependency in own.dependencies.iter().filter(|dependency| dependency.as_str() != provider) {
-        let Some(row) = rows.iter().find(|row| &row.plugin_name == dependency && row.is_enabled) else {
-            continue;
-        };
-        let same_scope = facts(&core, &layout, dependency, &row.version).await.and_then(|f| f.scope).as_deref() == Some(spec);
-        if same_scope && is_blocked(&answer, dependency) {
-            return true;
-        }
-    }
-    false
-}
-
-/// The plugins of `installed` (name, version) that the scope the caller works in leaves out.
-pub async fn scope_hidden(state: &AppState, identity: &Identity, installed: &[(String, String)]) -> std::collections::HashSet<String> {
-    let mut hidden = std::collections::HashSet::new();
-    if !matches!(identity.actor, Actor::User(_)) {
-        return hidden;
-    }
-    let Ok(core) = state.core().await else {
-        return hidden;
-    };
-    let layout = crate::app_dir::AppDir::new(&state.config.app_dir);
-    for (plugin, version) in installed {
-        if let Some(spec) = crate::plugin_manager::scope_plugins::provided_scope(&core, &layout, plugin, version).await
-            && scope_blocks(state, identity, &spec, plugin).await
-        {
-            hidden.insert(plugin.clone());
-        }
-    }
-    hidden
-}
-
 /// A person's roles for what they work on now: the ones they hold everywhere, plus the ones given for a scope
 /// (`<plugin>.<scope>:<key>`) that is the scope they are working in, as the plugin providing the scope says. A scope whose
 /// provider cannot say counts for nothing. Only people who were given a scoped role cost the extra call, which is
@@ -1072,7 +1020,31 @@ pub async fn run_user_call(
     payload: Value,
     request_id: &str,
 ) -> Result<Value, SystemCallError> {
-    let actor = Actor::User(user.to_string());
+    run_as_actor(state, org_db, Actor::User(user.to_string()), plugin, function, payload, request_id).await
+}
+
+/// [`run_user_call`] for someone who is not signed in: the call is checked as a visitor's (public functions only).
+pub async fn run_visitor_call(
+    state: &AppState,
+    org_db: &str,
+    visitor: &str,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+    request_id: &str,
+) -> Result<Value, SystemCallError> {
+    run_as_actor(state, org_db, Actor::Visitor(visitor.to_string()), plugin, function, payload, request_id).await
+}
+
+async fn run_as_actor(
+    state: &AppState,
+    org_db: &str,
+    actor: Actor,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+    request_id: &str,
+) -> Result<Value, SystemCallError> {
     let mut identity = Identity {
         org_db: org_db.to_string(),
         session: None,
@@ -1085,7 +1057,7 @@ pub async fn run_user_call(
         token: None,
     };
     let trail = vec![format!("{plugin}.{function}")];
-    let result = run_call(state, &mut identity, plugin, function, payload, trail, 0).await;
+    let result = run_call(state, &mut identity, plugin, function, payload, trail, 0, false).await;
     let status = match &result {
         Ok(_) => StatusCode::OK,
         Err(error) => error.status,
@@ -1119,6 +1091,62 @@ pub async fn run_system_call_from(
     payload: Value,
     request_id: &str,
 ) -> Result<Value, SystemCallError> {
+    run_system_call_inner(state, org_db, actor_name, ip, agent, plugin, function, payload, request_id, None).await
+}
+
+/// One key of a scope a call is run in: `(<plugin>.<scope>, key, what context::get().company shows)`.
+pub type EnteredScope = (String, String, Value);
+
+/// [`run_system_call`] served in one key of a scope the plugin keeps its data in (one company): the scope's current and
+/// allowed answers are that key, and `visited` is what the plugins see as their current company.
+pub async fn run_system_call_in_scope(
+    state: &AppState,
+    org_db: &str,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+    request_id: &str,
+    scope: EnteredScope,
+) -> Result<Value, SystemCallError> {
+    run_system_call_inner(state, org_db, "scheduler", None, "kernel", plugin, function, payload, request_id, Some(scope)).await
+}
+
+/// The scope (`<plugin>.<scope>`) the installed plugin `plugin` keeps its data in, if any.
+pub async fn scope_of_plugin(state: &AppState, org_db: &str, plugin: &str) -> Option<String> {
+    let org = state.org(org_db).await.ok()?;
+    let core = state.core().await.ok()?;
+    let rows = installed::list_cached(&state.cache, org_db, &org).await.ok()?;
+    let row = rows.iter().find(|row| row.is_enabled && row.plugin_name == plugin)?;
+    let layout = crate::app_dir::AppDir::new(&state.config.app_dir);
+    crate::plugin_manager::scope_plugins::provided_scope(&core, &layout, plugin, &row.version).await
+}
+
+/// Every key of `spec` the provider lists (`rule_scope_<scope>_keys`): objects with a `key` and whatever the provider
+/// shows plugins about it (`id`, `name`, ...). Empty when the provider has no such function or none are set up.
+pub async fn scope_entries(state: &AppState, org_db: &str, spec: &str) -> Vec<Value> {
+    let Some((provider, name)) = spec.split_once('.') else {
+        return Vec::new();
+    };
+    let function = format!("{}{name}_keys", crate::kernel::host::guard::SCOPE_PREFIX);
+    match run_system_call(state, org_db, provider, &function, json!({}), "scope-keys").await {
+        Ok(Value::Array(rows)) => rows.into_iter().filter(|row| row.get("key").and_then(Value::as_str).is_some()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_system_call_inner(
+    state: &AppState,
+    org_db: &str,
+    actor_name: &str,
+    ip: Option<String>,
+    agent: &str,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+    request_id: &str,
+    scope: Option<EnteredScope>,
+) -> Result<Value, SystemCallError> {
     let actor = Actor::System(actor_name.to_string());
     let mut identity = Identity {
         org_db: org_db.to_string(),
@@ -1136,6 +1164,9 @@ pub async fn run_system_call_from(
         rule_cache: Default::default(),
         token: None,
     };
+    if let Some((spec, key, visited)) = &scope {
+        crate::kernel::host::guard::enter_scope(&identity.rule_cache, spec, key, visited.clone());
+    }
     let trail = vec![format!("{plugin}.{function}")];
     // A handler of an event knows how many handlers came before it (see `plugin_events`).
     let event_depth = payload
@@ -1152,6 +1183,7 @@ pub async fn run_system_call_from(
         payload,
         trail,
         event_depth,
+        false,
     )
     .await;
     let status = match &result {

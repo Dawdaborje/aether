@@ -341,7 +341,7 @@ async fn execute(state: &AppState, org_db: &str, job: &Job) -> Result<(), JobFai
                 Some(user) => {
                     crate::plugin_manager::api::run_user_call(state, org_db, user, plugin, function, payload, &request_id).await
                 }
-                None => run_system_call(state, org_db, plugin, function, payload, &request_id).await,
+                None => run_plugin_job(state, org_db, job, plugin, function, payload, &request_id).await,
             };
             called
                 .map(|_| ())
@@ -376,6 +376,50 @@ async fn execute(state: &AppState, org_db: &str, job: &Job) -> Result<(), JobFai
             permanent: true,
         }),
     }
+}
+
+/// A plugin job run as the kernel. A plugin that keeps its data per scope (one database per company) is served in a key
+/// of that scope: the one the job was queued in; a recurring task, which was queued in none, runs once for every key the
+/// scope's provider lists, so each company gets its own upkeep. Anything else runs as it always did.
+pub async fn run_plugin_job(
+    state: &AppState,
+    org_db: &str,
+    job: &Job,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+    request_id: &str,
+) -> Result<Value, crate::plugin_manager::api::SystemCallError> {
+    use crate::plugin_manager::api::{run_system_call_in_scope, scope_entries, scope_of_plugin};
+    let Some(spec) = scope_of_plugin(state, org_db, plugin).await else {
+        return run_system_call(state, org_db, plugin, function, payload, request_id).await;
+    };
+    let entries = scope_entries(state, org_db, &spec).await;
+    let key_of = |entry: &Value| entry.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+    // Queued while a request was in one key: run in that key.
+    if let Some(stamp) = job.scope.as_deref().and_then(|stamp| stamp.strip_prefix(&format!("{spec}:"))) {
+        let visited = entries.iter().find(|entry| key_of(entry) == stamp).cloned().unwrap_or(Value::Null);
+        return run_system_call_in_scope(state, org_db, plugin, function, payload, request_id, (spec.clone(), stamp.to_string(), visited)).await;
+    }
+    // A recurring task: once for every key.
+    if job.task.is_some() && !entries.is_empty() {
+        let mut failures = Vec::new();
+        let mut permanent = true;
+        for entry in &entries {
+            let key = key_of(entry);
+            if let Err(error) =
+                run_system_call_in_scope(state, org_db, plugin, function, payload.clone(), request_id, (spec.clone(), key.clone(), entry.clone())).await
+            {
+                permanent &= error.permanent;
+                failures.push(format!("{key}: {}", error.message));
+            }
+        }
+        return match failures.is_empty() {
+            true => Ok(Value::Null),
+            false => Err(crate::plugin_manager::api::SystemCallError { status: 500, permanent, message: failures.join("; ") }),
+        };
+    }
+    run_system_call(state, org_db, plugin, function, payload, request_id).await
 }
 
 /// Run one claimed job and record how it went.

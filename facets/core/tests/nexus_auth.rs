@@ -8,7 +8,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::Value;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -34,7 +34,7 @@ async fn connect() -> Result<Option<Surreal<Client>>, Box<dyn std::error::Error>
         return Ok(None);
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root { username: "root".into(), password: "root".into() }).await?;
     Ok(Some(db))
 }
@@ -83,6 +83,7 @@ async fn refresh(db: &Surreal<Client>, raw: &str, now: u64) -> Result<store::Tok
 fn auth_error(e: StoreError) -> AuthError {
     match e {
         StoreError::Auth(a) => a,
+        StoreError::Reused(_) => AuthError::ReuseDetected,
         other => panic!("expected an auth error, got {other}"),
     }
 }

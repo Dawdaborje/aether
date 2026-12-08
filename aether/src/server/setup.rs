@@ -23,7 +23,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 
 use crate::cli::{
     db::DbContext,
@@ -34,8 +34,6 @@ use crate::cli::{
 /// What the setup handlers need from the running server.
 pub struct SetupContext {
     pub db: &'static Surreal<Client>,
-    pub namespace: String,
-    pub database: String,
     pub config: AetherConfig,
     pub config_path: Option<PathBuf>,
     /// Status reads go through its pooled core session, never the connection setup itself switches.
@@ -64,16 +62,12 @@ pub const STAGES: [&str; 5] = [
 impl SetupContext {
     pub fn new(
         db: &'static Surreal<Client>,
-        namespace: String,
-        database: String,
         config: AetherConfig,
         config_path: Option<PathBuf>,
         state: AppState,
     ) -> Arc<Self> {
         Arc::new(Self {
             db,
-            namespace,
-            database,
             config,
             config_path,
             state,
@@ -388,8 +382,7 @@ async fn bridges(State(state): State<AppState>, Extension(context): Extension<Ar
 async fn apply_choices(state: &AppState, context: &SetupContext, body: &SetupBody, with_org: bool) {
     if let (true, Some(logo)) = (with_org, &body.logo) {
         let result = aether_core::org_admin::set_logo(
-            context.db,
-            &context.namespace,
+            context.state.databases(),
             &AppDir::new(&state.config.app_dir),
             &context.config.tenancy.single_org_db_name,
             logo.filename.trim(),
@@ -431,8 +424,7 @@ async fn create(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     initialize_system(
         context.db,
-        &context.namespace,
-        &context.database,
+        context.state.databases(),
         values.username.as_deref(),
         values.email.as_deref(),
         values.password.as_deref(),
@@ -440,10 +432,9 @@ async fn create(
     .await?;
     context.stage(1);
     let storage = storage_target(&context.config).await?;
-    provision_single_org(context.db, &context.namespace, &context.config, &storage, &values.org_name).await?;
+    provision_single_org(context.state.databases(), &context.config, &storage, &values.org_name).await?;
     aether_core::org_admin::set_region(
-        context.db,
-        &context.namespace,
+        context.state.databases(),
         &context.config.tenancy.single_org_db_name,
         &values.country,
         &values.currency,
@@ -457,8 +448,7 @@ async fn create(
             config: context.config.clone(),
             config_path: context.config_path.clone(),
             db: context.db,
-            namespace: context.namespace.clone(),
-            database: context.database.clone(),
+            databases: context.state.databases().clone(),
         };
         let roots = aether_core_api::catalog_api::search_roots_for(state);
         load_plugins_into_catalog(&ctx, paths, &roots).await?;

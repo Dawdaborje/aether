@@ -60,6 +60,7 @@ export async function apiFetch(
 	) {
 		location.assign('/web/setup');
 	}
+	if (response.status === 403 && typeof location !== 'undefined') void signInAgainIfAsked(response);
 	if (!csrf || (await csrfReason(response)) !== 'token') return response;
 
 	// A stale or missing token (the page sat open past the cookie's lifetime, or cookies were
@@ -68,6 +69,34 @@ export async function apiFetch(
 	if (!fresh || fresh === headers.get(CSRF_HEADER)) return response;
 	headers.set(CSRF_HEADER, fresh);
 	return send();
+}
+
+let signingInAgain = false;
+
+/**
+ * The organization now asks this session for a second factor it never gave (`403 { mfa: "sign_in_again" }`):
+ * sign out and go to the login page, coming back here afterwards.
+ */
+async function signInAgainIfAsked(response: Response): Promise<void> {
+	const body = await response
+		.clone()
+		.json()
+		.catch(() => null);
+	if (body?.mfa !== 'sign_in_again' || signingInAgain) return;
+	signingInAgain = true;
+	// Imported here: the session store itself calls the API through this module.
+	const [{ authSession }, { gotoLogin }, { base }] = await Promise.all([
+		import('$lib/auth/session.svelte'),
+		import('$lib/auth/landing'),
+		import('$app/paths')
+	]);
+	try {
+		await authSession.signOut().catch(() => {});
+		const path = location.pathname;
+		await gotoLogin(path.startsWith(base) ? path.slice(base.length) || '/' : path);
+	} finally {
+		signingInAgain = false;
+	}
 }
 
 /** Why the server refused a call as a forged request (`origin` | `token`), or null. */

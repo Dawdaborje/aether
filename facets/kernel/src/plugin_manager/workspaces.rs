@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use surrealdb::{Surreal, engine::remote::ws::Client};
 use thiserror::Error;
 
 use crate::app_dir::{AppDir, AppDirError};
@@ -87,19 +86,13 @@ async fn stage_logo(
 
 /// Upsert workspace rows and stage logos for the Apps launcher.
 pub async fn register_workspaces(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     app_dir: &Path,
     workspaces: &[WorkspaceSource],
 ) -> Result<(), WorkspaceError> {
     if workspaces.is_empty() {
         return Ok(());
     }
-    db.use_ns(namespace)
-        .use_db(core_database)
-        .await
-        .map_err(|error| WorkspaceError::Database(error.to_string()))?;
 
     let layout = AppDir::new(app_dir);
     layout.ensure().await?;

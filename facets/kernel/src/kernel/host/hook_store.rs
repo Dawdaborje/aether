@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use surrealdb::Surreal;
-use surrealdb::engine::remote::ws::Client;
+use surrealdb::engine::any::Any as Client;
 use surrealdb::types::SurrealValue;
 
 use super::hooks;

@@ -381,7 +381,8 @@ pub struct ConfigOverrides {
     pub db_port: Option<u16>,
     pub db_user: Option<String>,
     pub db_password: Option<String>,
-    pub db_namespace: Option<String>,
+    /// Folder of the embedded database (`--db-path`), or `memory`.
+    pub db_path: Option<String>,
 }
 
 /// A required string: from `flag_value`, else `table[key]`. A missing or empty
@@ -545,7 +546,7 @@ pub fn peek_logging(
 
 /// Load the configuration from `config_file` (if any) and `overrides`.
 ///
-/// The database connection (`host`, `port`, `user`, `password`, `namespace`),
+/// The database connection (`host`, `port`, `user`, `password`),
 /// `app_dir` and the two `[configuration]` flags have no defaults: anything not
 /// found in the file or given as a flag is reported, all at once, in
 /// [`ConfigError::MissingSettings`]. Everything else (server, cache, media,
@@ -578,39 +579,56 @@ pub fn load_config(
 
     let mut missing = Vec::new();
     let database = optional_table(&value, "database")?;
-    let host = text_setting(
+    // Where data lives is no longer a setting: the platform is namespace `core`, each organization its own.
+    if database.is_some_and(|t| t.get("namespace").is_some()) {
+        return Err(ConfigError::InvalidType {
+            field: "database.namespace".to_string(),
+            expected: "removed: remove the key. The platform lives in namespace `core` and every organization in a namespace named after it".to_string(),
+        });
+    }
+    // `path` (or `--db-path`) selects the embedded database; then the server settings are not needed.
+    let raw_path = overrides
+        .db_path
+        .clone()
+        .or_else(|| database.and_then(|t| t.get("path")).and_then(|v| v.as_str()).map(str::to_string))
+        .filter(|p| !p.trim().is_empty());
+    let database_path = raw_path.map(|raw| {
+        if raw == "memory" { std::path::PathBuf::from("memory") } else { resolve_against(std::path::Path::new(&raw), &config_directory) }
+    });
+    if database_path.is_some()
+        && (overrides.db_host.is_some() || database.is_some_and(|t| t.get("host").is_some()))
+    {
+        return Err(ConfigError::InvalidType {
+            field: "database.path".to_string(),
+            expected: "unset when database.host is set: choose the embedded database (path) or an external server (host)".to_string(),
+        });
+    }
+    let embedded = database_path.is_some();
+    let host = if embedded { Some(String::new()) } else { text_setting(
         database,
         "host",
         overrides.db_host.as_deref(),
         "database.host",
         Some("--db-host"),
         &mut missing,
-    )?;
-    let port = port_setting(database, overrides.db_port, &mut missing)?;
-    let user = text_setting(
+    )? };
+    let port = if embedded { Some(0) } else { port_setting(database, overrides.db_port, &mut missing)? };
+    let user = if embedded { Some(String::new()) } else { text_setting(
         database,
         "user",
         overrides.db_user.as_deref(),
         "database.user",
         Some("--db-user"),
         &mut missing,
-    )?;
-    let password = text_setting(
+    )? };
+    let password = if embedded { Some(String::new()) } else { text_setting(
         database,
         "password",
         overrides.db_password.as_deref(),
         "database.password",
         Some("--db-password"),
         &mut missing,
-    )?;
-    let namespace = text_setting(
-        database,
-        "namespace",
-        overrides.db_namespace.as_deref(),
-        "database.namespace",
-        Some("--db-namespace"),
-        &mut missing,
-    )?;
+    )? };
 
     let app_dir = match overrides.app_dir.clone() {
         Some(path) => Some(path),
@@ -644,7 +662,6 @@ pub fn load_config(
         Some(port),
         Some(user),
         Some(password),
-        Some(namespace),
         Some(app_dir),
         Some(is_development_mode),
         Some(is_development_with_assets),
@@ -653,7 +670,6 @@ pub fn load_config(
         port,
         user,
         password,
-        namespace,
         app_dir,
         is_development_mode,
         is_development_with_assets,
@@ -775,7 +791,7 @@ pub fn load_config(
             port,
             user,
             password,
-            namespace,
+            path: database_path,
             pool_size: Some(10),
             ssl_mode: Some(String::new()),
             db_filter: Some(String::new()),
@@ -951,7 +967,7 @@ mod tests {
         )?)
     }
 
-    const BASE: &str = "app_dir = \"app\"\n[database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\nnamespace=\"n\"\n[configuration]\nis_development_mode=false\nis_development_with_assets=false\n";
+    const BASE: &str = "app_dir = \"app\"\n[database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\n[configuration]\nis_development_mode=false\nis_development_with_assets=false\n";
 
     #[test]
     fn audit_and_public_default_to_keeping_everything() -> Result<(), Box<dyn std::error::Error>> {
@@ -981,7 +997,7 @@ mod tests {
         std::fs::write(
             &path,
             "app_dir = \"app\"\nplugin_paths = [\"plugins/base/currency\", \"/abs/partner\"]\n\
-             [database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\nnamespace=\"n\"\n\
+             [database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\n\
              [configuration]\nis_development_mode=false\nis_development_with_assets=false\n",
         )?;
         assert_eq!(
@@ -1002,7 +1018,7 @@ mod tests {
         std::fs::write(
             &path,
             "app_dir = \"app\"\nplugin_paths = [\"plugins/base/currency\", \"/abs/partner\"]\n\
-             [database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\nnamespace=\"n\"\n\
+             [database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\n\
              [configuration]\nis_development_mode=false\nis_development_with_assets=false\n",
         )?;
         let config = load_config(Some(&path.to_string_lossy()), &ConfigOverrides::default())?;
@@ -1021,7 +1037,7 @@ mod tests {
         assert!(
             load(
                 "app_dir = \"app\"\nplugin_paths = \"plugins/base\"\n\
-             [database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\nnamespace=\"n\"\n\
+             [database]\nhost=\"h\"\nport=1\nuser=\"u\"\npassword=\"p\"\n\
              [configuration]\nis_development_mode=false\nis_development_with_assets=false\n"
             )
             .is_err()
@@ -1118,7 +1134,6 @@ mod tests {
                 "database.port",
                 "database.user",
                 "database.password",
-                "database.namespace",
                 "app_dir",
                 "configuration.is_development_mode",
                 "configuration.is_development_with_assets",
@@ -1139,7 +1154,7 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(&path.to_string_lossy().to_string()));
         assert!(message.contains("database.password: is not set. Set `password` under [database] in the config file, or pass --db-password."));
-        assert_eq!(missing_keys(error).len(), 8);
+        assert_eq!(missing_keys(error).len(), 7);
         Ok(())
     }
 
@@ -1177,7 +1192,7 @@ mod tests {
             db_port: Some(9000),
             db_user: Some("svc".into()),
             db_password: Some("secret".into()),
-            db_namespace: Some("prod".into()),
+            db_path: None,
         };
         let config = load_config(Some(&path.to_string_lossy()), &overrides)?;
         let database = config.database.ok_or("no database config")?;
@@ -1185,12 +1200,64 @@ mod tests {
             (
                 database.host.as_str(),
                 database.port,
-                database.user.as_str(),
-                database.namespace.as_str()
+                database.user.as_str()
             ),
-            ("db.internal", 9000, "svc", "prod")
+            ("db.internal", 9000, "svc")
         );
         assert_eq!(config.app_dir, directory.path().join("flag_app"));
+        Ok(())
+    }
+
+    const EMBEDDED: &str = "[database]\npath = \"data/db\"\n\n[configuration]\nis_development_mode = true\nis_development_with_assets = false\n";
+
+    #[test]
+    fn an_embedded_path_needs_no_server_settings_and_resolves_against_the_config_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("aether.toml");
+        std::fs::write(&path, EMBEDDED)?;
+        let overrides = ConfigOverrides { app_dir: Some(directory.path().join("a")), ..ConfigOverrides::default() };
+        let config = load_config(Some(&path.to_string_lossy()), &overrides);
+        let database = config?.database.ok_or("no database config")?;
+        assert_eq!(database.path, Some(directory.path().join("data/db")));
+        Ok(())
+    }
+
+    #[test]
+    fn the_removed_namespace_key_is_an_error_naming_the_key() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("aether.toml");
+        std::fs::write(&path, EMBEDDED.replace("path =", "namespace = \"aether\"\npath ="))?;
+        let overrides = ConfigOverrides { app_dir: Some(directory.path().join("a")), ..ConfigOverrides::default() };
+        let message = load_config(Some(&path.to_string_lossy()), &overrides)
+            .err()
+            .map(|e| e.to_string())
+            .ok_or("expected an error")?;
+        assert!(message.contains("database.namespace") && message.contains("removed"), "{message}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_path_and_a_host_together_are_an_error_naming_both() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("aether.toml");
+        std::fs::write(&path, EMBEDDED.replace("path =", "host = \"h\"\npath ="))?;
+        let message = load_config(Some(&path.to_string_lossy()), &ConfigOverrides::default())
+            .err()
+            .map(|e| e.to_string())
+            .ok_or("expected an error")?;
+        assert!(message.contains("database.path") && message.contains("database.host"), "{message}");
+        Ok(())
+    }
+
+    #[test]
+    fn memory_stays_memory() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("aether.toml");
+        std::fs::write(&path, EMBEDDED.replace("data/db", "memory"))?;
+        let overrides = ConfigOverrides { app_dir: Some(directory.path().join("a")), ..ConfigOverrides::default() };
+        let database = load_config(Some(&path.to_string_lossy()), &overrides)?.database.ok_or("none")?;
+        assert_eq!(database.path, Some(std::path::PathBuf::from("memory")));
         Ok(())
     }
 

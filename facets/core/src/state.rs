@@ -4,7 +4,7 @@ use aether_storage::MediaBackend;
 use thiserror::Error;
 
 use super::cache::Cache;
-use surrealdb::{Surreal, engine::remote::ws::Client as SurrealClient};
+use surrealdb::{Surreal, engine::any::Any as SurrealClient};
 
 use crate::access::{ip::IpPolicy, ratelimit::RateLimiter};
 use crate::config_manager::models::AetherConfig;
@@ -132,8 +132,6 @@ pub struct AppState {
     pub plugin_runtime: PluginRuntime,
     pub media: Media,
     pub limits: Limits,
-    pub namespace: String,
-    pub core_database: String,
     /// Encrypts and decrypts secret settings.
     secret_store: Secrets,
     /// How this process reaches the job scheduler.
@@ -146,11 +144,18 @@ impl AppState {
     pub async fn new(
         db: Surreal<SurrealClient>,
         config: AetherConfig,
-        namespace: impl Into<String>,
-        core_database: impl Into<String>,
         config_path: Option<PathBuf>,
     ) -> Result<Self, AppStateError> {
-        let namespace = namespace.into();
+        Self::with_prefix(db, config, "", config_path).await
+    }
+
+    /// [`Self::new`] with `prefix` in front of every namespace, so tests that share a server do not share data.
+    pub async fn with_prefix(
+        db: Surreal<SurrealClient>,
+        config: AetherConfig,
+        prefix: impl Into<String>,
+        config_path: Option<PathBuf>,
+    ) -> Result<Self, AppStateError> {
         let cache = config.build_cache()?;
         // Tier A: capability catalog is compile-time; mark it warm at boot.
         let _ = cache.warm_set_cap_catalog_present();
@@ -175,8 +180,7 @@ impl AppState {
         };
         let plugin_runtime =
             PluginRuntime::new(config.app_dir.clone(), config.plugin_runtime.clone())?;
-        let core_database = core_database.into();
-        let databases = Databases::new(db, namespace.clone(), core_database.clone());
+        let databases = Databases::new(db, prefix);
         built.journal.attach(databases.clone());
         if let Some(fallback) = built.fallback {
             spawn_drain(fallback, config.media.fallback.retry_seconds);
@@ -200,8 +204,6 @@ impl AppState {
             plugin_runtime,
             media,
             limits,
-            namespace,
-            core_database,
             secret_store,
             scheduler: crate::scheduler::SchedulerLink::default(),
             overlays: Arc::default(),
@@ -247,9 +249,9 @@ impl AppState {
         self.databases.fresh_session()
     }
 
-    /// The core database's session.
+    /// The platform database's session.
     pub async fn core(&self) -> Result<Db, surrealdb::Error> {
-        self.databases.core().await
+        self.databases.platform().await
     }
 
     /// An organization database's session.

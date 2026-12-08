@@ -57,10 +57,32 @@ pub async fn plugins_call(
         .ok_or_else(|| HostError::Message("this call cannot call other plugins".into()))?;
     let mut trail = ctx.call_trail.clone();
     trail.push(target);
-    let data = caller
-        .call(&request.plugin, &request.function, request.input, trail)
-        .await?;
+    let data = if ctx.dry_run {
+        caller.call_dry(&request.plugin, &request.function, request.input, trail).await?
+    } else {
+        caller.call(&request.plugin, &request.function, request.input, trail).await?
+    };
     Ok(serde_json::json!({ "ok": true, "data": data }))
+}
+
+/// Call `function` of the calling plugin itself, as the same person, the way the kernel calls a
+/// plugin's hook (the importer's `import.function`, say). A dry-run context makes it a dry run.
+pub async fn call_own(
+    ctx: &PluginHostContext,
+    function: &str,
+    input: JsonValue,
+) -> Result<JsonValue, HostError> {
+    let caller = ctx
+        .caller
+        .as_ref()
+        .ok_or_else(|| HostError::Message(format!("`{function}` cannot be called from here")))?;
+    let mut trail = ctx.call_trail.clone();
+    trail.push(format!("{}.{function}", ctx.plugin_name));
+    if ctx.dry_run {
+        caller.call_dry(&ctx.plugin_name, function, input, trail).await
+    } else {
+        caller.call(&ctx.plugin_name, function, input, trail).await
+    }
 }
 
 /// `plugins::available`: whether a plugin this one lists in `dependencies` or

@@ -128,8 +128,7 @@ async fn editor(
         session.user.id.key.to_sql()
     );
     let allowed = has_permission(
-        &state.fresh_session(),
-        &state.namespace,
+        state.databases(),
         &identity.org_db,
         &user_id,
         UI_CUSTOMIZE,
@@ -1288,8 +1287,7 @@ impl PluginOverlays {
         let (user_id, for_kernel) = match actor {
             Actor::User(id) => {
                 let allowed = has_permission(
-                    &self.state.fresh_session(),
-                    &self.state.namespace,
+                    self.state.databases(),
                     org,
                     id,
                     UI_CUSTOMIZE,

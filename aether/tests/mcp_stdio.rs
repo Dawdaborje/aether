@@ -230,7 +230,7 @@ fn without_a_reachable_instance_a_live_tool_says_so_and_the_server_keeps_working
     // A database address nothing listens on: the handshake is not delayed and the tool reports a clear error.
     let started = std::time::Instant::now();
     let r = session_with(
-        &["--org", "acme", "--db-host", "127.0.0.1", "--db-port", "1", "--db-user", "root", "--db-password", "root", "--db-namespace", "aether", "--app-dir", std::env::temp_dir().to_str().unwrap()],
+        &["--org", "acme", "--db-host", "127.0.0.1", "--db-port", "1", "--db-user", "root", "--db-password", "root", "--app-dir", std::env::temp_dir().to_str().unwrap()],
         vec![call(2, "list_installed_plugins", json!({})), call(3, "search_docs", json!({"query": "scheduler"}))],
     );
     let failed = by_id(&r, 2);

@@ -43,17 +43,13 @@ pub(super) fn validate_capabilities(
 /// `batch_models` maps `plugin.model` → `model_id` for other packages in the same dry-run,
 /// so a dependency that is only being checked (not yet catalogued) still satisfies foreign links.
 pub async fn check_plugin(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     app_dir: &Path,
     plugin_path: &Path,
     batch_models: &HashMap<String, String>,
 ) -> Result<LoadedPlugin, CatalogError> {
     load_plugin_inner(
         db,
-        namespace,
-        core_database,
         app_dir,
         plugin_path,
         true,
@@ -294,9 +290,7 @@ pub(super) fn validate_component_models(
 /// against this package, qualified names against a declared dependency that is
 /// already in the catalog.
 pub(super) async fn validate_component_uses(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     manifest: &PluginManifest,
     components: &[ComponentDocument],
     pages: &[PageDocument],
@@ -427,8 +421,6 @@ pub(super) async fn validate_component_uses(
 
     let mut registry: ComponentRegistry = registry_from_documents(&plugin.name, components);
     if !foreign.is_empty() {
-        db.use_ns(namespace).await?;
-        db.use_db(core_database).await?;
         for (other_plugin, name) in &foreign {
             let mut response = db
                 .query(
@@ -504,6 +496,26 @@ pub(super) fn validate_granted_models(
 /// A model kept for the whole organization cannot link a model of this plugin that is kept per scope (a company's
 /// records): the link would reach records its readers may not see. The other way round is fine.
 fn check_scoped_links(manifest: &PluginManifest, models: &[ModelDef]) -> Result<(), CatalogError> {
+    // Records every organization shares can only point at other shared records of this plugin: an organization's
+    // records are not there for the others.
+    let shared = |name: &str| manifest.data.as_ref().is_some_and(|data| data.shared(name));
+    for model in models.iter().filter(|model| shared(&model.name)) {
+        for field in model.live_fields() {
+            let Some(target) = field.target.as_deref() else {
+                continue;
+            };
+            let same = match crate::data_model::foreign_target(target) {
+                Some((other_plugin, other_model)) => other_plugin == manifest.plugin.name && shared(other_model),
+                None => shared(target),
+            };
+            if !same {
+                return Err(CatalogError::ForeignLink(format!(
+                    "{}.{} links to `{target}`; a model every organization shares (`isolation = \"platform\"`) can only link this plugin's other shared models",
+                    model.name, field.name
+                )));
+            }
+        }
+    }
     for model in models.iter().filter(|model| manifest.data_scope(&model.name).is_none()) {
         for field in model.live_fields() {
             let Some(target) = field.target.as_deref() else {
@@ -612,9 +624,7 @@ pub fn model_name(reference: &str) -> &str {
 /// as a dependency, and the catalog must have the model under the `target_id` written in the field,
 /// so a typo or a model that moved is found when the plugin is loaded, not when it is used.
 pub(super) async fn check_foreign_links(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     plugin: &super::super::models::plugin_def::PluginDefinition,
     models: &[ModelDef],
     batch_models: &HashMap<String, String>,
@@ -651,8 +661,6 @@ pub(super) async fn check_foreign_links(
     if wanted.is_empty() {
         return Ok(());
     }
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
     for (field, other_plugin, other_model, id) in wanted {
         // Links inside this package: the target is not in the catalog yet while we load.
         if other_plugin == plugin.name {
@@ -711,13 +719,9 @@ pub(super) async fn check_foreign_links(
 /// The ids of other plugins' models, by `plugin.model`, for `aether --sync-models` to write into links.
 /// A name the catalog does not have is simply missing from the answer.
 pub async fn foreign_model_ids(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     names: &std::collections::BTreeSet<String>,
 ) -> Result<HashMap<String, String>, CatalogError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
     let mut found = HashMap::new();
     for name in names {
         let Some((plugin, model)) = crate::data_model::foreign_target(name) else {

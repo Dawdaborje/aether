@@ -4,7 +4,7 @@ use aether_core::roles::{self, RoleError};
 use serde_json::json;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -18,7 +18,7 @@ async fn world(label: &str) -> Result<Option<Surreal<Client>>, Box<dyn std::erro
         return Ok(None);
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root {
         username: "root".into(),
         password: "root".into(),

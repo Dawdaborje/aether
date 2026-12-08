@@ -7,9 +7,49 @@ order: 210
 ---
 # Import and export
 
-**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV and JSON out. Not built: locale-formatted export, a Studio page for the mapping step, `aether import` on the command line, `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
+**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV and JSON out. Not built: locale-formatted export, `aether import` on the command line, `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
 
 Getting data in is the first thing every new organization needs. The importer's promise: **you see exactly what will happen before it happens, and you can take it back.**
+
+## The Import screen
+
+A list page offers **Import** when its model's file says `import` (and the list does not say `import="false"`). It uploads the file, runs a dry run with the kernel's guess, and shows each column of the file with the field it goes into, which the person can change, the field that matches existing records (the upsert `key`), the required fields nothing fills, and the dry run's counts and failed rows. **Check again** runs another dry run with the edited mapping; **Import** runs it for real; **Undo this import** takes it back. A link column is found by the linked model's title field (`link_by`), so a file can name the department instead of giving its id. A template CSV for the model can be downloaded.
+
+The screen calls the reserved functions `kernel.import_ready` (`{ model }` → `{ importable }`), `kernel.import_start`, `_status`, `_result`, `_undo`, `_templates` and `_guess` on the list's plugin (`POST /api/plugins/{plugin}/kernel.import_start`, ...): the `import::*` commands below, answering their `data`. Like the built-in archive and delete, they are the kernel's own, so the plugin need not declare `import::run`, and they are never open to visitors. They are refused for a model whose file does not say `import`: such a model is filled only through its plugin's functions. Each row is still written as the person, through the plugin's model grants and the model's rules. `import::templates` describes a link field with its `target` and that model's `title_field`, with labels in the reader's language.
+
+## How a model takes imports
+
+`import` in the model file:
+
+```json
+"import": {}
+```
+
+lets the importer write records itself: every row is a `db::create` or `db::update` as the person, so the model's checks and rules apply, and nothing else does. Use it for models whose plugin has no logic around a new record.
+
+```json
+"import": {
+  "function": "import_employee",
+  "undo": "undo_import_employee",
+  "fills": ["party", "employee_no"],
+  "fields": [
+    { "name": "first_name", "label": "%first_name%", "type": "string", "required": true },
+    { "name": "wage", "label": "%wage%", "type": "decimal", "scale": 2 }
+  ]
+}
+```
+
+sends each row through a function of the plugin instead, so a row is created the way the plugin's own form creates one (a person hired: the directory record, the number, the first terms). The function is called as the person importing with `{ model, row, data, existing, dry_run }`:
+
+- `data`: the row's values by field name, links already found, `defaults` filled in, and the `fields` columns;
+- `existing`: the record the mapping's `key` matched, or null;
+- it answers the model's record, or null for a matched record that did not change.
+
+`fields` are columns the function takes that are not fields of the model; they are offered on the Import screen and never stored by the kernel. `fills` names required fields of the model the function fills itself, so the screen does not ask the file for them. `undo` names the function that takes back a record the import created (`{ model, id }`), when deleting it is not enough; without it the record is deleted. A matched record is put back with `db::update`.
+
+A matched record whose values are all already on it is `unchanged` without calling the function; a column the record does not hold (one of `fields`) is the function's to compare.
+
+**The dry run of a function.** A dry run calls the function with `dry_run: true`, and the kernel makes the whole call a dry run: every write it and the plugins it calls make is taken back; `events::emit`, `notify::send`, `realtime::publish` and cache writes are answered as done and not done; anything else with an effect outside the database (`http::request`, `bridge::call`, `communication::send`, `scheduler::*`, `storage::write`, `org::*` changes, `db::delete`, `db::relate`, ...) is refused with "is not done in a dry run". A `db::create` answers the data it was given with the id `<table>:dry_run`, and a `db::update` the current record with the changes, so a function that checks, writes once and answers the record works unchanged. A function whose later steps need the records written before them (a hire, which links the new terms to the new employee) checks the row and answers without writing when `dry_run` is true.
 
 ## The flow
 
@@ -150,7 +190,7 @@ Lua calls them as `imports.start`, `imports.status`, ... and `exports.run`, `exp
 
 ## Not built
 
-Locale formatting on export; the `import.json` hook file with header aliases and value maps (mappings can carry `values` instead); a Studio or desk page for the mapping step; `aether import --org ... --file ...`; importing from another system's database directly; recurring imports (a [file watch](watch.md) plus `import::start` does this).
+Locale formatting on export; the `import.json` hook file with header aliases and value maps (mappings can carry `values` instead); choosing `link_by` or value maps on the Import screen (it finds links by the target's title field); one file filling several models (import them one after the other, the linked ones first); `aether import --org ... --file ...`; importing from another system's database directly; recurring imports (a [file watch](watch.md) plus `import::start` does this).
 
 ## Decisions
 

@@ -85,3 +85,7 @@ function on_mail(input)
 end
 function new_contact(input) return db.create("contact", { name = input.name, email = input.email, owner = input.owner }) end
 function mail_token(input) return mail.thread({ model = "contact", record = input.record, alias = input.alias }) end
+
+-- Native app operations (see [[nexus.operations]]): they run as the caller, so the record rules apply.
+function nexus_my_leads(input) return db.find("lead", {}) end
+function nexus_rename_lead(input) return db.update("lead", input.id, { title = input.title }) end

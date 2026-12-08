@@ -12,7 +12,7 @@ use extism::{CompiledPlugin, Manifest, PluginBuilder, Wasm};
 use moka::{future::Cache as CompiledCache, notification::RemovalCause, policy::EvictionPolicy};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -485,7 +485,7 @@ impl PluginRuntime {
         })?;
         let models = self.load_models(&record, &artifact_path).await?;
         let rules = self.load_rules(&record, &artifact_path, &models).await?;
-        let schemas = crate::data_model::schemas_scoped(&models, |model| manifest.data_scope(model));
+        let schemas = crate::data_model::schemas_isolated(&models, |model| manifest.data_isolation(model), manifest.data.as_ref().map_or(&[][..], |data| data.see_all_roles.as_slice()));
         Ok(Declared {
             manifest,
             models,
@@ -899,7 +899,7 @@ impl PluginRuntime {
             })?;
             let program =
                 super::script::ScriptProgram::compile(kind, &source).map_err(script_error)?;
-            let schemas = crate::data_model::schemas_scoped(&models, |model| manifest.data_scope(model));
+            let schemas = crate::data_model::schemas_isolated(&models, |model| manifest.data_isolation(model), manifest.data.as_ref().map_or(&[][..], |data| data.see_all_roles.as_slice()));
             return Ok(LoadedPlugin {
                 manifest,
                 models,
@@ -971,7 +971,7 @@ impl PluginRuntime {
             })?
             .map_err(|error| PluginRuntimeError::Worker(error.to_string()))??;
 
-        let schemas = crate::data_model::schemas_scoped(&models, |model| manifest.data_scope(model));
+        let schemas = crate::data_model::schemas_isolated(&models, |model| manifest.data_isolation(model), manifest.data.as_ref().map_or(&[][..], |data| data.see_all_roles.as_slice()));
         Ok(LoadedPlugin {
             manifest,
             models,

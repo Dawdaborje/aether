@@ -10,6 +10,8 @@
 	import type { PageNode } from '$lib/dsl/types';
 	import PageRenderer from './PageRenderer.svelte';
 	import ListViewActions from './ListViewActions.svelte';
+	import ImportDialog from './ImportDialog.svelte';
+	import { importable as modelImportable } from '$lib/records/imports';
 	import RecordActions from './RecordActions.svelte';
 	import { recordTitles } from '$lib/records/titles';
 	import ListViewCell from './ListViewCell.svelte';
@@ -84,6 +86,22 @@
 	const createLabel = $derived(text(node.create_label) ?? text(node.createLabel) ?? 'New');
 	const source = $derived(text(node.source));
 	const modelName = $derived(text(node.model) || page?.model || null);
+	/** Import is offered when the model takes imports; `import="false"` hides it on this list. */
+	let importable = $state(false);
+	let importing = $state(false);
+	$effect(() => {
+		const plugin = page?.plugin;
+		const model = modelName;
+		importable = false;
+		if (!plugin || !model || text(node.import) === 'false') return;
+		let current = true;
+		void modelImportable(plugin, model).then((yes) => {
+			if (current) importable = yes;
+		});
+		return () => {
+			current = false;
+		};
+	});
 	const xmlPageSize = $derived.by(() => {
 		const raw = node.page_size ?? node.pageSize;
 		const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
@@ -761,6 +779,18 @@
 				{/if}
 			</div>
 			<div class="flex items-center gap-1">
+				{#if importable}
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						title="Import from a file"
+						onclick={() => (importing = true)}
+					>
+						<AppIcon name="upload" class="size-4" />
+						Import
+					</Button>
+				{/if}
 				{#if chrome && modelName && declared.length > 1}
 					<ColumnsMenu {chrome} model={modelName} />
 				{/if}
@@ -933,6 +963,10 @@
 		<ListPane href={paneHref} onClose={() => (paneHref = null)} />
 	{/if}
 </div>
+
+{#if importable && modelName && page}
+	<ImportDialog bind:open={importing} plugin={page.plugin} model={modelName} onDone={refreshList} />
+{/if}
 
 <AlertDialog.Root open={pending !== null} onOpenChange={(open) => !open && (pending = null)}>
 	<AlertDialog.Content>

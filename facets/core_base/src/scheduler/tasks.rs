@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use surrealdb::types::SurrealValue;
 
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 use super::queue::{self, NewJob, QueueError};
 use super::schedule::{Recurrence, ScheduleError};

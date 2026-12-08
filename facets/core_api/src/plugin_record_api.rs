@@ -879,10 +879,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
     async fn a_key_is_claimed_once_answered_and_freed_when_the_create_fails() {
-        use surrealdb::{Surreal, engine::remote::ws::{Client, Ws}, opt::auth::Root};
+        use surrealdb::{Surreal, engine::any::Any as Client, opt::auth::Root};
         let Ok(address) = std::env::var("AETHER_TEST_DB") else { return };
         let db = Surreal::<Client>::init();
-        db.connect::<Ws>(address).await.unwrap();
+        db.connect(format!("ws://{address}")).await.unwrap();
         db.signin(Root { username: "root".into(), password: "root".into() }).await.unwrap();
         let name = format!("org_idem_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos());
         aether_orm::migrate_org(&db, "aether_idem_test", &name).await.unwrap();

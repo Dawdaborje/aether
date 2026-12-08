@@ -680,7 +680,6 @@ async fn install_in_orgs(state: AppState, headers: HeaderMap, body: InstallBody)
     }
 
     // Installing selects databases itself, so it gets a session of its own.
-    let session = state.fresh_session();
     let mut outcomes = Vec::with_capacity(body.organizations.len());
     for organization in body.organizations {
         // A plugin the organization already has at another version is moved to the chosen one
@@ -744,9 +743,7 @@ async fn install_in_orgs(state: AppState, headers: HeaderMap, body: InstallBody)
         }
         if !brought.is_empty() {
             match install_plugins(
-                &session,
-                &state.namespace,
-                &state.core_database,
+                state.databases(),
                 &organization,
                 &brought,
             )
@@ -825,9 +822,7 @@ async fn install_in_orgs(state: AppState, headers: HeaderMap, body: InstallBody)
         }
         if !moves.is_empty() {
             match upgrade_plugins(
-                &session,
-                &state.namespace,
-                &state.core_database,
+                state.databases(),
                 &organization,
                 &moves,
             )
@@ -893,9 +888,7 @@ async fn install_in_orgs(state: AppState, headers: HeaderMap, body: InstallBody)
             Ok(aether_core::plugin_manager::catalog::InstallReport::default())
         } else {
             install_plugins(
-                &session,
-                &state.namespace,
-                &state.core_database,
+                state.databases(),
                 &organization,
                 &fresh,
             )
@@ -1051,9 +1044,7 @@ async fn uninstall(
     let work = tokio::spawn(async move {
         let session = state.fresh_session();
         let going = removal::check_uninstall(
-            &session,
-            &state.namespace,
-            &state.core_database,
+            state.databases(),
             &organization,
             &names,
         )
@@ -1088,15 +1079,13 @@ async fn uninstall(
                 let data = removal::owned_data(&session, name).await?;
                 if !data.tables.is_empty() {
                     let path =
-                        removal::backup_tables(&session, &organization, &data, &dir).await?;
+                        removal::backup_tables(state.databases(), &organization, &data, &dir).await?;
                     log::info!("backed up `{name}` of `{organization}` to {}", path.display());
                 }
             }
         }
         let report = removal::uninstall_plugins(
-            &session,
-            &state.namespace,
-            &state.core_database,
+            state.databases(),
             &organization,
             &names,
             mode,
@@ -1215,9 +1204,7 @@ async fn uninstall_preview(
     }
     let session = state.fresh_session();
     let going = match removal::check_uninstall(
-        &session,
-        &state.namespace,
-        &state.core_database,
+        state.databases(),
         &body.organization,
         &names,
     )
@@ -1259,15 +1246,14 @@ async fn organization_plugins(
         Ok(core) => crate::plugin_activity::unresolved_failures(&core).await,
         Err(_) => Default::default(),
     };
-    let session = state.fresh_session();
     let installed =
-        match removal::installed_states(&session, &state.namespace, &state.core_database, &db).await
+        match removal::installed_states(state.databases(), &db).await
         {
             Ok(installed) => installed,
             Err(error) => return removal_failure("organization plugins", error),
         };
     let orphans =
-        match removal::list_orphans(&session, &state.namespace, &state.core_database, &db).await {
+        match removal::list_orphans(state.databases(), &db).await {
             Ok(orphans) => orphans,
             Err(error) => return removal_failure("organization orphans", error),
         };
@@ -1306,11 +1292,8 @@ async fn set_enabled(
         return (status, body).into_response();
     }
     let actor = Actor::from_headers(state.databases(), &headers).await;
-    let session = state.fresh_session();
     let version = match removal::set_enabled(
-        &session,
-        &state.namespace,
-        &state.core_database,
+        state.databases(),
         &body.organization,
         body.plugin.trim(),
         body.enabled,
@@ -1371,20 +1354,16 @@ async fn purge_orphans(
     let work = tokio::spawn(async move {
         let session = state.fresh_session();
         let data = removal::orphan_data(
-            &session,
-            &state.namespace,
-            &state.core_database,
+            state.databases(),
             &organization,
             &plugin,
         )
         .await?;
         let dir = AppDir::new(&state.config.app_dir).root().join("purge-backups");
-        let path = removal::backup_tables(&session, &organization, &data, &dir).await?;
+        let path = removal::backup_tables(state.databases(), &organization, &data, &dir).await?;
         log::info!("backed up `{plugin}` of `{organization}` to {}", path.display());
         let data = removal::purge_orphans(
-            &session,
-            &state.namespace,
-            &state.core_database,
+            state.databases(),
             &organization,
             &plugin,
         )
@@ -1695,7 +1674,6 @@ async fn apply_loaded(
     for row in &fresh {
         aether_core::plugin_manager::surface::invalidate(&state.cache, &row.name, &row.version);
     }
-    let session = state.fresh_session();
     for organization in organizations {
         crate::plugins_changed(&state, &organization.db_name);
         let have: Vec<String> = match state.org(&organization.db_name).await {
@@ -1720,9 +1698,7 @@ async fn apply_loaded(
                 version: Some(row.version.clone()),
             };
             let result = upgrade_plugins(
-                &session,
-                &state.namespace,
-                &state.core_database,
+                state.databases(),
                 &organization.db_name,
                 std::slice::from_ref(&spec),
             )
@@ -1866,11 +1842,12 @@ async fn run_catalog_load(
     entries: &[PathBuf],
 ) -> Result<Vec<LoadedEntry>, Response> {
     let search_roots = search_roots_for(state);
-    let session = state.fresh_session();
+    let core = state.core().await.map_err(|error| {
+        log::error!("catalog load: core database: {error}");
+        failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
+    })?;
     let loaded = load::load_into_catalog(
-        &session,
-        &state.namespace,
-        &state.core_database,
+        &core,
         &state.config.app_dir,
         Some(&state.cache),
         entries,

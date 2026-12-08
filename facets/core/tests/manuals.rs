@@ -17,7 +17,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -56,11 +56,11 @@ impl World {
         };
         let one_at_a_time = SETUP.lock().await;
         let db = Surreal::<Client>::init();
-        db.connect::<Ws>(address).await?;
+        db.connect(format!("ws://{address}")).await?;
         db.signin(Root { username: "root".into(), password: "root".into() }).await?;
         let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
         let namespace = format!("aether_manuals_{suffix}");
-        aether_orm::migrate_core(&db, &namespace, "core").await?;
+        aether_orm::migrate_core(&db, &format!("{namespace}core"), "main").await?;
         let directory = tempfile::tempdir()?;
         let app_dir = directory.path().join("app");
 
@@ -82,22 +82,24 @@ impl World {
         write(&extras, "plugin.toml", "[plugin]\nname = \"extras\"\nlabel = \"CRM Extras\"\nversion = \"1.0.0\"\nscript = \"main.rhai\"\ncapabilities = []\n")?;
         write(&extras, "main.rhai", "fn ping() { 1 }\n")?;
         write(&extras, "manuals/scoring.md", "---\ntitle: Lead scoring\npages: /crm/contacts\n---\nScores show who is likely to buy.\n")?;
+        let databases = aether_core::databases::Databases::new(db.clone(), &namespace);
+        let core = databases.platform().await?;
         for package in [&crm, &extras] {
-            load_plugin(&db, &namespace, "core", &app_dir, package).await?;
+            load_plugin(&core, &app_dir, package).await?;
         }
 
         let storage = StorageTarget { app_dir: AppDir::new(&app_dir), media: build_media_backend(&MediaConfig::default_for(directory.path())).await? };
-        let ann = create_user(&db, &namespace, "ann", "ann@acme.io", "correct horse").await?;
-        let bob = create_user(&db, &namespace, "bob", "bob@acme.io", "correct horse").await?;
+        let ann = create_user(&databases, "ann", "ann@acme.io", "correct horse").await?;
+        let bob = create_user(&databases, "bob", "bob@acme.io", "correct horse").await?;
         let mut orgs = Vec::new();
         for (name, extras_on) in [("with_extras", true), ("without_extras", false)] {
             let request = OrganizationRequest { name, email: "hello@acme.io", db_name: None, member: FirstMember::None, description: None };
-            let (org, _) = create_organization(&db, &namespace, &request, &storage).await?;
+            let (org, _) = create_organization(&databases, &request, &storage).await?;
             for login in ["ann", "bob"] {
-                assign_user(&db, &namespace, login, &org).await?;
+                assign_user(&databases, login, &org).await?;
             }
             let session = db.clone();
-            session.use_ns(&namespace).use_db(&org).await?;
+            session.use_ns(format!("{namespace}{org}")).use_db("core").await?;
             for (plugin, enabled) in [("crm", true), ("extras", extras_on)] {
                 session
                     .query("CREATE installed_plugins SET plugin_name = $name, version = '1.0.0', is_enabled = $enabled;")
@@ -115,7 +117,7 @@ impl World {
         config.app_dir = app_dir;
         config.media = MediaConfig::default_for(directory.path());
         config.security.secret_key = Some("a long test secret key for manuals 1234567".into());
-        let state = AppState::new(db, config, namespace, "core", None).await?;
+        let state = AppState::with_prefix(db, config, namespace, None).await?;
         // Open the sessions once, in order, before any request does.
         state.core().await?;
         for org in &orgs {

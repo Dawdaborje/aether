@@ -29,7 +29,6 @@ host = "127.0.0.1"
 port = $port
 user = "root"
 password = "root"
-namespace = "rt_e2e"
 [cache]
 backend = "moka"
 default_ttl_secs = 300

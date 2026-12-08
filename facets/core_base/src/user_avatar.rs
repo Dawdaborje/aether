@@ -3,13 +3,12 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use surrealdb::{
-    Surreal,
-    engine::remote::ws::Client,
     types::{RecordId, SurrealValue, ToSql},
 };
 use thiserror::Error;
 
 use crate::app_dir::AppDir;
+use crate::databases::Db;
 
 const AVATAR_URL: &str = "/api/auth/me/avatar";
 const MAX_BYTES: usize = 2_000_000;
@@ -103,8 +102,7 @@ fn image_ext(filename: &str, data_base64: &str) -> Result<String, AvatarError> {
 }
 
 pub async fn set_avatar(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     app_dir: &AppDir,
     user_id: &RecordId,
     filename: &str,
@@ -145,25 +143,20 @@ pub async fn set_avatar(
         .await
         .map_err(|error| AvatarError::Io(error.to_string()))?;
 
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     db.query("UPDATE $user SET avatar_file = $file, date_updated = time::now();")
         .bind(("user", user_id.clone()))
         .bind(("file", file_name))
         .await?
         .check()?;
 
-    load_profile(db, namespace, user_id).await
+    load_profile(db, user_id).await
 }
 
 pub async fn clear_avatar(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     app_dir: &AppDir,
     user_id: &RecordId,
 ) -> Result<ProfileUser, AvatarError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     let mut response = db
         .query("SELECT avatar_file FROM $user LIMIT 1;")
         .bind(("user", user_id.clone()))
@@ -193,17 +186,14 @@ pub async fn clear_avatar(
         .bind(("user", user_id.clone()))
         .await?
         .check()?;
-    load_profile(db, namespace, user_id).await
+    load_profile(db, user_id).await
 }
 
 pub async fn read_avatar(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     app_dir: &AppDir,
     user_id: &RecordId,
 ) -> Result<Option<(Vec<u8>, &'static str)>, AvatarError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     let mut response = db
         .query("SELECT avatar_file FROM $user LIMIT 1;")
         .bind(("user", user_id.clone()))
@@ -244,8 +234,7 @@ pub async fn read_avatar(
 }
 
 pub async fn update_display_name(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     user_id: &RecordId,
     display_name: &str,
 ) -> Result<ProfileUser, AvatarError> {
@@ -255,23 +244,18 @@ pub async fn update_display_name(
             "display name must be 1 to 100 characters".into(),
         ));
     }
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     db.query("UPDATE $user SET display_name = $name, date_updated = time::now();")
         .bind(("user", user_id.clone()))
         .bind(("name", name.to_string()))
         .await?
         .check()?;
-    load_profile(db, namespace, user_id).await
+    load_profile(db, user_id).await
 }
 
 async fn load_profile(
-    db: &Surreal<Client>,
-    namespace: &str,
+    db: &Db,
     user_id: &RecordId,
 ) -> Result<ProfileUser, AvatarError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
     let mut response = db
         .query(
             r#"

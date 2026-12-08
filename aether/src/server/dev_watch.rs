@@ -164,9 +164,15 @@ async fn announce_failure(state: &AppState, plugin: &str, message: &str) {
     }
 }
 
-async fn reload(state: &AppState, namespace: &str, app_dir: &Path, name: &str, dir: &Path) {
-    let session = state.fresh_session();
-    let loaded = match catalog::load_plugin(&session, namespace, &state.core_database, app_dir, dir).await {
+async fn reload(state: &AppState, app_dir: &Path, name: &str, dir: &Path) {
+    let core = match state.core().await {
+        Ok(core) => core,
+        Err(error) => {
+            log::error!("--watch: core database: {error}");
+            return;
+        }
+    };
+    let loaded = match catalog::load_plugin(&core, app_dir, dir).await {
         Ok(loaded) => loaded,
         Err(error) => {
             log::error!("--watch: `{name}` was not reloaded, the running version is unchanged: {error}");
@@ -199,8 +205,7 @@ async fn reload(state: &AppState, namespace: &str, app_dir: &Path, name: &str, d
     let spec = PluginSpec { name: name.to_string(), version: Some(loaded.version.clone()) };
     let mut moved = Vec::new();
     for org in organizations_with(state, name).await {
-        let session = state.fresh_session();
-        match catalog::upgrade_plugins(&session, namespace, &state.core_database, &org, std::slice::from_ref(&spec)).await {
+        match catalog::upgrade_plugins(state.databases(), &org, std::slice::from_ref(&spec)).await {
             Ok(report) => {
                 aether_core::plugin_manager::installed::invalidate(&state.cache, &org);
                 for (plugin, from, to) in &report.upgraded {
@@ -257,7 +262,7 @@ async fn reload(state: &AppState, namespace: &str, app_dir: &Path, name: &str, d
 }
 
 /// Start listening to plugin sources. Dropping the returned handle (or aborting it) stops it.
-pub fn spawn(state: AppState, namespace: String) -> tokio::task::JoinHandle<()> {
+pub fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let app_dir = state.config.app_dir.clone();
         let (changed_tx, mut changed_rx) = mpsc::unbounded_channel::<PathBuf>();
@@ -320,7 +325,7 @@ pub fn spawn(state: AppState, namespace: String) -> tokio::task::JoinHandle<()> 
                     for name in due {
                         pending.remove(&name);
                         if let Some(dir) = watched.get(&name).cloned() {
-                            reload(&state, &namespace, &app_dir, &name, &dir).await;
+                            reload(&state, &app_dir, &name, &dir).await;
                         }
                     }
                 }

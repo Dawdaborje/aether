@@ -5,16 +5,24 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
-### Changed
-
-- The web app keeps one component set, its own `ui/*` components on `bits-ui`. IBM Carbon is
-  now only the built-in default theme (tokens and CSS); `carbon-components-svelte` and
-  `@carbon/charts-svelte` were removed.
-- Components read their look from theme tokens (role radii such as `rounded-button` and
-  `rounded-field`) instead of fixed classes. The default theme looks the same.
-
 ### Added
 
+- Plugin-defined data isolation (`[data] isolation`): records can belong to the organization (default), one
+  company scope (`<plugin>.<scope>`, one database per company), one person (`user`, with read-only
+  `see_all_roles`) or every organization (`platform`). Per-company plugin enablement, portal customers and
+  scoped roles. See `docs/architecture/data_isolation.md`.
+- Second factor at sign-in: authenticator-app codes (TOTP) and recovery codes after password, magic-link and OAuth sign-in, an organization
+  policy that can require them, a `/login/verify` page and enrolment on the profile page.
+- Guarded updates: an `update` (alone or in `db::transaction`) may carry `expect`, and is refused when the record
+  changed since it was read.
+- Native app (Nexus): device-code sign-in for apps without a browser (`/nexus/connect`, `/nexus/device`), and
+  `[[nexus.operations]]`, the plugin functions the app may call.
+- An import dialog in list views.
+- An embedded database: `--db-path <folder>` (or `memory`) runs without a separate SurrealDB server.
+- A web setup page; the first administrator is a developer of the organization.
+- `aether --migrate-layout` and `--migrate-scopes` move older installations to the new database layout
+  (see "Upgrading an older installation" in `docs/architecture/database.md`).
+- Design pages for document generation and the automation decisions (proposals, not built).
 - Plugin manuals (kernel loader, docs rendering, API and `/manuals` pages), hooks (kernel hook
   commands, store, API and settings page), UI overlays and theme overrides with editors, and
   saved list views and column choices.
@@ -27,6 +35,20 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - Styling hooks for themes: every `ui/*` element has `data-part="ui.<component>[.<piece>]"`,
   and buttons, badges, alerts and sidebar buttons expose `data-variant` / `data-size`. See
   "Component styling hooks" in `docs/architecture/themes.md`.
+
+### Changed
+
+- **Database layout:** the platform is the `core` namespace and each organization has its own namespace.
+  Existing installations must run `aether --migrate-layout`. `--db-namespace` was removed.
+- Settings are read as global or organization settings, with no silent fallback: when an organization's
+  settings cannot be read, the request fails instead of using the global value.
+- `/web` decides where to go before drawing anything, so signed-in people no longer see the sign-in page flash.
+- Relicensed under AGPL-3.0.
+- The web app keeps one component set, its own `ui/*` components on `bits-ui`. IBM Carbon is
+  now only the built-in default theme (tokens and CSS); `carbon-components-svelte` and
+  `@carbon/charts-svelte` were removed.
+- Components read their look from theme tokens (role radii such as `rounded-button` and
+  `rounded-field`) instead of fixed classes. The default theme looks the same.
 
 ### Fixed
 

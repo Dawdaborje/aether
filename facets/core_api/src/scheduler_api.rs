@@ -537,20 +537,29 @@ async fn get_job(
         Err(error) => return database_error("plugin_calls", error),
     };
     let plugin_calls: Vec<PluginCallRow> = calls_response.take(0).unwrap_or_default();
-    let mut access_response = match org
-        .query(
-            "SELECT plugin, function_name, model, table_name, operation, record_count, statement, \
-             <string> date_created AS date_created \
-             FROM data_access WHERE request_id = $request_id ORDER BY date_created;",
-        )
-        .bind(("request_id", request_id))
-        .await
-        .and_then(|r| r.check())
-    {
-        Ok(response) => response,
+    // What the request read or wrote is in the organization's audit trail and in each company's.
+    let walked = match aether_core::company_db::all(state.databases(), &db).await {
+        Ok(walked) => walked,
         Err(error) => return database_error("data_access", error),
     };
-    let data_access: Vec<DataAccessRow> = access_response.take(0).unwrap_or_default();
+    let mut data_access: Vec<DataAccessRow> = Vec::new();
+    for (_, each) in walked {
+        let mut access_response = match each
+            .query(
+                "SELECT plugin, function_name, model, table_name, operation, record_count, statement, \
+                 <string> date_created AS date_created \
+                 FROM data_access WHERE request_id = $request_id ORDER BY date_created;",
+            )
+            .bind(("request_id", request_id.clone()))
+            .await
+            .and_then(|r| r.check())
+        {
+            Ok(response) => response,
+            Err(error) => return database_error("data_access", error),
+        };
+        data_access.extend(access_response.take::<Vec<DataAccessRow>>(0).unwrap_or_default());
+    }
+    data_access.sort_by(|a, b| a.date_created.cmp(&b.date_created));
     let duration = duration_ms(row.date_started.as_deref(), row.date_finished.as_deref());
     Json(json!({
         "job": {

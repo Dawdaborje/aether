@@ -12,7 +12,8 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use aether_core::{
     access::audit::{Actor, AuditContext},
     application::settings::{
-        Scope, get_setting, get_setting_plain, get_setting_plain_in, set_setting,
+        Scope, get_org_setting_plain, get_setting, get_setting_plain, get_setting_plain_in,
+        set_setting,
     },
     config_manager::models::AetherConfig,
     kernel::{
@@ -32,7 +33,7 @@ use chrono::Utc;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -46,7 +47,7 @@ async fn connect() -> Result<Option<Surreal<Client>>, Box<dyn std::error::Error>
         return Ok(None);
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root {
         username: "root".into(),
         password: "root".into(),
@@ -68,7 +69,7 @@ async fn fresh_org(
     label: &str,
 ) -> Result<(String, Arc<Surreal<Client>>), Box<dyn std::error::Error>> {
     let name = unique(&format!("org_{label}"));
-    aether_orm::migrate_org(db, NAMESPACE, &name).await?;
+    aether_orm::migrate_org(db, &format!("{NAMESPACE}_{name}"), "core").await?;
     Ok((name.clone(), session(db, &name).await?))
 }
 
@@ -77,7 +78,7 @@ async fn session(
     database: &str,
 ) -> Result<Arc<Surreal<Client>>, Box<dyn std::error::Error>> {
     let session = db.clone();
-    session.use_ns(NAMESPACE).use_db(database).await?;
+    session.use_ns(format!("{NAMESPACE}_{database}")).use_db("core").await?;
     Ok(Arc::new(session))
 }
 
@@ -500,7 +501,7 @@ async fn plugin_context_as(
         bridges: None,
         core: None,
         public_base: String::new(),
-        open_session: None,
+        databases: None,
         overlays: None,
     }))
 }
@@ -727,13 +728,13 @@ async fn app_state(
     db: &Surreal<Client>,
     label: &str,
 ) -> Result<(AppState, tempfile::TempDir), Box<dyn std::error::Error>> {
-    aether_orm::migrate_core(db, NAMESPACE, "core").await?;
+    aether_orm::migrate_core(db, &format!("{NAMESPACE}_core"), "main").await?;
     let dir = tempfile::tempdir()?;
     let mut config = AetherConfig::default();
     config.app_dir = dir.path().to_path_buf();
     config.media = aether_core::config_manager::models::MediaConfig::default_for(dir.path());
     config.security.secret_key = Some(format!("a long test secret key for {label} 123456"));
-    let state = AppState::new(db.clone(), config, NAMESPACE, "core", None).await?;
+    let state = AppState::with_prefix(db.clone(), config, format!("{NAMESPACE}_"), None).await?;
     Ok((state, dir))
 }
 
@@ -797,16 +798,16 @@ async fn secret_settings_are_encrypted_masked_and_fall_back_to_the_global_one() 
         raw.starts_with("enc:v1:") && !raw.contains("sk_live_global"),
         "{raw}"
     );
-    let shown = get_setting(&state, &key, None).await?.ok_or("missing")?;
+    let shown = get_setting(&state, &key).await?.ok_or("missing")?;
     assert!(shown.secret && shown.has_value && shown.value == json!(""));
     assert_eq!(
-        get_setting_plain(&state, &key, None).await?,
+        get_setting_plain(&state, &key).await?,
         Some(json!("sk_live_global"))
     );
 
     // An organization that sets nothing uses the global value; its own value wins and is also encrypted.
     assert_eq!(
-        get_setting_plain(&state, &key, Some(&org)).await?,
+        get_org_setting_plain(&state, &org, &key).await?,
         Some(json!("sk_live_global"))
     );
     assert!(
@@ -816,7 +817,7 @@ async fn secret_settings_are_encrypted_masked_and_fall_back_to_the_global_one() 
     );
     set_setting(&state, &key, json!("sk_live_own"), Some(&org)).await?;
     assert_eq!(
-        get_setting_plain(&state, &key, Some(&org)).await?,
+        get_org_setting_plain(&state, &org, &key).await?,
         Some(json!("sk_live_own"))
     );
     assert_eq!(
@@ -840,14 +841,14 @@ async fn secret_settings_are_encrypted_masked_and_fall_back_to_the_global_one() 
     let cleared = set_setting(&state, &key, json!(""), Some(&org)).await?;
     assert_eq!(cleared.source, "global");
     assert_eq!(
-        get_setting_plain(&state, &key, Some(&org)).await?,
+        get_org_setting_plain(&state, &org, &key).await?,
         Some(json!("sk_live_global"))
     );
 
     // A secret must be text; ordinary settings are untouched.
     assert!(set_setting(&state, &key, json!(5), None).await.is_err());
     set_setting(&state, &plain_key, json!("custom"), None).await?;
-    let plain = get_setting(&state, &plain_key, None)
+    let plain = get_setting(&state, &plain_key)
         .await?
         .ok_or("missing")?;
     assert!(!plain.secret && plain.value == json!("custom"));

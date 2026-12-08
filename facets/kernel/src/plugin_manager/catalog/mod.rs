@@ -12,7 +12,7 @@ use std::str::FromStr;
 use aether_security::capabilities::CapabilityCatalog;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use thiserror::Error;
 use super::components::{
     ComponentDocument, ComponentError, ComponentRef, ComponentRegistry, collect_uses,
@@ -230,6 +230,9 @@ pub enum CatalogError {
 
     #[error(transparent)]
     ModelSchema(#[from] model_apply::ApplyError),
+
+    #[error("{0}")]
+    CompanyModels(#[from] super::company_models::CompanyModelsError),
 
     #[error(
         "{path}: `{name}` is listed in `{list}` but there is no model of that name; define it in `models/{name}.json`"

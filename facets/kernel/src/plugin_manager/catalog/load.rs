@@ -20,16 +20,12 @@ use super::*;
 /// changed content under a version that is already catalogued adds `<version>+<stamp>`, so a
 /// rebuild needs no version bump. A plugin may have no WASM artifact (a pure UI plugin).
 pub async fn load_plugin(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     app_dir: &Path,
     plugin_path: &Path,
 ) -> Result<LoadedPlugin, CatalogError> {
     load_plugin_with_batch(
         db,
-        namespace,
-        core_database,
         app_dir,
         plugin_path,
         &HashMap::new(),
@@ -40,17 +36,13 @@ pub async fn load_plugin(
 /// Like [`load_plugin`], but foreign links may also resolve against `batch_models`
 /// (`plugin.model` → `model_id` for other packages in the same `--load-plugins` run).
 pub async fn load_plugin_with_batch(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     app_dir: &Path,
     plugin_path: &Path,
     batch_models: &HashMap<String, String>,
 ) -> Result<LoadedPlugin, CatalogError> {
     load_plugin_inner(
         db,
-        namespace,
-        core_database,
         app_dir,
         plugin_path,
         false,
@@ -61,9 +53,7 @@ pub async fn load_plugin_with_batch(
 
 
 pub(super) async fn load_plugin_inner(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     app_dir: &Path,
     plugin_path: &Path,
     dry_run: bool,
@@ -105,7 +95,7 @@ pub(super) async fn load_plugin_inner(
     } else {
         let tree = hash_package_tree(&package_dir).await?;
         if let Some(done) =
-            unchanged_since_last_load(db, namespace, core_database, &layout, &manifest, &tree).await?
+            unchanged_since_last_load(db, &layout, &manifest, &tree).await?
         {
             return Ok(done);
         }
@@ -114,8 +104,6 @@ pub(super) async fn load_plugin_inner(
 
     let package = read_package(
         db,
-        namespace,
-        core_database,
         &manifest_path,
         &package_dir,
         manifest,
@@ -123,9 +111,6 @@ pub(super) async fn load_plugin_inner(
         &layout,
     )
     .await?;
-
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
 
     // Everything this plugin already has in the catalog, newest first.
     let mut response = db
@@ -357,7 +342,13 @@ async fn store_new(
         });
     write_view_files(layout, &definition.name, &catalog_version, &pages).await?;
     // Native pages are optional: a page that cannot be derived stays on the web, and a failure here never fails the load.
-    let nexus = crate::plugin_manager::nexus_compile::compile(&definition.name, &stored.revision.to_string(), &pages, &manifest.api, &models);
+    let mut nexus = crate::plugin_manager::nexus_compile::compile(&definition.name, &stored.revision.to_string(), pages, &manifest.api, models);
+    let taken = nexus.pages.iter().map(|(id, _)| id.clone()).collect();
+    let (by_hand, problems) = crate::plugin_manager::nexus_compile::authored(&definition.name, &stored.revision.to_string(), &package_dir.join("nexus_pages"), manifest.nexus.as_ref(), &taken);
+    nexus.pages.extend(by_hand);
+    for problem in problems {
+        log::warn!("nexus: `{}` nexus_pages/{problem}", definition.name);
+    }
     for web_only in &nexus.web_only {
         log::debug!("nexus: `{}` {} stays on the web: {}", definition.name, web_only.route, web_only.reason);
     }
@@ -417,6 +408,7 @@ async fn store_new(
         ai_tools,
         docs: docs.as_ref().and_then(|docs| serde_json::to_value(docs).ok()),
         manuals: package.manuals.as_ref().and_then(|manuals| serde_json::to_value(manuals).ok()),
+        data: package.manifest.data.as_ref().and_then(|data| serde_json::to_value(data).ok()),
         is_builtin: definition.is_builtin,
         is_active: true,
     };

@@ -60,7 +60,6 @@ pub async fn create(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
 
     let created = magic_link::create(
         core,
-        &ctx.namespace,
         CreateMagicLink {
             purpose: purpose.to_string(),
             user_id: text(payload, "user_id").map(str::to_string),
@@ -102,7 +101,6 @@ pub async fn revoke(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
     let core = core_db(ctx)?;
     let n = magic_link::revoke(
         core,
-        &ctx.namespace,
         text(payload, "id"),
         text(payload, "purpose"),
         text(payload, "user_id"),
@@ -117,7 +115,7 @@ pub async fn inspect(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Jso
     let token = text(payload, "token")
         .ok_or_else(|| HostError::InvalidPayload("magic_link::inspect needs `token`".into()))?;
     let core = core_db(ctx)?;
-    let row = magic_link::inspect(core, &ctx.namespace, token)
+    let row = magic_link::inspect(core, token)
         .await
         .map_err(map_error)?;
     Ok(json!({ "ok": true, "data": row }))

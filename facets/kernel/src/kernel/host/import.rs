@@ -267,7 +267,7 @@ fn model_def_fields(ctx: &PluginHostContext, model: &str) -> Result<Vec<FieldDef
         .schema
         .as_deref()
         .ok_or_else(|| HostError::InvalidPayload(format!("`{model}` has no model definition")))?;
-    Ok(schema.fields().cloned().collect())
+    Ok(crate::data_model::definition::import_fields(schema.fields(), schema.import.as_ref()))
 }
 
 /// `import::templates`.
@@ -285,6 +285,13 @@ pub async fn import_templates(ctx: &PluginHostContext, payload: &JsonValue) -> R
                 "type": serde_json::to_value(f.kind).unwrap_or(JsonValue::Null),
                 "required": f.required && f.default.is_none(),
                 "choices": f.options.iter().map(|o| o.value.clone()).collect::<Vec<_>>(),
+                // For a link: the model it points at and what its records are called, the field
+                // a mapping's `link_by` usually names (a file holds names, not record ids).
+                "target": f.target,
+                "title_field": f.target.as_deref().and_then(|t| ctx.model(t)).and_then(|g| g.schema.as_deref()).and_then(|m| {
+                    let id = m.title_column.as_deref()?;
+                    m.fields().find(|t| t.id.as_deref() == Some(id)).map(|t| t.name.clone())
+                }),
             })
         })
         .collect();

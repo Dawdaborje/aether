@@ -1,35 +1,16 @@
-//! Which plugins a scope has.
-//!
-//! A plugin that keeps its data in a scope another plugin provides (`[data] isolation = "<plugin>.<scope>"`, for example
-//! one company) is not necessarily wanted in every one of that scope's members: a company may use payroll while
-//! another does not. The provider says which plugins the scope the caller works in has, by answering
-//! `rule_scope_<scope>_plugins` with a list of plugin names, or nothing when it does not limit them. A scoped plugin
-//! that is not listed is hidden from the launcher and refuses calls while the caller works in that scope. Plugins that
-//! keep their data for the whole organization are never limited.
+//! The scope facts of an installed plugin, read from its manifest: the provided scope (`<plugin>.<scope>`) it keeps its
+//! data in, the scope it provides for people to work in, and its dependencies. Every scope (every company) has every
+//! plugin of its organization; a different set of plugins needs a separate organization.
 
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
 };
 
-use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 use super::{models::plugin_def::PluginManifest, revisions};
 use crate::app_dir::AppDir;
-
-/// The function of the scope's provider that lists the plugins the current scope has.
-pub fn function_for(scope_name: &str) -> String {
-    format!("{}{scope_name}_plugins", crate::kernel::host::guard::SCOPE_PREFIX)
-}
-
-/// Whether `plugin` is left out by the provider's `answer`: a list that does not name it. Anything else (no answer,
-/// not a list) limits nothing.
-pub fn is_blocked(answer: &Value, plugin: &str) -> bool {
-    answer
-        .as_array()
-        .is_some_and(|names| !names.iter().any(|name| name.as_str() == Some(plugin)))
-}
 
 type Key = (String, String, String);
 
@@ -44,6 +25,8 @@ pub struct Facts {
     pub working_scope: Option<String>,
     /// The manifest's `[data]` declaration, to tell which of its models are kept per scope.
     pub data: Option<super::models::plugin_def::PluginDataDef>,
+    /// The functions of its setup commands (`on_install` or `on_upgrade`, no required arguments), run in a new key.
+    pub setup: Vec<String>,
 }
 
 static SCOPES: OnceLock<Mutex<HashMap<Key, Option<Facts>>>> = OnceLock::new();
@@ -83,6 +66,12 @@ pub async fn facts(core: &Surreal<Client>, layout: &AppDir, plugin: &str, versio
             dependencies: manifest.plugin.dependencies.clone(),
             working_scope: manifest.plugin.meta.as_ref().and_then(|meta| meta.working_scope.clone()),
             data: manifest.data.clone(),
+            setup: manifest
+                .command
+                .iter()
+                .filter(|command| (command.on_install || command.on_upgrade) && !command.args.iter().any(|arg| arg.required))
+                .map(|command| command.function.clone())
+                .collect(),
         })
     }
     .await;
@@ -90,19 +79,4 @@ pub async fn facts(core: &Surreal<Client>, layout: &AppDir, plugin: &str, versio
         map.insert(key, found.clone());
     }
     found
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn only_a_list_that_leaves_the_plugin_out_blocks_it() {
-        assert!(is_blocked(&json!(["hr"]), "payroll"));
-        assert!(is_blocked(&json!([]), "hr"));
-        assert!(!is_blocked(&json!(["hr", "payroll"]), "payroll"));
-        assert!(!is_blocked(&Value::Null, "payroll"), "no answer limits nothing");
-        assert!(!is_blocked(&json!("all"), "payroll"));
-    }
 }

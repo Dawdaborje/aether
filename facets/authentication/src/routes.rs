@@ -13,6 +13,11 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/magic-link/consume", post(api::consume_magic_link))
         .route("/oauth/{provider}/start", get(api::oauth_start))
         .route("/oauth/{provider}/callback", get(api::oauth_callback))
+        // The second factor during sign-in: guessed codes count against the same per-address budget.
+        .route("/mfa/challenge", get(api::mfa_challenge))
+        .route("/mfa/challenge/verify", post(api::mfa_challenge_verify))
+        .route("/mfa/challenge/enroll", post(api::mfa_challenge_enroll))
+        .route("/mfa/challenge/confirm", post(api::mfa_challenge_confirm))
         .route_layer(axum::middleware::from_fn_with_state(state, throttle::limit_sign_in));
     Router::new()
         .merge(sign_in)

@@ -273,17 +273,7 @@ pub async fn run_lifecycle(
             }
             let payload = build_payload(&info.def, &[], None)?;
             let request_id = format!("seed-{}", aether_core::access::audit::new_request_id());
-            match run_system_call_as(
-                state,
-                org_db,
-                actor,
-                plugin,
-                &info.def.function,
-                payload,
-                &request_id,
-            )
-            .await
-            {
+            match run_setup(state, org_db, actor, plugin, &info.def.function, payload, &request_id).await {
                 Ok(value) => {
                     let detail = serde_json::to_string(&value).ok();
                     log::info!(
@@ -315,6 +305,47 @@ pub async fn run_lifecycle(
         }
     }
     Ok(reports)
+}
+
+/// Run one setup command. A plugin that keeps its data per scope (one database per company) runs it once in every key the
+/// scope's provider lists, so each company is set up, not only the one a caller happens to be in. With no keys yet it
+/// runs as before; a company made later gets its setup when it is created.
+async fn run_setup(
+    state: &AppState,
+    org_db: &str,
+    actor: &str,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+    request_id: &str,
+) -> Result<Value, aether_core::plugin_manager::api::SystemCallError> {
+    use aether_core::plugin_manager::api::{run_system_call_in_scope, scope_entries, scope_of_plugin, SystemCallError};
+    let Some(spec) = scope_of_plugin(state, org_db, plugin).await else {
+        return run_system_call_as(state, org_db, actor, plugin, function, payload, request_id).await;
+    };
+    let entries = scope_entries(state, org_db, &spec).await;
+    if entries.is_empty() {
+        return run_system_call_as(state, org_db, actor, plugin, function, payload, request_id).await;
+    }
+    let mut answers = serde_json::Map::new();
+    let mut failures = Vec::new();
+    let mut permanent = true;
+    for entry in entries {
+        let key = entry.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+        match run_system_call_in_scope(state, org_db, plugin, function, payload.clone(), request_id, (spec.clone(), key.clone(), entry)).await {
+            Ok(answer) => {
+                answers.insert(key, answer);
+            }
+            Err(error) => {
+                permanent &= error.permanent;
+                failures.push(format!("{key}: {}", error.message));
+            }
+        }
+    }
+    match failures.is_empty() {
+        true => Ok(Value::Object(answers)),
+        false => Err(SystemCallError { status: 500, permanent, message: failures.join("; ") }),
+    }
 }
 
 /// Install, upgrade, or an explicit Desk/CLI re-seed: which `on_*` flags to honour.

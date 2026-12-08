@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use thiserror::Error;
 
 static CORE_MIGRATIONS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../migrations/core");
@@ -38,7 +38,7 @@ pub async fn migrate_core(
     namespace: &str,
     database: &str,
 ) -> Result<Vec<String>, MigrationError> {
-    apply_migrations(db, namespace, database, &CORE_MIGRATIONS).await
+    apply_migrations(db, namespace, database, &CORE_MIGRATIONS, |_| true).await
 }
 
 /// Apply all pending org migrations to a tenant database
@@ -48,7 +48,21 @@ pub async fn migrate_org(
     namespace: &str,
     org_database: &str,
 ) -> Result<Vec<String>, MigrationError> {
-    apply_migrations(db, namespace, org_database, &ORG_MIGRATIONS).await
+    apply_migrations(db, namespace, org_database, &ORG_MIGRATIONS, |_| true).await
+}
+
+/// The org migrations (by number) a company's database takes: the audit trail, record history, sequences, the audit
+/// chain and the record of which model schemas are applied. The rest of an organization's tables stay in its own
+/// database. They are the org files themselves, so the two cannot drift apart.
+const COMPANY_MIGRATIONS: [u64; 8] = [11, 15, 16, 22, 33, 34, 35, 36];
+
+/// Apply the migrations a company database needs (see [`COMPANY_MIGRATIONS`]) to `namespace` / `database`.
+pub async fn migrate_company(
+    db: &Surreal<Client>,
+    namespace: &str,
+    database: &str,
+) -> Result<Vec<String>, MigrationError> {
+    apply_migrations(db, namespace, database, &ORG_MIGRATIONS, |number| COMPANY_MIGRATIONS.contains(&number)).await
 }
 
 /// Whether a core database has had its migrations applied.
@@ -195,6 +209,7 @@ async fn apply_migrations(
     namespace: &str,
     database: &str,
     dir: &Dir<'_>,
+    keep: impl Fn(u64) -> bool,
 ) -> Result<Vec<String>, MigrationError> {
     db.use_ns(namespace).await?;
     db.use_db(database).await?;
@@ -204,7 +219,7 @@ async fn apply_migrations(
     let applied = load_applied_versions(db).await?;
     let mut newly_applied = Vec::new();
 
-    let mut files: Vec<_> = dir.files().collect();
+    let mut files: Vec<_> = dir.files().filter(|file| keep(migration_number(file.path()))).collect();
     files.sort_by_key(|file| migration_number(file.path()));
 
     for file in files {

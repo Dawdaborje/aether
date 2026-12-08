@@ -7,7 +7,7 @@ use authentik::AuthentikBridge;
 use keycloak::KeycloakBridge;
 use ldap::LdapBridge;
 use microsoft_extra::MicrosoftBridge;
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 pub fn default_registry() -> HashMap<&'static str, Arc<dyn AuthBridge>> {
     let mut map: HashMap<&'static str, Arc<dyn AuthBridge>> = HashMap::new();

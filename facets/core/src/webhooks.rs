@@ -5,7 +5,7 @@ pub use aether_kernel::webhooks::*;
 
 use std::time::Duration;
 use serde_json::{Value, json};
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 use crate::scheduler::queue::Job;
 use crate::state::AppState;
 

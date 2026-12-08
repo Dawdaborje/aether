@@ -18,7 +18,8 @@
 		loginLocal,
 		oauthStartUrl,
 		ServerUnavailableError,
-		type AuthMethods
+		type AuthMethods,
+		type MfaNeeded
 	} from '$lib/auth/api';
 	import { announceSessionChanged } from '$lib/auth/session.svelte';
 	import { brandingStore } from '$lib/branding/brandingStore.svelte';
@@ -46,8 +47,15 @@
 	let csrf = $state<CsrfError['reason'] | null>(null);
 
 	/** After login: the page they were trying to open, else the landing area for their role. */
-	async function afterLogin(user: { is_developer: boolean }) {
+	async function afterLogin(user: { is_developer: boolean } | MfaNeeded) {
 		const slug = nextSlug(page.url.searchParams.get('next'));
+		if ('mfa' in user) {
+			// Only a validated in-app path travels on to the second-factor page.
+			const next = slug === null ? '' : `?next=${encodeURIComponent(`/${slug}`)}`;
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			await goto(`${resolve('/login/verify')}${next}`, { replaceState: true });
+			return;
+		}
 		if (slug !== null) {
 			await gotoPluginPage(slug, { replaceState: true });
 			return;
@@ -56,6 +64,8 @@
 	}
 
 	onMount(async () => {
+		// The second-factor page sends people back here when their sign-in ran out.
+		if (page.url.searchParams.has('expired')) error = 'Your sign-in expired, sign in again.';
 		// A fresh installation has nobody to sign in: it is set up first.
 		if ((await fetchSetupStatus())?.needs_setup) {
 			await goto(resolve('/setup'), { replaceState: true });
@@ -177,6 +187,12 @@
 				<AppIcon name="arrow-right" size={16} data-icon="inline-end" />
 			</Button>
 		</form>
+	{:else if error}
+		<!-- Without the password form, e.g. "sign-in expired" after an identity-provider sign-in. -->
+		<div class="flex items-start gap-2 border-l-4 border-destructive bg-field px-3 py-3 text-sm" role="alert">
+			<AppIcon name="error-filled" size={16} class="mt-0.5 shrink-0 text-destructive" />
+			<span>{error}</span>
+		</div>
 	{/if}
 {/snippet}
 

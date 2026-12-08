@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use aether_core::plugin_manager::catalog::{
     self, CatalogError, InstallReport, LoadedPlugin, PluginSpec, UpgradeReport,
 };
-use surrealdb::{Surreal, engine::remote::ws::Client};
 
 /// Outcome of [`check_plugins`]: packages that passed and those that failed.
 #[derive(Debug, Default)]
@@ -22,9 +21,7 @@ pub struct CheckPluginsReport {
 /// `model_id`s), the same as `--dry-run`, so a dependency that is loaded later in the
 /// same run still satisfies links. Same-package links resolve against the package itself.
 pub async fn load_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &aether_core::databases::Db,
     app_dir: &Path,
     plugin_paths: &[PathBuf],
 ) -> Result<Vec<LoadedPlugin>, CatalogError> {
@@ -34,8 +31,6 @@ pub async fn load_plugins(
         loaded.push(
             catalog::load_plugin_with_batch(
                 db,
-                namespace,
-                core_database,
                 app_dir,
                 plugin_path,
                 &batch_models,
@@ -51,16 +46,14 @@ pub async fn load_plugins(
 /// Foreign links may resolve against other packages in `plugin_paths` (their on-disk
 /// `model_id`s), not only against models already in the catalog.
 pub async fn check_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &aether_core::databases::Db,
     app_dir: &Path,
     plugin_paths: &[PathBuf],
 ) -> Result<CheckPluginsReport, CatalogError> {
     let batch_models = catalog::batch_model_ids(plugin_paths)?;
     let mut report = CheckPluginsReport::default();
     for plugin_path in plugin_paths {
-        match catalog::check_plugin(db, namespace, core_database, app_dir, plugin_path, &batch_models)
+        match catalog::check_plugin(db, app_dir, plugin_path, &batch_models)
             .await
         {
             Ok(plugin) => report.ok.push(plugin),
@@ -96,24 +89,20 @@ pub fn print_check_summary(report: &CheckPluginsReport) {
 
 /// Install catalog plugins (with their dependencies) for one organization.
 pub async fn install_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &aether_core::databases::Databases,
     org_database: &str,
     specs: &[PluginSpec],
 ) -> Result<InstallReport, CatalogError> {
-    catalog::install_plugins(db, namespace, core_database, org_database, specs).await
+    catalog::install_plugins(databases, org_database, specs).await
 }
 
 /// Move an organization's plugins to another catalog version.
 pub async fn upgrade_plugins(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    databases: &aether_core::databases::Databases,
     org_database: &str,
     specs: &[PluginSpec],
 ) -> Result<UpgradeReport, CatalogError> {
-    catalog::upgrade_plugins(db, namespace, core_database, org_database, specs).await
+    catalog::upgrade_plugins(databases, org_database, specs).await
 }
 
 pub fn print_upgrade_summary(org_database: &str, report: &UpgradeReport) {
@@ -172,12 +161,11 @@ pub fn print_load_summary(loaded: &[LoadedPlugin]) {
 
 /// Make an installed theme the organization's active theme.
 pub async fn activate_theme(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &aether_core::databases::Databases,
     org_database: &str,
     theme_name: &str,
 ) -> Result<(), CatalogError> {
-    catalog::activate_theme(db, namespace, org_database, theme_name).await
+    catalog::activate_theme(databases, org_database, theme_name).await
 }
 
 pub fn print_install_summary(org_database: &str, report: &InstallReport) {

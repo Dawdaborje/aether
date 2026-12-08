@@ -4,7 +4,9 @@
 pub mod api_token;
 pub mod audit;
 pub mod chain;
+pub mod mfa;
 pub mod nexus_auth;
+pub mod nexus_device;
 pub mod nexus_store;
 pub mod ratelimit;
 

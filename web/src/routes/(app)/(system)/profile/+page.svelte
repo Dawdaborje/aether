@@ -5,6 +5,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import UserAvatar from '$lib/components/auth/UserAvatar.svelte';
+	import MfaCard from '$lib/auth/MfaCard.svelte';
 	import {
 		clearProfileAvatar,
 		updateProfile,
@@ -128,67 +129,70 @@
 				<Button type="submit" disabled={working}>{working ? 'Saving…' : 'Save changes'}</Button>
 			</form>
 
-			<aside class="space-y-3 rounded-lg border border-border p-4">
-				<p class="text-sm font-medium">Photo</p>
-				<p class="text-xs text-muted-foreground">
-					Shown on your account menu. Until you upload one, initials are used.
-				</p>
-				<button
-					type="button"
-					class="group mx-auto block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-					disabled={photoWorking}
-					onclick={() => photoInput?.click()}
-					aria-label={user.avatar_url ? 'Change profile photo' : 'Upload profile photo'}
-				>
-					<span class="relative block">
-						<UserAvatar
-							{name}
-							avatarUrl={user.avatar_url}
-							cacheKey={photoCacheKey}
-							class="size-28 text-2xl"
-							fallbackClass="bg-primary text-primary-foreground text-2xl font-semibold"
-						/>
-						<span
-							class="pointer-events-none absolute inset-0 flex items-end justify-center rounded-full bg-black/45 pb-3 text-xs font-medium text-white opacity-0 transition group-hover:opacity-100"
-						>
-							{photoWorking ? 'Uploading…' : user.avatar_url ? 'Change' : 'Upload'}
-						</span>
-					</span>
-				</button>
-				<input
-					bind:this={photoInput}
-					type="file"
-					accept="image/png,image/jpeg,image/webp,image/gif"
-					class="sr-only"
-					disabled={photoWorking}
-					onchange={onPhotoSelected}
-				/>
-				<div class="flex flex-col gap-2">
-					<Button
+			<div class="space-y-6">
+				<aside class="space-y-3 rounded-lg border border-border p-4">
+					<p class="text-sm font-medium">Photo</p>
+					<p class="text-xs text-muted-foreground">
+						Shown on your account menu. Until you upload one, initials are used.
+					</p>
+					<button
 						type="button"
-						variant="outline"
-						size="sm"
-						class="w-full"
+						class="group mx-auto block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
 						disabled={photoWorking}
 						onclick={() => photoInput?.click()}
+						aria-label={user.avatar_url ? 'Change profile photo' : 'Upload profile photo'}
 					>
-						{photoWorking ? 'Uploading…' : user.avatar_url ? 'Replace photo' : 'Upload photo'}
-					</Button>
-					{#if user.avatar_url}
+						<span class="relative block">
+							<UserAvatar
+								{name}
+								avatarUrl={user.avatar_url}
+								cacheKey={photoCacheKey}
+								class="size-28 text-2xl"
+								fallbackClass="bg-primary text-primary-foreground text-2xl font-semibold"
+							/>
+							<span
+								class="pointer-events-none absolute inset-0 flex items-end justify-center rounded-full bg-black/45 pb-3 text-xs font-medium text-white opacity-0 transition group-hover:opacity-100"
+							>
+								{photoWorking ? 'Uploading…' : user.avatar_url ? 'Change' : 'Upload'}
+							</span>
+						</span>
+					</button>
+					<input
+						bind:this={photoInput}
+						type="file"
+						accept="image/png,image/jpeg,image/webp,image/gif"
+						class="sr-only"
+						disabled={photoWorking}
+						onchange={onPhotoSelected}
+					/>
+					<div class="flex flex-col gap-2">
 						<Button
 							type="button"
-							variant="ghost"
+							variant="outline"
 							size="sm"
 							class="w-full"
 							disabled={photoWorking}
-							onclick={removePhoto}
+							onclick={() => photoInput?.click()}
 						>
-							Remove photo
+							{photoWorking ? 'Uploading…' : user.avatar_url ? 'Replace photo' : 'Upload photo'}
 						</Button>
-					{/if}
-				</div>
-				<p class="text-xs text-muted-foreground">PNG, JPG, WebP or GIF, up to 2 MB.</p>
-			</aside>
+						{#if user.avatar_url}
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								class="w-full"
+								disabled={photoWorking}
+								onclick={removePhoto}
+							>
+								Remove photo
+							</Button>
+						{/if}
+					</div>
+					<p class="text-xs text-muted-foreground">PNG, JPG, WebP or GIF, up to 2 MB.</p>
+				</aside>
+				<MfaCard />
+			</div>
 		</div>
 	</div>
 {/if}

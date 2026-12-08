@@ -12,7 +12,7 @@ use aether_core::org_admin::{
 use aether_core::roles;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -20,6 +20,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct World {
     db: Surreal<Client>,
+    databases: aether_core::databases::Databases,
     namespace: String,
     storage: StorageTarget,
 }
@@ -30,7 +31,7 @@ async fn world() -> Result<Option<World>, Box<dyn std::error::Error>> {
         return Ok(None);
     };
     let db = Surreal::<Client>::init();
-    db.connect::<Ws>(address).await?;
+    db.connect(format!("ws://{address}")).await?;
     db.signin(Root {
         username: "root".into(),
         password: "root".into(),
@@ -40,11 +41,13 @@ async fn world() -> Result<Option<World>, Box<dyn std::error::Error>> {
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos();
     let namespace = format!("aether_org_admin_{suffix}");
-    aether_orm::migrate_core(&db, &namespace, "core").await?;
+    aether_orm::migrate_core(&db, &format!("{namespace}core"), "main").await?;
     let directory = std::env::temp_dir().join(format!("aether_org_admin_{suffix}"));
     let media = build_media_backend(&MediaConfig::default_for(&directory)).await?;
+    let databases = aether_core::databases::Databases::new(db.clone(), &namespace);
     Ok(Some(World {
         db,
+        databases,
         namespace,
         storage: StorageTarget {
             app_dir: AppDir::new(&directory),
@@ -72,8 +75,7 @@ fn new_user<'a>(username: &'a str) -> FirstMember<'a> {
 }
 
 async fn count(world: &World, query: &str) -> Result<usize, Box<dyn std::error::Error>> {
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db("core").await?;
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     let mut response = world.db.query(query).await?.check()?;
     let rows: Vec<serde_json::Value> = response.take(0)?;
     Ok(rows.len())
@@ -86,8 +88,7 @@ async fn creates_the_organization_with_its_schema_user_and_storage() -> TestResu
         return Ok(());
     };
     let (db_name, storage) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme Test", new_user("ada")),
         &world.storage,
     )
@@ -109,7 +110,7 @@ async fn creates_the_organization_with_its_schema_user_and_storage() -> TestResu
     assert_eq!(count(&world, "SELECT * FROM organization_users;").await?, 1);
 
     // The organization's own database has the full schema, including later migrations.
-    world.db.use_db("acme_test").await?;
+    world.db.use_ns(format!("{}acme_test", world.namespace)).use_db("core").await?;
     let mut response = world.db.query("INFO FOR DB;").await?.check()?;
     let info: Option<serde_json::Value> = response.take(0)?;
     let tables = info
@@ -128,8 +129,7 @@ async fn creates_an_organization_without_a_member() -> TestResult {
         return Ok(());
     };
     let (db_name, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Empty Co", FirstMember::None),
         &world.storage,
     )
@@ -147,8 +147,7 @@ async fn refusals_leave_nothing_behind() -> TestResult {
         return Ok(());
     };
     create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme", new_user("ada")),
         &world.storage,
     )
@@ -156,8 +155,7 @@ async fn refusals_leave_nothing_behind() -> TestResult {
 
     // The same identifier again.
     let taken = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("acme", new_user("bob")),
         &world.storage,
     )
@@ -171,8 +169,7 @@ async fn refusals_leave_nothing_behind() -> TestResult {
 
     // An existing user who does not exist.
     let missing = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Globex", FirstMember::Existing { login: "nobody" }),
         &world.storage,
     )
@@ -189,8 +186,7 @@ async fn refusals_leave_nothing_behind() -> TestResult {
 
     // The kernel's own database name.
     let reserved = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Core", new_user("eve")),
         &world.storage,
     )
@@ -210,15 +206,13 @@ async fn an_existing_user_can_be_the_first_member() -> TestResult {
         return Ok(());
     };
     create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme", new_user("ada")),
         &world.storage,
     )
     .await?;
     let (db_name, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Globex", FirstMember::Existing { login: "ada" }),
         &world.storage,
     )
@@ -240,24 +234,21 @@ async fn owner_and_user_manager_may_manage_members_but_manager_cannot_grant_admi
         return Ok(());
     };
     let (db_name, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme", new_user("ada")),
         &world.storage,
     )
     .await?;
     create_user(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         "bob",
         "bob@acme.io",
         "correct horse",
     )
     .await?;
-    assign_user(&world.db, &world.namespace, "bob", &db_name).await?;
+    assign_user(&world.databases, "bob", &db_name).await?;
 
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db("core").await?;
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     let mut response = world
         .db
         .query("SELECT VALUE <string> id FROM users WHERE username = 'ada' LIMIT 1;")
@@ -274,25 +265,24 @@ async fn owner_and_user_manager_may_manage_members_but_manager_cannot_grant_admi
     let bob_id = bob.into_iter().next().ok_or("bob missing")?;
 
     assert!(
-        can_manage_users(&world.db, &world.namespace, &db_name, &ada_id).await?,
+        can_manage_users(&world.databases, &db_name, &ada_id).await?,
         "owner can manage"
     );
     assert!(
-        !can_manage_users(&world.db, &world.namespace, &db_name, &bob_id).await?,
+        !can_manage_users(&world.databases, &db_name, &bob_id).await?,
         "plain member cannot"
     );
 
-    world.db.use_db(&db_name).await?;
+    world.db.use_ns(format!("{}{}", world.namespace, db_name)).use_db("core").await?;
     roles::ensure_system_roles(&world.db).await?;
     roles::grant_by_id(&world.db, &bob_id, roles::USER_MANAGER).await?;
     assert!(
-        can_manage_users(&world.db, &world.namespace, &db_name, &bob_id).await?,
+        can_manage_users(&world.databases, &db_name, &bob_id).await?,
         "user_manager can manage"
     );
 
     let denied = grant_member_role(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &db_name,
         &bob_id,
         roles::ORG_ADMIN,
@@ -305,8 +295,7 @@ async fn owner_and_user_manager_may_manage_members_but_manager_cannot_grant_admi
     ));
 
     grant_member_role(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &db_name,
         &bob_id,
         roles::ORG_ADMIN,
@@ -314,9 +303,9 @@ async fn owner_and_user_manager_may_manage_members_but_manager_cannot_grant_admi
     )
     .await?;
 
-    let members = list_members(&world.db, &world.namespace, &db_name).await?;
+    let members = list_members(&world.databases, &db_name).await?;
     assert_eq!(members.len(), 2);
-    let platform = list_platform_users(&world.db, &world.namespace).await?;
+    let platform = list_platform_users(&world.databases).await?;
     assert!(
         platform
             .iter()
@@ -337,15 +326,13 @@ async fn invite_deactivate_and_soft_kick_leave_rows() -> TestResult {
         return Ok(());
     };
     let (db_name, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme", new_user("ada")),
         &world.storage,
     )
     .await?;
 
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db("core").await?;
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     let mut response = world
         .db
         .query("SELECT VALUE <string> id FROM users WHERE username = 'ada' LIMIT 1;")
@@ -355,11 +342,11 @@ async fn invite_deactivate_and_soft_kick_leave_rows() -> TestResult {
     let ada_id = ada.into_iter().next().ok_or("ada missing")?;
 
     let (username, password) =
-        invite_member(&world.db, &world.namespace, &db_name, "cara@acme.io", None).await?;
+        invite_member(&world.databases, &db_name, "cara@acme.io", None).await?;
     assert!(!password.is_empty(), "new invite gets a temporary password");
     assert!(username.starts_with("cara"));
 
-    let members = list_members(&world.db, &world.namespace, &db_name).await?;
+    let members = list_members(&world.databases, &db_name).await?;
     assert_eq!(members.len(), 2);
     let cara = members
         .iter()
@@ -368,15 +355,14 @@ async fn invite_deactivate_and_soft_kick_leave_rows() -> TestResult {
     assert_eq!(cara.is_active, true);
 
     set_member_active(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &db_name,
         &cara.user_id,
         false,
         &ada_id,
     )
     .await?;
-    let members = list_members(&world.db, &world.namespace, &db_name).await?;
+    let members = list_members(&world.databases, &db_name).await?;
     let cara = members
         .iter()
         .find(|m| m.user_id == cara.user_id)
@@ -384,18 +370,16 @@ async fn invite_deactivate_and_soft_kick_leave_rows() -> TestResult {
     assert_eq!(cara.is_active, false);
 
     soft_kick_member(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &db_name,
         &cara.user_id,
         &ada_id,
     )
     .await?;
-    let members = list_members(&world.db, &world.namespace, &db_name).await?;
+    let members = list_members(&world.databases, &db_name).await?;
     assert_eq!(members.len(), 1, "kicked member hidden from active list");
 
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db("core").await?;
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     let links = count(
         &world,
         &format!(
@@ -409,8 +393,7 @@ async fn invite_deactivate_and_soft_kick_leave_rows() -> TestResult {
 }
 
 async fn password_hash(world: &World, email: &str) -> Result<String, Box<dyn std::error::Error>> {
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db("core").await?;
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     let mut response = world
         .db
         .query("SELECT VALUE hashed_password FROM users WHERE email = $email LIMIT 1;")
@@ -431,8 +414,7 @@ async fn existing_account_keeps_its_password_and_an_invite_creates_once() -> Tes
         return Ok(());
     };
     let (db_name, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme", new_user("ada")),
         &world.storage,
     )
@@ -440,7 +422,7 @@ async fn existing_account_keeps_its_password_and_an_invite_creates_once() -> Tes
 
     let before = password_hash(&world, "ada@acme.io").await?;
     let (username, password) =
-        invite_member(&world.db, &world.namespace, &db_name, "ada@acme.io", None).await?;
+        invite_member(&world.databases, &db_name, "ada@acme.io", None).await?;
     assert_eq!(username, "ada");
     assert!(
         password.is_empty(),
@@ -449,8 +431,7 @@ async fn existing_account_keeps_its_password_and_an_invite_creates_once() -> Tes
     assert_eq!(password_hash(&world, "ada@acme.io").await?, before);
 
     let user_id = accept_account_invite(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &db_name,
         "erin@acme.io",
         Some("erin"),
@@ -461,8 +442,7 @@ async fn existing_account_keeps_its_password_and_an_invite_creates_once() -> Tes
     assert!(user_id.starts_with("users:"));
     let created = password_hash(&world, "erin@acme.io").await?;
     let again = accept_account_invite(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &db_name,
         "erin@acme.io",
         None,
@@ -476,8 +456,7 @@ async fn existing_account_keeps_its_password_and_an_invite_creates_once() -> Tes
     ));
     assert_eq!(password_hash(&world, "erin@acme.io").await?, created);
 
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db(&db_name).await?;
+    world.db.use_ns(format!("{}{}", world.namespace, &db_name)).use_db("core").await?;
     let mut response = world
         .db
         .query("SELECT display_name FROM org_users WHERE core_user_id = $user LIMIT 1;")
@@ -495,8 +474,7 @@ async fn existing_account_keeps_its_password_and_an_invite_creates_once() -> Tes
 }
 
 async fn user_id(world: &World, username: &str) -> Result<String, Box<dyn std::error::Error>> {
-    world.db.use_ns(&world.namespace).await?;
-    world.db.use_db("core").await?;
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
     let mut response = world
         .db
         .query("SELECT VALUE <string> id FROM users WHERE username = $name LIMIT 1;")
@@ -514,15 +492,13 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
         return Ok(());
     };
     let (acme, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request("Acme", new_user("ada")),
         &world.storage,
     )
     .await?;
     let (globex, _) = create_organization(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         &request(
             "Globex",
             FirstMember::User {
@@ -535,37 +511,36 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
     )
     .await?;
     create_user(
-        &world.db,
-        &world.namespace,
+        &world.databases,
         "dev",
         "dev@acme.io",
         "correct horse",
     )
     .await?;
-    assign_user(&world.db, &world.namespace, "dev", &acme).await?;
-    assign_user(&world.db, &world.namespace, "dev", &globex).await?;
+    assign_user(&world.databases, "dev", &acme).await?;
+    assign_user(&world.databases, "dev", &globex).await?;
     let dev = user_id(&world, "dev").await?;
     let ns = &world.namespace;
 
     assert!(
-        !is_org_developer(&world.db, ns, &acme, &dev, false).await?,
+        !is_org_developer(&world.databases, &acme, &dev, false).await?,
         "nobody is one by default"
     );
-    set_org_developer(&world.db, ns, &acme, &dev, true).await?;
+    set_org_developer(&world.databases, &acme, &dev, true).await?;
     assert!(
-        is_org_developer(&world.db, ns, &acme, &dev, false).await?,
+        is_org_developer(&world.databases, &acme, &dev, false).await?,
         "developer of acme"
     );
     assert!(
-        !is_org_developer(&world.db, ns, &globex, &dev, false).await?,
+        !is_org_developer(&world.databases, &globex, &dev, false).await?,
         "but not of globex"
     );
     assert!(
-        is_org_developer(&world.db, ns, &globex, &dev, true).await?,
+        is_org_developer(&world.databases, &globex, &dev, true).await?,
         "unrestricted: everywhere"
     );
 
-    let members = list_members(&world.db, ns, &acme).await?;
+    let members = list_members(&world.databases, &acme).await?;
     let row = members
         .iter()
         .find(|m| m.user_id == dev)
@@ -573,33 +548,32 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
     assert!(row.is_developer, "the member list shows it");
 
     let gus = user_id(&world, "gus").await?;
-    let outsider = set_org_developer(&world.db, ns, &acme, &gus, true).await;
+    let outsider = set_org_developer(&world.databases, &acme, &gus, true).await;
     assert!(
         matches!(outsider, Err(OrganizationError::NotAMember(_, _))),
         "only members"
     );
 
     let ada = user_id(&world, "ada").await?;
-    soft_kick_member(&world.db, ns, &acme, &dev, &ada).await?;
+    soft_kick_member(&world.databases, &acme, &dev, &ada).await?;
     assert!(
-        !is_org_developer(&world.db, ns, &acme, &dev, false).await?,
+        !is_org_developer(&world.databases, &acme, &dev, false).await?,
         "leaving ends it"
     );
 
-    set_developer_by_login(&world.db, ns, "dev", Some(&globex), true).await?;
+    set_developer_by_login(&world.databases, "dev", Some(&globex), true).await?;
     assert!(
-        is_org_developer(&world.db, ns, &globex, &dev, false).await?,
+        is_org_developer(&world.databases, &globex, &dev, false).await?,
         "granted by login"
     );
-    set_developer_by_login(&world.db, ns, "dev", Some(&globex), false).await?;
+    set_developer_by_login(&world.databases, "dev", Some(&globex), false).await?;
     assert!(
-        !is_org_developer(&world.db, ns, &globex, &dev, false).await?,
+        !is_org_developer(&world.databases, &globex, &dev, false).await?,
         "revoked by login"
     );
 
-    set_developer_by_login(&world.db, ns, "dev", None, true).await?;
-    world.db.use_ns(ns).await?;
-    world.db.use_db("core").await?;
+    set_developer_by_login(&world.databases, "dev", None, true).await?;
+    world.db.use_ns(format!("{ns}core")).use_db("main").await?;
     let mut response = world
         .db
         .query("SELECT VALUE is_super_user FROM users WHERE username = 'dev' LIMIT 1;")

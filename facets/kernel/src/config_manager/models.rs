@@ -9,10 +9,11 @@ use std::path::{Path, PathBuf};
 pub struct DatabaseConfig {
     pub user: String,
     pub password: String,
-    /// Surreal namespace (from TOML `database.namespace`).
-    pub namespace: String,
     pub host: String,
     pub port: u16,
+    /// Folder of the embedded database (`database.path`), or `memory`; then host, port, user and password are unused.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
     pub pool_size: Option<u32>,
     pub ssl_mode: Option<String>,
     pub db_filter: Option<String>,
@@ -23,9 +24,9 @@ impl Default for DatabaseConfig {
         Self {
             user: "".to_string(),
             password: "".to_string(),
-            namespace: "".to_string(),
             host: "127.0.0.1".to_string(),
             port: 8000,
+            path: None,
             pool_size: Some(10),
             ssl_mode: Some(String::new()),
             db_filter: Some(String::new()),

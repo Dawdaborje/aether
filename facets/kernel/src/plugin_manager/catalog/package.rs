@@ -55,15 +55,11 @@ pub(super) async fn hash_package_tree(dir: &Path) -> Result<String, CatalogError
 /// The catalog row this exact folder produced last time, if its stored files are all still there.
 /// `None` means "do the full load".
 pub(super) async fn unchanged_since_last_load(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     layout: &AppDir,
     manifest: &PluginManifest,
     tree_hash: &str,
 ) -> Result<Option<LoadedPlugin>, CatalogError> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
     let mut response = db
         .query(
             "SELECT version, content_hash, revision, date_created FROM plugins \

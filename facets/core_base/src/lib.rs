@@ -3,6 +3,7 @@ pub mod app_dir;
 pub mod cache;
 pub mod data_model;
 pub mod company_context;
+pub mod company_db;
 pub mod databases;
 pub mod import;
 pub mod mail;

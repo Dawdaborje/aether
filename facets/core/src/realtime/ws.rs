@@ -67,7 +67,7 @@ pub struct Limits {
 
 async fn limits(state: &AppState, org_db: &str) -> Limits {
     async fn number(state: &AppState, org_db: &str, key: &str, default: u64) -> u64 {
-        crate::application::settings::get_setting(state, key, Some(&crate::chatter::org_ref(org_db)))
+        crate::application::settings::get_org_setting(state, &crate::chatter::org_ref(org_db), key)
             .await
             .ok()
             .flatten()

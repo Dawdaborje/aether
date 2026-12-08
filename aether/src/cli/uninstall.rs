@@ -12,44 +12,42 @@ use super::args::Args;
 use super::db::DbContext;
 
 pub async fn run(ctx: DbContext, org: &str, args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let db = ctx.db;
-    let namespace = ctx.namespace.clone();
-    let core = ctx.database.clone();
+    let databases = ctx.databases.clone();
     let actor = Actor::system(&format!("cli:{}", super::commands::operating_system_user()));
 
     if args.list_orphans {
-        let orphans = uninstall::list_orphans(db, &namespace, &core, org).await?;
+        let orphans = uninstall::list_orphans(&databases, org).await?;
         print_orphans(org, &orphans);
     }
 
     if let Some(names) = &args.purge_orphans {
         for name in names {
-            let data = uninstall::orphan_data(db, &namespace, &core, org, name).await?;
+            let data = uninstall::orphan_data(&databases, org, name).await?;
             print_data("Will drop", &data);
             if !confirm(org, args.yes)? {
                 return Err("purge cancelled; nothing was dropped".into());
             }
-            backup(db, org, &data, args).await?;
-            uninstall::purge_orphans(db, &namespace, &core, org, name).await?;
+            backup(&databases, org, &data, args).await?;
+            uninstall::purge_orphans(&databases, org, name).await?;
             println!("Dropped the data of '{name}' in organization '{org}'.");
-            record(db, &namespace, &core, org, kind::PURGE, name, None, &actor, "cli:purge", &data).await;
+            record(&databases, org, kind::PURGE, name, None, &actor, "cli:purge", &data).await;
         }
     }
 
     if let Some(names) = &args.uninstall_plugin {
         let mode = if args.purge { UninstallMode::Purge } else { UninstallMode::KeepData };
-        let going = uninstall::check_uninstall(db, &namespace, &core, org, names).await?;
+        let going = uninstall::check_uninstall(&databases, org, names).await?;
         if mode == UninstallMode::Purge {
             for (name, _) in &going {
-                let data = uninstall::owned_data(db, name).await?;
+                let data = uninstall::owned_everywhere(&databases, org, name).await?;
                 print_data("Will drop", &data);
             }
             if !confirm(org, args.yes)? {
                 return Err("uninstall cancelled; nothing was changed".into());
             }
             for (name, _) in &going {
-                let data = uninstall::owned_data(db, name).await?;
-                backup(db, org, &data, args).await?;
+                let data = uninstall::owned_everywhere(&databases, org, name).await?;
+                backup(&databases, org, &data, args).await?;
             }
         }
         // The plugin's own cleanup runs while it is still installed.
@@ -57,7 +55,7 @@ pub async fn run(ctx: DbContext, org: &str, args: &Args) -> Result<(), Box<dyn s
         if let Err(message) = super::commands::run_lifecycle_seeds(ctx, org, &hooked, LifecyclePhase::Uninstall).await {
             eprintln!("on_uninstall hooks could not run: {message}; continuing");
         }
-        let report = uninstall::uninstall_plugins(db, &namespace, &core, org, names, mode).await?;
+        let report = uninstall::uninstall_plugins(&databases, org, names, mode).await?;
         for (name, version) in &report.uninstalled {
             println!("Uninstalled plugin '{name}@{version}' from organization '{org}'.");
             let data = report
@@ -66,7 +64,7 @@ pub async fn run(ctx: DbContext, org: &str, args: &Args) -> Result<(), Box<dyn s
                 .chain(&report.purged)
                 .find(|data| &data.plugin == name);
             let entry_kind = if mode == UninstallMode::Purge { kind::PURGE } else { kind::UNINSTALL };
-            record(db, &namespace, &core, org, entry_kind, name, Some(version), &actor, "cli:uninstall", &data.cloned().unwrap_or(PluginData { plugin: name.clone(), tables: Vec::new() })).await;
+            record(&databases, org, entry_kind, name, Some(version), &actor, "cli:uninstall", &data.cloned().unwrap_or(PluginData { plugin: name.clone(), tables: Vec::new() })).await;
         }
         for data in &report.kept {
             print_data("Kept", data);
@@ -112,7 +110,7 @@ fn confirm(org: &str, yes: bool) -> Result<bool, std::io::Error> {
 }
 
 async fn backup(
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    databases: &aether_core::databases::Databases,
     org: &str,
     data: &PluginData,
     args: &Args,
@@ -120,16 +118,14 @@ async fn backup(
     if args.no_backup || data.tables.is_empty() {
         return Ok(());
     }
-    let path = uninstall::backup_tables(db, org, data, &args.backup_dir).await?;
+    let path = uninstall::backup_tables(databases, org, data, &args.backup_dir).await?;
     println!("Backed up the records of '{}' to {}.", data.plugin, path.display());
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn record(
-    db: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
-    namespace: &str,
-    core: &str,
+    databases: &aether_core::databases::Databases,
     org: &str,
     entry_kind: &'static str,
     plugin: &str,
@@ -139,9 +135,7 @@ async fn record(
     data: &PluginData,
 ) {
     plugin_activity::record_in(
-        db,
-        namespace,
-        core,
+        databases,
         &Entry {
             kind: entry_kind,
             plugin: plugin.to_string(),

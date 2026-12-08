@@ -17,7 +17,7 @@ use aether_core::notifications::NotificationHub;
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -34,6 +34,8 @@ struct World {
     /// before a query can lose that query).
     session: Arc<Surreal<Client>>,
     org: String,
+    /// Where the companies' databases are (`{prefix}{org}` / `co_<key>`).
+    databases: aether_core::databases::Databases,
 }
 
 impl World {
@@ -43,7 +45,7 @@ impl World {
             return Ok(None);
         };
         let db = Surreal::<Client>::init();
-        db.connect::<Ws>(address).await?;
+        db.connect(format!("ws://{address}")).await?;
         db.signin(Root {
             username: "root".into(),
             password: "root".into(),
@@ -56,7 +58,8 @@ impl World {
         let org = format!("org_{label}_{suffix}");
         aether_orm::migrate_org(&db, NAMESPACE, &org).await?;
         db.use_ns(NAMESPACE).use_db(&org).await?;
-        Ok(Some(Self { session: Arc::new(db), org }))
+        let databases = aether_core::databases::Databases::new(db.clone(), format!("{label}_{suffix}_"));
+        Ok(Some(Self { session: Arc::new(db), org, databases }))
     }
 
     /// Apply the models (the upgrade step) and say what it did.
@@ -103,7 +106,13 @@ impl World {
         );
         // Every test here runs with Mantle attached, so reads are answered from it whenever they
         // can be and a stale answer would fail the assertion that follows the write.
-        ctx.services = Some(aether_core::kernel::HostServices {
+        ctx.services = Some(self.services());
+        ctx
+    }
+
+    /// Mantle attached and the companies' databases reachable, as in the server.
+    fn services(&self) -> aether_core::kernel::HostServices {
+        aether_core::kernel::HostServices {
             cache: aether_core::cache::Cache::from_config(&aether_core::cache::CacheConfig {
                 default_ttl_secs: None,
                 coherence_signals: false,
@@ -118,10 +127,9 @@ impl World {
             bridges: None,
             core: None,
             public_base: String::new(),
-            open_session: None,
+            databases: Some(self.databases.clone()),
             overlays: None,
-        });
-        ctx
+        }
     }
 
     async fn raw(&self, table: &str) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
@@ -3807,7 +3815,7 @@ mod provided_scopes {
                 .collect();
         let mut ctx = PluginHostContext::new(
             "desk",
-            ["db::query".to_string(), "db::mutate".to_string()].into_iter().collect(),
+            ["db::query".to_string(), "db::mutate".to_string(), "db::transaction".to_string()].into_iter().collect(),
             grants,
             world.session.clone(),
             DbScope::new(NAMESPACE, &world.org),
@@ -3823,6 +3831,7 @@ mod provided_scopes {
             ),
         )
         .with_plugin_calls(Vec::new(), Vec::new(), Arc::new(provider));
+        ctx.services = Some(world.services());
         ctx.bypass_rules = bypass;
         ctx
     }
@@ -3839,12 +3848,24 @@ mod provided_scopes {
 
     #[tokio::test]
     #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
-    async fn records_stay_in_the_scope_they_were_made_in() -> TestResult {
+    async fn records_live_in_the_database_of_the_company_they_were_made_in() -> TestResult {
         let Some(world) = World::new("scopes").await? else {
             return Ok(());
         };
         let model = note_model();
+        // The organization has the table (for the model that is not kept per company); each company has its own.
         world.apply(std::slice::from_ref(&model)).await?;
+        world
+            .session
+            .query(format!("DEFINE NAMESPACE IF NOT EXISTS {};", world.databases.org_namespace(&world.org)))
+            .await?
+            .check()?;
+        for key in ["north", "south"] {
+            aether_core::company_db::create(&world.databases, &world.org, key).await?;
+            let company = world.databases.company(&world.org, key).await?;
+            let plans = aether_core::data_model::apply::plan_models_in(&world.session, &company, "notes", std::slice::from_ref(&model)).await?;
+            aether_core::data_model::apply::apply_plans(&company, &plans).await?;
+        }
         let make = |ctx: &PluginHostContext, title: &'static str| {
             let data = json!({ "model": "note", "data": { "title": title } });
             let ctx = ctx.clone();
@@ -3852,23 +3873,37 @@ mod provided_scopes {
         };
         let north = ctx_for(&world, &model, true, Branches(&["north"], "north"), false);
         let south = ctx_for(&world, &model, true, Branches(&["south"], "south"), false);
+        // Allowed in both, but working in north: a read is of the company worked in, not of every one allowed.
         let both = ctx_for(&world, &model, true, Branches(&["north", "south"], "north"), false);
-        // Records made before the model was scoped are claimed by the default scope (`north`) the first time the model
-        // is used in a scope.
         let before = ctx_for(&world, &model, false, Branches(&[], ""), false);
         make(&before, "old").await?;
         make(&north, "n1").await?;
         make(&south, "s1").await?;
 
-        assert_eq!(titles(&north).await?, ["n1", "old"]);
+        assert_eq!(titles(&north).await?, ["n1"]);
         assert_eq!(titles(&south).await?, ["s1"]);
-        assert_eq!(titles(&both).await?, ["n1", "old", "s1"]);
-        // Not scoped, or not held to rules (the kernel's own jobs): everything.
-        assert_eq!(titles(&before).await?.len(), 3);
-        let kernel = ctx_for(&world, &model, true, Branches(&["north"], "north"), true);
-        assert_eq!(titles(&kernel).await?.len(), 3);
+        assert_eq!(titles(&both).await?, ["n1"]);
+        // A model not kept per company stays in the organization's database, with none of the companies' records.
+        assert_eq!(titles(&before).await?, ["old"]);
+        // The company's records are in its own database and nowhere else.
+        let table = model.model_id.clone().unwrap_or_default();
+        let count = |db: Arc<Surreal<Client>>| {
+            let table = table.clone();
+            async move {
+                let mut response = db.query(format!("SELECT VALUE <string> id FROM {table};")).await?.check()?;
+                Ok::<Vec<String>, surrealdb::Error>(response.take(0)?)
+            }
+        };
+        assert_eq!(count(world.databases.company(&world.org, "north").await?).await?.len(), 1);
+        assert_eq!(count(world.databases.company(&world.org, "south").await?).await?.len(), 1);
+        assert_eq!(count(world.session.clone()).await?.len(), 1, "only the unscoped record");
 
-        // A person cannot reach another scope's record by id, change it or delete it.
+        // With no company selected there is nowhere to read or write.
+        let nowhere = ctx_for(&world, &model, true, Branches(&["north"], ""), false);
+        let refused = kernel_command(&nowhere, "db::find", json!({ "model": "note" })).await.err().map(|e| e.to_string());
+        assert!(refused.is_some_and(|m| m.contains("no company is selected")), "refused without a company");
+
+        // A person cannot reach another company's record by id, change it or delete it.
         let south_id = kernel_command(&south, "db::find", json!({ "model": "note", "filter": { "title": "s1" } })).await?["data"][0]["id"]
             .as_str()
             .unwrap_or_default()
@@ -3878,6 +3913,17 @@ mod provided_scopes {
         let changed = kernel_command(&north, "db::update", json!({ "model": "note", "id": south_id, "data": { "title": "hijacked" } })).await;
         assert!(changed.is_err() || changed.as_ref().is_ok_and(|v| v["data"].is_null()), "{changed:?}");
         assert_eq!(titles(&south).await?, ["s1"]);
+
+        // One transaction is in one database.
+        let across = kernel_command(
+            &north,
+            "db::transaction",
+            json!({ "ops": [
+                { "op": "create", "model": "note", "data": { "title": "t1" } },
+            ] }),
+        )
+        .await;
+        assert!(across.is_ok(), "a transaction inside one company is fine: {across:?}");
         Ok(())
     }
 

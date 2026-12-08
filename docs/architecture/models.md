@@ -186,6 +186,12 @@ every create and update, in the write's own transaction: a refused write changes
 ordinary multi-field unique key. At most 20 per model; fields and filter are checked when the model loads.
 Not checked: `db::increment`. An unset field compares equal to another unset one.
 
+### Importing files
+
+`"import": {}` lets people import CSV and XLSX files into the model from its lists; `"import": { "function": "import_employee", ... }`
+sends each imported row through a function of the plugin, with its own extra columns, the required fields it fills
+itself and an undo. Without `import` the model has no Import screen. See *Import and export* (`import_export.md`).
+
 ### Create or update by key
 
 `db::upsert` (`{ model, key: { field: value }, data }`, Rhai `db::upsert(model, key, data)`, Rust `db::upsert`)

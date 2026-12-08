@@ -64,7 +64,7 @@ pub async fn public_base_for(state: &AppState, org_db: &str) -> String {
         slug: org_db.to_string(),
         db_name: org_db.to_string(),
     };
-    match crate::application::settings::get_setting_text(state, DOMAIN_KEY, Some(&org)).await {
+    match crate::application::settings::get_org_setting_text(state, &org, DOMAIN_KEY).await {
         Ok(Some(text)) => {
             if let Some(origin) = origin_from_domain(&text) {
                 return origin;

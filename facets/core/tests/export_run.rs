@@ -17,7 +17,7 @@ use aether_storage::{MediaBackend, MediaKey};
 use serde_json::{Value, json};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client, Ws},
+    engine::any::Any as Client,
     opt::auth::Root,
 };
 
@@ -60,17 +60,17 @@ impl World {
             return Ok(None);
         };
         let db = Surreal::<Client>::init();
-        db.connect::<Ws>(address).await?;
+        db.connect(format!("ws://{address}")).await?;
         db.signin(Root { username: "root".into(), password: "root".into() }).await?;
         let model = invoice();
         let org = {
             let _one_at_a_time = SETUP.lock().await;
             let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.subsec_nanos();
             let org = format!("org_{label}_{suffix}");
-            aether_orm::migrate_org(&db, NAMESPACE, &org).await?;
+            aether_orm::migrate_org(&db, &format!("{NAMESPACE}_{org}"), "core").await?;
             org
         };
-        db.use_ns(NAMESPACE).use_db(&org).await?;
+        db.use_ns(format!("{NAMESPACE}_{org}")).use_db("core").await?;
         let session = Arc::new(db);
         let plans = plan_models(&session, "notes", std::slice::from_ref(&model)).await?;
         apply_plans(&session, &plans).await?;
@@ -133,7 +133,7 @@ impl World {
             bridges: None,
             core: None,
             public_base: String::new(),
-            open_session: None,
+            databases: None,
             overlays: None,
         });
         ctx
@@ -165,14 +165,14 @@ impl World {
         let root = (*self.session).clone();
         {
             let _one_at_a_time = SETUP.lock().await;
-            aether_orm::migrate_core(&root, NAMESPACE, "core").await?;
+            aether_orm::migrate_core(&root, &format!("{NAMESPACE}_core"), "main").await?;
         }
         let dir = tempfile::tempdir()?;
         let mut config = aether_core::config_manager::models::AetherConfig::default();
         config.app_dir = dir.path().to_path_buf();
         config.media = aether_core::config_manager::models::MediaConfig::default_for(dir.path());
         config.security.secret_key = Some("a long test secret key for export runs 123456".into());
-        let state = aether_core::state::AppState::new(root, config, NAMESPACE, "core", None).await?;
+        let state = aether_core::state::AppState::with_prefix(root, config, format!("{NAMESPACE}_"), None).await?;
         Ok((state, dir))
     }
 

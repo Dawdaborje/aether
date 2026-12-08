@@ -568,8 +568,7 @@ async fn activate_theme(
         };
     };
     match activate(
-        &state.fresh_session(),
-        &state.namespace,
+        state.databases(),
         &identity.org_db,
         &name,
     )

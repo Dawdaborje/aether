@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use surrealdb::{Surreal, engine::remote::ws::Client};
+use surrealdb::{Surreal, engine::any::Any as Client};
 
 use aether_core::data_model::history::{Version, state_at};
 use aether_core::state::AppState;
@@ -45,17 +45,21 @@ async fn cleanup(state: &AppState) -> Result<u64, surrealdb::Error> {
     for db_name in organizations {
         let org = aether_core::chatter::org_ref(&db_name);
         let days =
-            match aether_core::application::settings::get_setting(state, KEEP_SETTING, Some(&org))
+            match aether_core::application::settings::get_org_setting(state, &org, KEEP_SETTING)
                 .await
             {
                 Ok(Some(setting)) => setting.value.as_u64().unwrap_or(0),
                 _ => 0,
             };
-        let db = state.org(&db_name).await?;
-        // One organization's trouble does not stop the others.
-        match purge(&db, u32::try_from(days).unwrap_or(0)).await {
-            Ok(count) => removed += count,
-            Err(error) => log::warn!("History cleanup skipped `{db_name}`: {error}"),
+        let walked = aether_core::company_db::all(state.databases(), &db_name)
+            .await
+            .map_err(|error| surrealdb::Error::internal(error.to_string()))?;
+        // One database's trouble does not stop the others; a company keeps its history in its own database.
+        for (label, db) in walked {
+            match purge(&db, u32::try_from(days).unwrap_or(0)).await {
+                Ok(count) => removed += count,
+                Err(error) => log::warn!("History cleanup skipped `{label}`: {error}"),
+            }
         }
     }
     Ok(removed)

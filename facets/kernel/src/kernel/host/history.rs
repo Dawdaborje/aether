@@ -49,7 +49,13 @@ async fn rows(
     binds: Vec<(&'static str, JsonValue)>,
     index: usize,
 ) -> Result<Vec<JsonValue>, HostError> {
-    let mut query = ctx.db.query(surql);
+    // The history of a company's record is in the company's database, with the record.
+    let table = binds.iter().find(|(name, _)| *name == "m").and_then(|(_, value)| value.as_str());
+    let db = match table {
+        Some(table) => super::db::db_for_table(ctx, table).await?,
+        None => ctx.db.clone(),
+    };
+    let mut query = db.query(surql);
     for (name, value) in binds {
         query = query.bind((name, value));
     }

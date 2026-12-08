@@ -12,7 +12,7 @@ use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use surrealdb::Surreal;
-use surrealdb::engine::remote::ws::Client;
+use surrealdb::engine::any::Any as Client;
 use surrealdb::types::{SurrealValue, ToSql};
 
 use aether_orm::find_session_by_token;
@@ -76,7 +76,7 @@ impl Actor {
                 ..Self::default()
             };
         };
-        let Ok(core) = state.core().await else {
+        let Ok(core) = state.platform().await else {
             return Self {
                 kind: "unknown".into(),
                 ..Self::default()
@@ -123,11 +123,10 @@ pub struct Entry {
 }
 
 /// Write one row. Never fails the caller.
-pub async fn record_in(db: &Surreal<Client>, namespace: &str, core_database: &str, entry: &Entry) {
+pub async fn record_in(databases: &aether_core::databases::Databases, entry: &Entry) {
     let result = async {
-        db.use_ns(namespace).await?;
-        db.use_db(core_database).await?;
-        db.query(
+        let core = databases.platform().await?;
+        core.query(
             "CREATE plugin_activity SET at = time::now(), kind = $kind, plugin = $plugin, \
              from_version = $from, to_version = $to, organization = $org, \
              actor_kind = $actor_kind, actor_id = $actor_id, actor_name = $actor_name, \
@@ -160,10 +159,7 @@ pub async fn record_in(db: &Surreal<Client>, namespace: &str, core_database: &st
 
 /// Write one row, using the application's core connection.
 pub async fn record(state: &AppState, entry: Entry) {
-    match state.core().await {
-        Ok(core) => record_in(&core, &state.namespace, &state.core_database, &entry).await,
-        Err(error) => log::warn!("plugin activity could not be recorded: {error}"),
-    }
+    record_in(state.databases(), &entry).await;
 }
 
 /// An event as the web app shows it.
@@ -199,7 +195,7 @@ pub async fn list_for_org(
     limit: u32,
     offset: u32,
 ) -> Result<Value, String> {
-    let core = state.core().await.map_err(|error| error.to_string())?;
+    let core = state.platform().await.map_err(|error| error.to_string())?;
     let limit = limit.clamp(1, 500);
     let mut response = core
         .query(

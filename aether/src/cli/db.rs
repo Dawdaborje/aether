@@ -5,7 +5,7 @@ use aether_core::config_manager::{
 use std::{env, path::PathBuf, sync::LazyLock};
 use surrealdb::{
     Surreal,
-    engine::remote::ws::{Client as SurrealClient, Ws},
+    engine::any::Any as SurrealClient,
     opt::auth::Root,
 };
 
@@ -18,9 +18,8 @@ pub struct DbContext {
     /// Absolute path of the config file when one was used.
     pub config_path: Option<PathBuf>,
     pub db: &'static Surreal<SurrealClient>,
-    pub namespace: String,
-    /// Core database name.
-    pub database: String,
+    /// The same connection through the session pool: use this instead of switching `db` by hand.
+    pub databases: aether_core::databases::Databases,
 }
 
 /// Load the configuration and connect to SurrealDB.
@@ -36,11 +35,11 @@ pub async fn get_prerequisites(args: &Args) -> Result<DbContext, String> {
             .as_deref()
             .map(|raw| absolute_from_cwd(raw, "--app-dir"))
             .transpose()?,
+        db_path: args.db_path.clone(),
         db_host: args.db_host.clone(),
         db_port: args.db_port,
         db_user: args.db_user.clone(),
         db_password: args.db_password.clone(),
-        db_namespace: args.db_namespace.clone(),
     };
     let mut configuration = load_config(config_file.as_deref(), &overrides)
         .map_err(|err| format!("Failed to load configuration: {err}"))?;
@@ -56,29 +55,14 @@ pub async fn get_prerequisites(args: &Args) -> Result<DbContext, String> {
         .ok_or_else(|| "Failed to load configuration: the [database] section is missing".to_string())?;
     let db = connect(&db_config).await?;
 
-    let namespace = db_config.namespace.clone();
-    let database = CORE_DATABASE.to_string();
-
-    db.use_ns(&namespace)
-        .await
-        .map_err(|err| format!("Failed to set database namespace: {err}"))?;
-    db.use_db(&database)
-        .await
-        .map_err(|err| format!("Failed to set database name: {err}"))?;
-
-    log::info!("Namespace: {}, Database: {}", namespace, database);
-
+    let databases = aether_core::databases::Databases::new(db.clone(), "");
     Ok(DbContext {
         config: configuration,
         config_path: config_file.map(PathBuf::from),
         db,
-        namespace,
-        database,
+        databases,
     })
 }
-
-/// The kernel's own database inside the configured namespace.
-const CORE_DATABASE: &str = "core";
 
 /// Resolve a CLI path flag against the current directory.
 fn absolute_from_cwd(raw: &str, flag: &str) -> Result<PathBuf, String> {
@@ -133,12 +117,41 @@ pub(crate) fn resolve_config_file(args: &Args) -> Result<Option<String>, String>
     Ok(Some(full_path.to_string_lossy().into_owned()))
 }
 
-/// Connect and sign in with exactly the configured details.
+/// SurrealKV refuses a folder another process holds; say so plainly, else keep `message`.
+fn in_use_or(path: &std::path::Path, message: String) -> String {
+    if message.contains("already locked") {
+        format!(
+            "The embedded database at {} is in use by a running Aether. Stop it first, or use an external SurrealDB.",
+            path.display()
+        )
+    } else {
+        message
+    }
+}
+
+/// Connect to the embedded database when `path` is set, else to the server with exactly the configured details.
 async fn connect(db_config: &DatabaseConfig) -> Result<&'static Surreal<SurrealClient>, String> {
+    if let Some(path) = &db_config.path {
+        let endpoint = if path.as_os_str() == "memory" {
+            log::info!("Using embedded SurrealDB in memory");
+            "mem://".to_string()
+        } else {
+            std::fs::create_dir_all(path).map_err(|err| {
+                format!("Failed to create the embedded database folder {}: {err}", path.display())
+            })?;
+            log::info!("Using embedded SurrealDB at {}", path.display());
+            format!("surrealkv://{}", path.display())
+        };
+        // The embedded engine runs without authentication, so there is no sign-in.
+        DB.connect(endpoint)
+            .await
+            .map_err(|err| in_use_or(path, format!("Failed to open the embedded database at {}: {err}", path.display())))?;
+        return Ok(&*DB);
+    }
     let addr = format!("{}:{}", db_config.host, db_config.port);
     log::info!("Connecting to SurrealDB: ws://{addr}");
 
-    DB.connect::<Ws>(addr.clone()).await.map_err(|err| {
+    DB.connect(format!("ws://{addr}")).await.map_err(|err| {
         format!(
             "Failed to connect to SurrealDB at ws://{addr}: {err}\nIs SurrealDB running there? The address comes from `host` and `port` under [database] (or --db-host / --db-port)."
         )
@@ -163,8 +176,30 @@ async fn connect(db_config: &DatabaseConfig) -> Result<&'static Surreal<SurrealC
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_core_database_is_always_core() {
-        assert_eq!(CORE_DATABASE, "core");
+    #[tokio::test]
+    async fn a_second_open_of_the_same_folder_says_it_is_in_use() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("aether_lock_{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        let _first = surrealdb::engine::any::connect(format!("surrealkv://{}", folder.display())).await?;
+        let second = surrealdb::engine::any::connect(format!("surrealkv://{}", folder.display())).await;
+        let message = second.err().map(|e| in_use_or(&folder, e.to_string())).ok_or("opened twice")?;
+        assert!(message.contains("is in use by a running Aether"), "{message}");
+        let _ = std::fs::remove_dir_all(folder);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_embedded_database_round_trips_a_record() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = std::env::temp_dir().join(format!("aether_embedded_{}", std::process::id()));
+        let config = DatabaseConfig { path: Some(folder.clone()), ..DatabaseConfig::default() };
+        let db = connect(&config).await?;
+        db.use_ns("t").use_db("t").await?;
+        db.query("CREATE note:one SET text = 'hi'").await?.check()?;
+        let text: Option<String> = db.query("SELECT VALUE text FROM ONLY note:one").await?.take(0)?;
+        assert_eq!(text.as_deref(), Some("hi"));
+        // Shutdown ends the session this way; it must be harmless without a sign-in.
+        db.invalidate().await?;
+        let _ = std::fs::remove_dir_all(folder);
+        Ok(())
     }
 }

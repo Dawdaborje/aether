@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use surrealdb::{
     Surreal,
-    engine::remote::ws::Client,
+    engine::any::Any as Client,
     types::{Datetime, SurrealValue, ToSql},
 };
 
@@ -166,8 +166,7 @@ const RESERVED_DATABASES: &[&str] = &["core"];
 /// media prefix, so an unwritable location fails before anything exists), then
 /// its first user, its core records and its database.
 pub async fn create_organization(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     request: &OrganizationRequest<'_>,
     storage: &StorageTarget,
 ) -> Result<(String, OrgStorage), OrganizationError> {
@@ -207,8 +206,7 @@ pub async fn create_organization(
     }
 
     // Checked before anything is created, so a taken name leaves nothing behind.
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut taken = db
         .query("SELECT db_name FROM org_databases WHERE db_name = $name LIMIT 1;")
         .bind(("name", db_name.clone()))
@@ -236,9 +234,6 @@ pub async fn create_organization(
         org_storage.directory.display(),
         org_storage.media_prefix
     );
-
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
 
     let first: Option<(String, &str)> = match (member, existing_member) {
         (FirstMember::None, _) => None,
@@ -322,9 +317,8 @@ pub async fn create_organization(
         })
         .await?;
 
-    create_and_migrate_org_database(db, namespace, &db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(&db_name).await?;
+    create_and_migrate_org_database(databases, &db_name).await?;
+    let db = &*databases.org(&db_name).await?;
     let now = Datetime::now();
     let _: Option<TenantOrganization> = db
         .create::<Option<TenantOrganization>>("organizations")
@@ -376,16 +370,14 @@ struct MembershipRow {
 /// hands any organization to one of its members). `to_login` is a username, an email or a user
 /// record id (`users:…`). Returns the new owner's user id.
 pub async fn transfer_ownership(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     organization_db_name: &str,
     actor_user_id: &str,
     actor_is_developer: bool,
     to_login: &str,
     note: Option<&str>,
 ) -> Result<String, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
 
     let mut response = db
         .query("SELECT owner_user_id FROM organizations WHERE db_name = $org LIMIT 1;")
@@ -458,8 +450,8 @@ pub async fn transfer_ownership(
     .await?
     .check()?;
 
-    db.use_db(organization_db_name).await?;
-    crate::roles::grant_by_id(db, &to_user_id, crate::roles::ORG_ADMIN)
+    let org = databases.org(organization_db_name).await?;
+    crate::roles::grant_by_id(&org, &to_user_id, crate::roles::ORG_ADMIN)
         .await
         .map_err(|error| OrganizationError::Role(error.to_string()))?;
 
@@ -496,13 +488,11 @@ async fn backfill_owner(
 /// Create the folder and media prefix for an organization that already exists
 /// (for example one created before storage was provisioned). Safe to repeat.
 pub async fn provision_existing_organization(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     organization: &str,
     storage: &StorageTarget,
 ) -> Result<OrgStorage, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query("SELECT db_name FROM org_databases WHERE db_name = $org LIMIT 1;")
         .bind(("org", organization.to_string()))
@@ -518,13 +508,11 @@ pub async fn provision_existing_organization(
 }
 
 pub async fn assign_user(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     user_login: &str,
     organization_db_name: &str,
 ) -> Result<(), OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
 
     let users: Vec<CoreUser> = db.select("users").await?;
     let user_id = users
@@ -535,20 +523,18 @@ pub async fn assign_user(
         })
         .map(|user| record_id_string(&user.id))
         .ok_or_else(|| OrganizationError::UserNotFound(user_login.to_string()))?;
-    assign_user_by_id(db, namespace, &user_id, user_login, organization_db_name).await
+    assign_user_by_id(databases, &user_id, user_login, organization_db_name).await
 }
 
 /// [`assign_user`] for an account known by its id (`users:…`); `display_name` is what the
 /// organization shows for them until they set their own. For accounts with no username or email.
 pub async fn assign_user_by_id(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     user_id: &str,
     display_name: &str,
     organization_db_name: &str,
 ) -> Result<(), OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let user_id = user_id.to_string();
     let user_login = display_name;
     let organizations: Vec<Organization> = db.select("organizations").await?;
@@ -577,9 +563,8 @@ pub async fn assign_user_by_id(
     .bind(("key", link_key))
     .await?
     .check()?;
-    create_and_migrate_org_database(db, namespace, organization_db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(organization_db_name).await?;
+    create_and_migrate_org_database(databases, organization_db_name).await?;
+    let db = &*databases.org(organization_db_name).await?;
     let _: Option<OrgUser> = db
         .upsert::<Option<OrgUser>>(("org_users", membership_key.clone()))
         .content(OrgUser {
@@ -606,8 +591,7 @@ pub async fn assign_user_by_id(
 
 /// Create a login account. It belongs to no organization until `assign_user` puts it in one.
 pub async fn create_user(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     username: &str,
     email: &str,
     password: &str,
@@ -615,8 +599,7 @@ pub async fn create_user(
     if username.trim().is_empty() || email.trim().is_empty() || password.is_empty() {
         return Err(OrganizationError::MissingUserCredentials);
     }
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     if find_existing_user_id(db, username, email).await?.is_some() {
         return Err(OrganizationError::UserExists(username.to_string()));
     }
@@ -674,24 +657,27 @@ fn record_id_string(id: &surrealdb::types::RecordId) -> String {
     format!("{}:{}", id.table.as_str(), id.key.to_sql())
 }
 
-/// Selecting a new SurrealDB database creates it when it does not exist.
-/// Migrations then establish the complete tenant schema before tenant records
-/// are inserted.
+/// Selecting a new namespace and database creates them when they do not exist.
+/// Migrations then establish the complete organization schema before its records
+/// are inserted. The organization is the namespace named after it, with database `core`.
 async fn create_and_migrate_org_database(
-    db: &Surreal<Client>,
-    namespace: &str,
-    database: &str,
+    databases: &crate::databases::Databases,
+    org: &str,
 ) -> Result<(), OrganizationError> {
-    db.use_ns(namespace).await?;
+    // The one step that needs a handle that can move: the namespace does not exist yet.
+    let db = databases.fresh_session();
+    let namespace = databases.org_namespace(org);
+    let database = crate::databases::ORG_DATABASE;
+    db.use_ns(&namespace).await?;
     db.use_db(database).await?;
     log::info!("Created or selected organization database: {namespace}/{database}");
 
-    let applied = migrate_org(db, namespace, database).await?;
+    let applied = migrate_org(&db, &namespace, database).await?;
     if applied.is_empty() {
-        log::info!("Organization database {database} migrations are up to date");
+        log::info!("Organization {org} migrations are up to date");
     } else {
         log::info!(
-            "Applied organization database migrations to {database}: {}",
+            "Applied organization migrations to {org}: {}",
             applied.join(", ")
         );
     }
@@ -838,16 +824,14 @@ pub struct OrganizationUpdate<'a> {
 
 /// Set the country and currency together (first-run setup); each is checked like an update's.
 pub async fn set_region(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     country: &str,
     currency: &str,
 ) -> Result<(), OrganizationError> {
     let country = region_code(country, 2, "country")?;
     let currency = region_code(currency, 3, "currency")?;
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     db.query(
         "UPDATE organizations SET country = $country, currency = $currency, date_updated = time::now() \
          WHERE db_name = $org;",
@@ -927,11 +911,9 @@ async fn profile_from_row(
 
 /// Every organization in the catalog (desk list).
 pub async fn list_profiles(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
 ) -> Result<Vec<OrganizationProfile>, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query(
             "SELECT name, db_name, description, email, country, currency, logo_file, owner_user_id, \
@@ -949,12 +931,10 @@ pub async fn list_profiles(
 
 /// One organization by database name.
 pub async fn get_profile(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
 ) -> Result<OrganizationProfile, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query(
             "SELECT name, db_name, description, email, country, currency, logo_file, owner_user_id, \
@@ -982,14 +962,12 @@ pub async fn disabled_db_names(db: &Surreal<Client>) -> Result<Vec<String>, surr
 
 /// Update name, description and/or parent.
 pub async fn update_profile(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     update: OrganizationUpdate<'_>,
 ) -> Result<OrganizationProfile, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
-    let _ = get_profile(db, namespace, db_name).await?;
+    let db = &*databases.platform().await?;
+    let _ = get_profile(databases, db_name).await?;
 
     if let Some(name) = update.name {
         let name = name.trim();
@@ -1043,19 +1021,18 @@ pub async fn update_profile(
         .await?
         .check()?;
     }
-    get_profile(db, namespace, db_name).await
+    get_profile(databases, db_name).await
 }
 
 /// Save a logo from base64 bytes into `app_dir/orgs/<db>/logo.<ext>`.
 pub async fn set_logo(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     app_dir: &AppDir,
     db_name: &str,
     filename: &str,
     data_base64: &str,
 ) -> Result<OrganizationProfile, OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
     let from_name = std::path::Path::new(filename)
         .extension()
         .and_then(|ext| ext.to_str())
@@ -1123,8 +1100,7 @@ pub async fn set_logo(
         .await
         .map_err(|error| OrganizationError::Io(error.to_string()))?;
 
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     db.query(
         "UPDATE organizations SET logo_file = $file, date_updated = time::now() WHERE db_name = $org;",
     )
@@ -1132,18 +1108,16 @@ pub async fn set_logo(
     .bind(("org", db_name.to_string()))
     .await?
     .check()?;
-    get_profile(db, namespace, db_name).await
+    get_profile(databases, db_name).await
 }
 
 /// Remove the staged logo file and clear `logo_file`.
 pub async fn clear_logo(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     app_dir: &AppDir,
     db_name: &str,
 ) -> Result<OrganizationProfile, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query("SELECT logo_file FROM organizations WHERE db_name = $org LIMIT 1;")
         .bind(("org", db_name.to_string()))
@@ -1175,18 +1149,16 @@ pub async fn clear_logo(
     .bind(("org", db_name.to_string()))
     .await?
     .check()?;
-    get_profile(db, namespace, db_name).await
+    get_profile(databases, db_name).await
 }
 
 /// Read the staged logo bytes and a content type, if present.
 pub async fn read_logo(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     app_dir: &AppDir,
     db_name: &str,
 ) -> Result<Option<(Vec<u8>, &'static str)>, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query("SELECT logo_file FROM organizations WHERE db_name = $org LIMIT 1;")
         .bind(("org", db_name.to_string()))
@@ -1230,12 +1202,11 @@ pub async fn read_logo(
 
 /// Whether `actor_user_id` may list and manage members in `db_name`.
 pub async fn can_manage_users(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     actor_user_id: &str,
 ) -> Result<bool, OrganizationError> {
-    has_permission(db, namespace, db_name, actor_user_id, crate::roles::permission::MEMBERS_MANAGE).await
+    has_permission(databases, db_name, actor_user_id, crate::roles::permission::MEMBERS_MANAGE).await
 }
 
 /// Whether `actor_user_id` holds the kernel permission `permission` in `db_name`.
@@ -1243,19 +1214,20 @@ pub async fn can_manage_users(
 /// The owner always does. Otherwise the actor must be an active member and one of their roles must
 /// carry the permission (see [`crate::roles::permissions_of`]). Being a developer grants nothing here.
 pub async fn has_permission(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     actor_user_id: &str,
     permission: &str,
 ) -> Result<bool, OrganizationError> {
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
     if profile.owner_user_id.as_deref() == Some(actor_user_id) {
         return Ok(true);
     }
     // Must be a member first.
     let organization_id = format!("organizations:{db_name}");
-    let mut response = db
+    let mut response = databases
+        .platform()
+        .await?
         .query(
             "SELECT VALUE user_id FROM organization_users \
              WHERE organization_id = $org AND user_id = $user AND deleted_at = NONE LIMIT 1;",
@@ -1268,8 +1240,7 @@ pub async fn has_permission(
     if links.is_empty() {
         return Ok(false);
     }
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let db = &*databases.org(db_name).await?;
     // Soft-deleted or inactive org membership cannot manage users.
     let mut active = db
         .query(
@@ -1291,17 +1262,15 @@ pub async fn has_permission(
 
 /// True when the actor may grant or revoke `org_admin` (org_admin or owner).
 pub async fn can_manage_admin_role(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     actor_user_id: &str,
 ) -> Result<bool, OrganizationError> {
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
     if profile.owner_user_id.as_deref() == Some(actor_user_id) {
         return Ok(true);
     }
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let db = &*databases.org(db_name).await?;
     let roles = crate::roles::roles_of(db, actor_user_id).await?;
     Ok(roles.iter().any(|role| role == crate::roles::ORG_ADMIN))
 }
@@ -1393,11 +1362,9 @@ pub async fn member_permissions(
 
 /// Every platform user (developer Users page).
 pub async fn list_platform_users(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
 ) -> Result<Vec<PlatformUserRow>, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let users: Vec<CoreUser> = db.select("users").await?;
     let mut response = db
         .query("SELECT user_id, organization_id FROM organization_users;")
@@ -1444,13 +1411,13 @@ pub async fn list_platform_users(
 
 /// Members of an organization (core catalog), with roles from the org database.
 pub async fn list_members(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
 ) -> Result<Vec<OrgMemberRow>, OrganizationError> {
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
+    let core = databases.platform().await?;
     let organization_id = format!("organizations:{db_name}");
-    let mut response = db
+    let mut response = core
         .query(
             "SELECT user_id, date_created, is_developer FROM organization_users \
              WHERE organization_id = $org AND deleted_at = NONE \
@@ -1466,9 +1433,8 @@ pub async fn list_members(
         is_developer: Option<bool>,
     }
     let links: Vec<MemberLink> = response.take(0)?;
-    let users: Vec<CoreUser> = db.select("users").await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let users: Vec<CoreUser> = core.select("users").await?;
+    let db = &*databases.org(db_name).await?;
     let _ = crate::roles::ensure_system_roles(db).await;
     let mut active_response = db
         .query("SELECT core_user_id, is_active FROM org_users WHERE deleted_at = NONE;")
@@ -1510,20 +1476,19 @@ pub async fn list_members(
 
 /// Create a new account and assign it to the organization, or assign an existing login.
 pub async fn add_member(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     new_user: Option<(&str, &str, &str)>,
     existing_login: Option<&str>,
 ) -> Result<(), OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
     match (new_user, existing_login) {
         (Some((username, email, password)), None) => {
-            create_user(db, namespace, username, email, password).await?;
-            assign_user(db, namespace, username, db_name).await?;
+            create_user(databases, username, email, password).await?;
+            assign_user(databases, username, db_name).await?;
         }
         (None, Some(login)) => {
-            assign_user(db, namespace, login, db_name).await?;
+            assign_user(databases, login, db_name).await?;
         }
         _ => return Err(OrganizationError::MissingUserCredentials),
     }
@@ -1532,8 +1497,7 @@ pub async fn add_member(
 
 /// Grant a role to a member. `actor_may_manage_admin` must be true to grant `org_admin`.
 pub async fn grant_member_role(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     target_user_id: &str,
     role: &str,
@@ -1542,9 +1506,8 @@ pub async fn grant_member_role(
     if role == crate::roles::ORG_ADMIN && !actor_may_manage_admin {
         return Err(OrganizationError::CannotManageAdminRole);
     }
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::ensure_system_roles(db).await?;
     crate::roles::grant_by_id(db, target_user_id, role)
         .await
@@ -1559,8 +1522,7 @@ pub async fn grant_member_role(
 
 /// Revoke a role from a member. `actor_may_manage_admin` must be true to revoke `org_admin`.
 pub async fn revoke_member_role(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     target_user_id: &str,
     role: &str,
@@ -1569,9 +1531,8 @@ pub async fn revoke_member_role(
     if role == crate::roles::ORG_ADMIN && !actor_may_manage_admin {
         return Err(OrganizationError::CannotManageAdminRole);
     }
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::revoke_by_id(db, target_user_id, role)
         .await
         .map_err(|error| OrganizationError::Role(error.to_string()))?;
@@ -1580,16 +1541,14 @@ pub async fn revoke_member_role(
 
 /// Create a custom role (`custom.<slug>`) in the organization.
 pub async fn create_org_role(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     slug: &str,
     label: &str,
     description: Option<&str>,
 ) -> Result<crate::roles::RoleSummary, OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::create_custom(db, slug, label, description)
         .await
         .map_err(|error| OrganizationError::Role(error.to_string()))
@@ -1597,16 +1556,14 @@ pub async fn create_org_role(
 
 /// Update a custom role's label/description.
 pub async fn update_org_role(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     role: &str,
     label: Option<&str>,
     description: Option<Option<&str>>,
 ) -> Result<(), OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::update_custom(db, role, label, description)
         .await
         .map_err(|error| OrganizationError::Role(error.to_string()))
@@ -1615,14 +1572,12 @@ pub async fn update_org_role(
 /// Every kernel permission with whether `role` holds it, and whether it does so by definition
 /// (a system role) or because an administrator gave it.
 pub async fn role_kernel_permissions(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     role: &str,
 ) -> Result<Vec<RoleKernelPermission>, OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::ensure_system_roles(db).await?;
     let built_in = crate::roles::builtin_permissions(role);
     let granted = crate::roles::granted_permissions(db, role).await?;
@@ -1652,16 +1607,14 @@ pub struct RoleKernelPermission {
 /// Set the kernel permissions of a custom role. `actor_permissions` are the actor's own: nobody can
 /// give a role a permission they do not hold themselves.
 pub async fn set_org_role_permissions(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     role: &str,
     keys: &[String],
     actor_permissions: &[String],
 ) -> Result<(), OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     let before = crate::roles::granted_permissions(db, role).await?;
     if let Some(key) = keys
         .iter()
@@ -1678,15 +1631,13 @@ pub async fn set_org_role_permissions(
 
 /// Set the record access of a custom role (see [`crate::roles::set_role_grants`]).
 pub async fn set_org_role_grants(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     role: &str,
     grants: &[(String, Vec<String>)],
 ) -> Result<(), OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::set_role_grants(db, role, grants)
         .await
         .map_err(|error| OrganizationError::Role(error.to_string()))
@@ -1694,14 +1645,12 @@ pub async fn set_org_role_grants(
 
 /// Delete a custom role and soft-revoke its holders.
 pub async fn delete_org_role(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     role: &str,
 ) -> Result<(), OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.org(db_name).await?;
     crate::roles::delete_custom(db, role)
         .await
         .map_err(|error| OrganizationError::Role(error.to_string()))
@@ -1709,11 +1658,11 @@ pub async fn delete_org_role(
 
 /// Ownership transfer history for an organization.
 pub async fn list_ownership_transfers(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
 ) -> Result<Vec<OwnershipTransferRow>, OrganizationError> {
-    let _ = get_profile(db, namespace, db_name).await?;
+    let _ = get_profile(databases, db_name).await?;
+    let db = &*databases.platform().await?;
     let organization_id = format!("organizations:{db_name}");
     let mut response = db
         .query(
@@ -1751,8 +1700,7 @@ pub async fn list_ownership_transfers(
 /// (`users.is_super_user`) is one in every organization; anyone else only through an active
 /// membership there marked `is_developer`, which an unrestricted developer sets.
 pub async fn is_org_developer(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     user_id: &str,
     is_super_user: bool,
@@ -1760,8 +1708,7 @@ pub async fn is_org_developer(
     if is_super_user {
         return Ok(true);
     }
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query(
             "SELECT VALUE is_developer FROM organization_users \
@@ -1778,14 +1725,12 @@ pub async fn is_org_developer(
 /// Make a member a developer of the organization `db_name`, or stop them being one. They must be
 /// an active member: leaving or being removed from the organization ends it too.
 pub async fn set_org_developer(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     user_id: &str,
     on: bool,
 ) -> Result<(), OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query(
             "UPDATE organization_users SET is_developer = $on \
@@ -1809,14 +1754,12 @@ pub async fn set_org_developer(
 /// Developer access for the account `login` (username or email), from the command line: in one
 /// organization (`org`), or everywhere (`users.is_super_user`) when no organization is named.
 pub async fn set_developer_by_login(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     login: &str,
     org: Option<&str>,
     on: bool,
 ) -> Result<(), OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query("SELECT VALUE id FROM users WHERE username = $login OR email = $login LIMIT 1;")
         .bind(("login", login.to_string()))
@@ -1828,7 +1771,7 @@ pub async fn set_developer_by_login(
         .next()
         .ok_or_else(|| OrganizationError::UserNotFound(login.to_string()))?;
     match org {
-        Some(db_name) => set_org_developer(db, namespace, db_name, &record_id_string(&user), on)
+        Some(db_name) => set_org_developer(databases, db_name, &record_id_string(&user), on)
             .await
             .map_err(|error| match error {
                 OrganizationError::NotAMember(_, org) => {
@@ -1849,12 +1792,11 @@ pub async fn set_developer_by_login(
 
 /// True when the actor is the organization owner.
 pub async fn is_owner(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     actor_user_id: &str,
 ) -> Result<bool, OrganizationError> {
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
     Ok(profile.owner_user_id.as_deref() == Some(actor_user_id))
 }
 
@@ -1874,24 +1816,22 @@ fn guard_target(
 
 /// Soft-kick a member: mark membership deleted, leave rows in place.
 pub async fn soft_kick_member(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     target_user_id: &str,
     actor_user_id: &str,
 ) -> Result<(), OrganizationError> {
-    if !is_owner(db, namespace, db_name, actor_user_id).await? {
+    if !is_owner(databases, db_name, actor_user_id).await? {
         return Err(OrganizationError::OwnerOrDeveloperRequired);
     }
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
     guard_target(
         profile.owner_user_id.as_deref(),
         actor_user_id,
         target_user_id,
     )?;
     let organization_id = format!("organizations:{db_name}");
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     db.query(
         "UPDATE organization_users SET deleted_at = time::now(), deleted_by = $by \
          WHERE organization_id = $org AND user_id = $user AND deleted_at = NONE;",
@@ -1901,7 +1841,7 @@ pub async fn soft_kick_member(
     .bind(("by", actor_user_id.to_string()))
     .await?
     .check()?;
-    db.use_db(db_name).await?;
+    let db = &*databases.org(db_name).await?;
     db.query(
         "UPDATE org_users SET deleted_at = time::now(), deleted_by = $by, is_active = false \
          WHERE core_user_id = $user AND deleted_at = NONE; \
@@ -1917,21 +1857,19 @@ pub async fn soft_kick_member(
 
 /// Set `org_users.is_active` for a member of this organization.
 pub async fn set_member_active(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     target_user_id: &str,
     is_active: bool,
     actor_user_id: &str,
 ) -> Result<(), OrganizationError> {
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
     guard_target(
         profile.owner_user_id.as_deref(),
         actor_user_id,
         target_user_id,
     )?;
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let db = &*databases.org(db_name).await?;
     let mut response = db
         .query(
             "UPDATE org_users SET is_active = $active \
@@ -1953,17 +1891,16 @@ pub async fn set_member_active(
 
 /// Set a member's core login password. Owner only.
 pub async fn set_member_password(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     target_user_id: &str,
     new_password: &str,
     actor_user_id: &str,
 ) -> Result<(), OrganizationError> {
-    if !is_owner(db, namespace, db_name, actor_user_id).await? {
+    if !is_owner(databases, db_name, actor_user_id).await? {
         return Err(OrganizationError::OwnerOrDeveloperRequired);
     }
-    let profile = get_profile(db, namespace, db_name).await?;
+    let profile = get_profile(databases, db_name).await?;
     if target_user_id == actor_user_id {
         return Err(OrganizationError::CannotTargetSelf);
     }
@@ -1971,8 +1908,7 @@ pub async fn set_member_password(
         return Err(OrganizationError::CannotTargetOwner);
     }
     let organization_id = format!("organizations:{db_name}");
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let mut response = db
         .query(
             "SELECT VALUE user_id FROM organization_users \
@@ -2031,8 +1967,7 @@ pub fn username_from_email(email: &str) -> String {
 /// Returns `(username, temporary_password)`. If the email already exists, assigns that
 /// account and returns an empty password (credentials are not changed).
 pub async fn invite_member(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     email: &str,
     username: Option<&str>,
@@ -2049,11 +1984,10 @@ pub async fn invite_member(
     if base_name.len() < 3 || base_name.chars().any(char::is_whitespace) {
         return Err(OrganizationError::MissingUserCredentials);
     }
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let users: Vec<CoreUser> = db.select("users").await?;
     if users.iter().any(|u| u.email.as_deref() == Some(email)) {
-        assign_user(db, namespace, email, db_name).await?;
+        assign_user(databases, email, db_name).await?;
         let login = users
             .iter()
             .find(|u| u.email.as_deref() == Some(email))
@@ -2074,8 +2008,8 @@ pub async fn invite_member(
         {
             continue;
         }
-        create_user(db, namespace, &candidate, email, &password).await?;
-        assign_user(db, namespace, &candidate, db_name).await?;
+        create_user(databases, &candidate, email, &password).await?;
+        assign_user(databases, &candidate, db_name).await?;
         return Ok((candidate, password));
     }
     Err(OrganizationError::UserExists(base_name))
@@ -2083,12 +2017,10 @@ pub async fn invite_member(
 
 /// Account id (`users:…`) and username for an email, if one exists.
 pub async fn user_by_email(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     email: &str,
 ) -> Result<Option<(String, String)>, OrganizationError> {
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let users: Vec<CoreUser> = db.select("users").await?;
     Ok(users
         .into_iter()
@@ -2101,8 +2033,7 @@ pub async fn user_by_email(
 
 /// Set the name shown for a member inside one organization.
 pub async fn set_org_display_name(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     user_id: &str,
     display_name: &str,
@@ -2111,8 +2042,7 @@ pub async fn set_org_display_name(
     if display_name.is_empty() {
         return Ok(());
     }
-    db.use_ns(namespace).await?;
-    db.use_db(db_name).await?;
+    let db = &*databases.org(db_name).await?;
     db.query(
         "UPDATE org_users SET display_name = $name, date_updated = time::now() \
          WHERE core_user_id = $user AND deleted_at = NONE;",
@@ -2128,8 +2058,7 @@ pub async fn set_org_display_name(
 /// Refuses when the email already has an account, and does not change that password.
 /// Returns the new account id.
 pub async fn accept_account_invite(
-    db: &Surreal<Client>,
-    namespace: &str,
+    databases: &crate::databases::Databases,
     db_name: &str,
     email: &str,
     username: Option<&str>,
@@ -2144,7 +2073,7 @@ pub async fn accept_account_invite(
     if !(8..=128).contains(&length) {
         return Err(OrganizationError::MissingUserCredentials);
     }
-    if user_by_email(db, namespace, email).await?.is_some() {
+    if user_by_email(databases, email).await?.is_some() {
         return Err(OrganizationError::AccountAlreadyExists);
     }
     let base_name = username
@@ -2155,8 +2084,7 @@ pub async fn accept_account_invite(
     if base_name.len() < 3 || base_name.chars().any(char::is_whitespace) {
         return Err(OrganizationError::MissingUserCredentials);
     }
-    db.use_ns(namespace).await?;
-    db.use_db("core").await?;
+    let db = &*databases.platform().await?;
     let users: Vec<CoreUser> = db.select("users").await?;
     for attempt in 0..20 {
         let candidate = if attempt == 0 {
@@ -2170,16 +2098,16 @@ pub async fn accept_account_invite(
         {
             continue;
         }
-        let user_id = match create_user(db, namespace, &candidate, email, password).await {
+        let user_id = match create_user(databases, &candidate, email, password).await {
             Ok(user_id) => user_id,
             Err(OrganizationError::UserExists(_)) => {
                 return Err(OrganizationError::AccountAlreadyExists);
             }
             Err(error) => return Err(error),
         };
-        assign_user(db, namespace, &candidate, db_name).await?;
+        assign_user(databases, &candidate, db_name).await?;
         if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
-            set_org_display_name(db, namespace, db_name, &user_id, name).await?;
+            set_org_display_name(databases, db_name, &user_id, name).await?;
         }
         return Ok(user_id);
     }

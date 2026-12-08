@@ -120,6 +120,8 @@ pub struct ModelSchema {
     pub history: Option<HistoryKeep>,
     /// Id of the field that titles a record (for notifications).
     pub title_column: Option<String>,
+    /// The plugin function imported rows go through, and the columns it adds (see `ModelDef::import`).
+    pub import: Option<super::definition::ImportHookDef>,
     columns: Vec<Column>,
     by_name: HashMap<String, usize>,
     /// The model's many2many fields.
@@ -145,7 +147,18 @@ pub struct ModelSchema {
     /// The scope (`<plugin>.<scope>`) its plugin keeps this model's records in (`[data] isolation`): each record
     /// remembers the scope it was made in (a hidden `_scope` column) and a person sees only their scopes' records.
     pub scope: Option<String>,
+    /// Kept per person (`[data] isolation = "user"`): each record belongs to whoever made it (the hidden
+    /// [`OWNER_COLUMN`]), and only they see or change it.
+    pub owned: bool,
+    /// For an owned model: roles (as the plugin wrote them) whose holders read every person's records.
+    pub owner_readers: Vec<String>,
+    /// Shared by every organization (`[data] isolation = "platform"`): kept in the platform's shared database, read by
+    /// anyone the rules let read it, written only by the kernel's own calls.
+    pub shared: bool,
 }
+
+/// The hidden column holding the account a record of a model kept per person belongs to.
+pub const OWNER_COLUMN: &str = "_owner";
 
 /// A `child` field: rows of another model that point back at this model's records.
 #[derive(Debug, Clone)]
@@ -503,6 +516,7 @@ impl ModelSchema {
             log_to,
             history,
             title_column,
+            import: model.import.clone(),
             columns,
             by_name,
             relations,
@@ -516,6 +530,9 @@ impl ModelSchema {
             parents: Vec::new(),
             dependents: Vec::new(),
             scope: None,
+            owned: false,
+            owner_readers: Vec::new(),
+            shared: false,
         })
     }
 
@@ -807,10 +824,20 @@ pub fn schemas_of(models: &[ModelDef]) -> HashMap<String, std::sync::Arc<ModelSc
     schemas_scoped(models, |_| None)
 }
 
-/// [`schemas_of`], giving each model the scope `scope_of(name)` names.
+/// [`schemas_of`], giving each model what `isolation_of(name)` declares for it (`[data] isolation`): a provided scope
+/// (`<plugin>.<scope>`), `user`, or nothing special.
 pub fn schemas_scoped(
     models: &[ModelDef],
-    scope_of: impl Fn(&str) -> Option<String>,
+    isolation_of: impl Fn(&str) -> Option<String>,
+) -> HashMap<String, std::sync::Arc<ModelSchema>> {
+    schemas_isolated(models, isolation_of, &[])
+}
+
+/// [`schemas_scoped`], with the roles that read every person's records of the models kept per person.
+pub fn schemas_isolated(
+    models: &[ModelDef],
+    isolation_of: impl Fn(&str) -> Option<String>,
+    owner_readers: &[String],
 ) -> HashMap<String, std::sync::Arc<ModelSchema>> {
     let mut schemas: Vec<ModelSchema> = models
         .iter()
@@ -890,7 +917,15 @@ pub fn schemas_scoped(
     schemas
         .into_iter()
         .map(|mut schema| {
-            schema.scope = scope_of(&schema.name);
+            match isolation_of(&schema.name).as_deref() {
+                Some("user") => {
+                    schema.owned = true;
+                    schema.owner_readers = owner_readers.to_vec();
+                }
+                Some("platform") => schema.shared = true,
+                Some("organization") | None => {}
+                Some(scope) => schema.scope = Some(scope.to_string()),
+            }
             (schema.name.clone(), std::sync::Arc::new(schema))
         })
         .collect()

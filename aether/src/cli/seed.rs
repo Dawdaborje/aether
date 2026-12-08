@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use include_dir::{Dir, include_dir};
 use serde::Deserialize;
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 use thiserror::Error;
 
 static SEEDS_SETTINGS_FILES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../seeds/settings");
@@ -30,16 +30,13 @@ struct AppliedSeed {
 }
 
 pub async fn seed_system(
-    db: &Surreal<Client>,
-    namespace: &str,
-    database: &str,
+    databases: &aether_core::databases::Databases,
 ) -> Result<Vec<String>, SeedError> {
-    db.use_ns(namespace).await?;
-    db.use_db(database).await?;
+    let db = &*databases.platform().await?;
     ensure_seed_tracking_table(db).await?;
 
     // Bridges first: settings seeding skips `bridge.<name>.*` until that bridge is enabled.
-    let mut newly_applied = seed_bridges(db, namespace, database).await?;
+    let mut newly_applied = seed_bridges(databases).await?;
     newly_applied.extend(seed_global_settings(db).await?);
     enable_required_bridges(db).await?;
 
@@ -298,12 +295,9 @@ struct BridgeItem {
 
 /// Seed bridge catalog JSON files into deterministic `bridges:<code>` records.
 pub async fn seed_bridges(
-    db: &Surreal<Client>,
-    namespace: &str,
-    database: &str,
+    databases: &aether_core::databases::Databases,
 ) -> Result<Vec<String>, SeedError> {
-    db.use_ns(namespace).await?;
-    db.use_db(database).await?;
+    let db = &*databases.platform().await?;
     ensure_seed_tracking_table(db).await?;
 
     let mut applied = load_applied_seeds(db).await?;

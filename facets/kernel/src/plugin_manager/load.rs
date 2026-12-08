@@ -3,7 +3,6 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use surrealdb::{Surreal, engine::remote::ws::Client};
 use thiserror::Error;
 use zip::ZipArchive;
 
@@ -53,24 +52,20 @@ pub enum UnpackError {
 /// process can bust its own Mantle (CLI and server do not share memory).
 /// Does **not** upgrade organizations (unlike `--serve --watch`).
 pub async fn load_into_catalog(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     app_dir: &Path,
     cache: Option<&Cache>,
     entries: &[PathBuf],
     search_roots: &[PathBuf],
 ) -> Result<Vec<LoadedPlugin>, CatalogLoadError> {
     let plan = load_paths::resolve_load_paths(entries, search_roots).await?;
-    workspaces::register_workspaces(db, namespace, core_database, app_dir, &plan.workspaces)
+    workspaces::register_workspaces(db, app_dir, &plan.workspaces)
         .await?;
     let batch_models = catalog::batch_model_ids(&plan.packages)?;
     let mut loaded = Vec::with_capacity(plan.packages.len());
     for plugin_path in &plan.packages {
         let plugin = catalog::load_plugin_with_batch(
             db,
-            namespace,
-            core_database,
             app_dir,
             plugin_path,
             &batch_models,
@@ -82,8 +77,6 @@ pub async fn load_into_catalog(
             }
             mantle_signals::emit(
                 db,
-                namespace,
-                core_database,
                 SignalKind::PluginSurface,
                 Some(&plugin.name),
                 Some(&plugin.version),

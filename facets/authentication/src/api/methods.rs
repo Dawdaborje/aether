@@ -1,4 +1,4 @@
-use aether_core::application::settings::get_setting;
+use aether_core::application::settings::{get_org_setting, get_setting};
 use aether_core::state::AppState;
 use aether_core::tenancy::OrgRef;
 use axum::{
@@ -26,22 +26,31 @@ pub async fn methods(
             db_name: db.clone(),
         });
     let org = org_from_headers(&state.config, &headers, session_org.as_ref());
+    let read = |key: &'static str| {
+        let (state, org) = (&state, org.as_ref());
+        async move {
+            match org {
+                Some(org) => get_org_setting(state, org, key).await,
+                None => get_setting(state, key).await,
+            }
+        }
+    };
 
-    let primary = get_setting(&state, "auth.primary_method", org.as_ref())
+    let primary = read("auth.primary_method")
         .await
         .ok()
         .flatten()
         .map(|s| s.value)
         .unwrap_or(json!("local"));
 
-    let enabled = get_setting(&state, "auth.enabled_methods", org.as_ref())
+    let enabled = read("auth.enabled_methods")
         .await
         .ok()
         .flatten()
         .map(|s| methods_as_strings(&s.value))
         .unwrap_or_else(|| vec!["local".into()]);
 
-    let allow_registration = get_setting(&state, "auth.allow_registration", org.as_ref())
+    let allow_registration = read("auth.allow_registration")
         .await
         .ok()
         .flatten()

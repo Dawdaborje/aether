@@ -72,8 +72,6 @@ struct Readable {
     template: Option<String>,
     /// The column searched for options, from `title_field` (or the template's first field).
     search_column: String,
-    /// The scope keys the caller may see, when the model's plugin keeps its records per scope (`[data]`).
-    scope: Option<Vec<String>>,
 }
 
 impl Readable {
@@ -84,16 +82,6 @@ impl Readable {
             .map(|(name, column)| format!("{column} AS `{name}`"))
             .collect::<Vec<_>>()
             .join(", ")
-    }
-
-    /// ` AND (...)` keeping the rows to the caller's scopes (and those made before the model was scoped); empty when
-    /// the model is not scoped. The keys are bound as `$scope`.
-    fn scope_sql(&self) -> &'static str {
-        if self.scope.is_some() {
-            " AND (_scope IS NONE OR _scope IN $scope)"
-        } else {
-            ""
-        }
     }
 
     fn title_of(&self, row: &Value) -> Option<String> {
@@ -129,14 +117,14 @@ async fn data_scope(
     PluginManifest::parse(&text).ok()?.data_scope(model)
 }
 
-/// The keys of the scope `spec` (`<plugin>.<scope>`) the person may see, as the plugin that provides it answers. `None`
-/// when it names no list (the provider is not set up): nothing is limited.
-async fn allowed_scopes(
+/// The key of the scope `spec` (`<plugin>.<scope>`) the person works in now, as the plugin that provides it answers.
+/// `None` when it names none.
+async fn current_scope(
     state: &AppState,
     identity: &aether_core::access::identity::Identity,
     user_id: &str,
     spec: &str,
-) -> Result<Option<Vec<String>>, String> {
+) -> Result<Option<String>, String> {
     let (plugin, name) = spec
         .split_once('.')
         .ok_or_else(|| format!("`{spec}` is not `<plugin>.<scope>`"))?;
@@ -145,17 +133,13 @@ async fn allowed_scopes(
         &identity.org_db,
         user_id,
         plugin,
-        &format!("rule_scope_{name}_allowed"),
+        &format!("rule_scope_{name}_current"),
         json!({}),
         &identity.audit.request_id,
     )
     .await
     .map_err(|error| format!("{error:?}"))?;
-    Ok(answer.as_array().map(|keys| {
-        keys.iter()
-            .filter_map(|key| key.as_str().map(str::to_string))
-            .collect()
-    }))
+    Ok(answer.as_str().filter(|key| !key.is_empty()).map(str::to_string))
 }
 
 /// Find `target` for a caller and check they may read titles of it. `Ok(None)`: not available
@@ -186,13 +170,6 @@ async fn readable(
         return Ok(None);
     };
     let core = state.core().await.map_err(|e| e.to_string())?;
-    // A plugin the company the person works in does not have shows nothing.
-    let layout = aether_core::app_dir::AppDir::new(&state.config.app_dir);
-    if let Some(spec) = aether_core::plugin_manager::scope_plugins::provided_scope(&core, &layout, &plugin, &version).await
-        && aether_core::plugin_manager::api::scope_blocks(state, identity, &spec, &plugin).await
-    {
-        return Ok(None);
-    }
     let models = surface::models_cached(&state.cache, &core, &plugin, &version)
         .await
         .map_err(|e| e.to_string())?;
@@ -254,11 +231,12 @@ async fn readable(
     {
         return Ok(None);
     }
-    // A scoped model shows only the records of the person's scopes; if the provider cannot say, show none.
-    let scope = match data_scope(&layout, &plugin, revision.as_deref(), &version, &model_name).await {
-        None => None,
-        Some(spec) => match allowed_scopes(state, identity, user_id, &spec).await {
-            Ok(keys) => keys,
+    // A model kept per company is read in the database of the company the person works in; with none, show nothing.
+    let org = match data_scope(&layout, &plugin, revision.as_deref(), &version, &model_name).await {
+        None => org,
+        Some(spec) => match current_scope(state, identity, user_id, &spec).await {
+            Ok(Some(key)) => state.databases().company(&identity.org_db, &key).await.map_err(|e| e.to_string())?,
+            Ok(None) => return Ok(None),
             Err(error) => {
                 log::warn!("record titles of `{target}`: scope `{spec}`: {error}");
                 return Ok(None);
@@ -271,7 +249,6 @@ async fn readable(
         columns,
         template: model.title_template.clone(),
         search_column,
-        scope,
     }))
 }
 
@@ -326,15 +303,11 @@ async fn titles(
         };
         // `table` and the columns come from the stored model definition, never from the request.
         let sql = format!(
-            "SELECT <string> id AS id, {} FROM {} WHERE id IN $ids{};",
+            "SELECT <string> id AS id, {} FROM {} WHERE id IN $ids;",
             model.select(),
-            model.table,
-            model.scope_sql()
+            model.table
         );
-        let mut query = model.org.query(sql).bind(("ids", wanted));
-        if let Some(keys) = &model.scope {
-            query = query.bind(("scope", keys.clone()));
-        }
+        let query = model.org.query(sql).bind(("ids", wanted));
         let mut response = query
             .await
             .and_then(|r| r.check())
@@ -398,14 +371,10 @@ async fn options(
             return Ok(Vec::new());
         };
         let needle = body.q.trim().to_lowercase();
-        let filter = match (needle.is_empty(), model.scope.is_some()) {
-            (true, false) => String::new(),
-            (true, true) => "WHERE (_scope IS NONE OR _scope IN $scope)".to_string(),
-            (false, _) => format!(
-                "WHERE string::lowercase(<string> {}) CONTAINS $q{}",
-                model.search_column,
-                model.scope_sql()
-            ),
+        let filter = if needle.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE string::lowercase(<string> {}) CONTAINS $q", model.search_column)
         };
         let sql = format!(
             "SELECT <string> id AS id, {} FROM {} {filter} ORDER BY {} LIMIT {limit};",
@@ -414,9 +383,6 @@ async fn options(
             model.search_column
         );
         let mut query = model.org.query(sql);
-        if let Some(keys) = &model.scope {
-            query = query.bind(("scope", keys.clone()));
-        }
         if !needle.is_empty() {
             query = query.bind(("q", needle));
         }
@@ -453,7 +419,7 @@ struct RevisionRow {
 }
 
 async fn surface_revision(
-    core: &surrealdb::Surreal<surrealdb::engine::remote::ws::Client>,
+    core: &surrealdb::Surreal<surrealdb::engine::any::Any>,
     plugin: &str,
     version: &str,
 ) -> Option<String> {

@@ -7,7 +7,7 @@ order: 70
 ---
 # Automation: rules that act, assignment, repeats, notifications, approvals (proposal)
 
-**Status: proposal, nothing built.** Choices are marked *Decide* in the last section.
+**Status: proposal, nothing built.** The open choices were decided on 2026-12-08; see the last section.
 
 A business wants to say "when a deal is won, notify finance and create an invoice draft", "assign new tickets in turn
 to the support team", "repeat this invoice every month", "a purchase over 5 000 needs two approvals". Today each
@@ -53,7 +53,7 @@ language for rules, queries, automations and views.
 |---|---|
 | `set` | change fields on the record (goes through the normal write: checks, rules, workflow) |
 | `create` | create a record in any model the plugin may write |
-| `call` | call a function of the plugin (`function`, `payload`) |
+| `call` | run an [action a plugin offers](#actions-plugins-offer): `{ "call": "<plugin>.<action>", "with": { .. } }` |
 | `notify` | in-app, email or SMS using a [template](#templates) |
 | `assign` | pick a user: `round_robin`, `least_loaded` (fewest open records matching a filter), `by_field` |
 | `webhook` | send a [webhook](api_and_webhooks.md) |
@@ -62,6 +62,30 @@ language for rules, queries, automations and views.
 
 Each action runs as a scheduler job under the **plugin's grants and the automation's declared acting role**, never
 silently as an administrator. Every run is recorded.
+
+## Actions plugins offer
+
+A plugin lists the functions automations may call as `[[automation_action]]` entries in `plugin.toml`, the way
+`[[ai_tool]]` offers functions to the assistant:
+
+```toml
+[[automation_action]]
+name = "create_invoice_draft"
+function = "create_invoice_draft"
+input = "schemas/invoice_draft_input.json"   # JSON Schema of `with`
+capability = "invoice::create"
+effects = ["money"]                          # "money" | "message"; feeds cost caps and change control
+```
+
+- Only listed functions can be called; `with` is checked against `input` when the plugin loads (values such as
+  `$record.customer` are checked by the type of the field they name).
+- An automation may call another plugin's action only if that plugin is in its `dependencies` (as `plugins::call`
+  requires) and its automation identity holds the action's `capability`.
+- The built-in actions (`set`, `notify`, `assign`, ...) are the kernel's own entries in the same list, so a future
+  editor shows one catalogue.
+- An author who wants a different workflow ships their own automations over the same actions; an administrator
+  switches the original ones off per organization. There is no overriding another plugin's automations.
+- Steps do not pass results to each other yet (no `$steps.<name>.result`); that is added when a real plugin needs it.
 
 ## Assignment
 
@@ -142,12 +166,27 @@ or variables (this is not a programming language; use a plugin function via `cal
 4. Approvals.
 5. Repeat.
 
-## Decide
+## Decisions
 
-| # | Question | Proposal |
+Agreed 2026-12-08. The system is meant for companies whose controls must hold up in an audit, so each answer goes past
+the first proposal where that matters.
+
+| # | Question | Decision |
 |---|---|---|
-| 1 | Who do actions act as? | **The plugin under a declared role**, never an implicit administrator. |
-| 2 | Are approvals a separate engine? | **No**, an extension of workflow transitions. |
-| 3 | Triggers: events or polling? | **Write outbox**, so none is lost or doubled. |
-| 4 | Can an approver approve their own record? | **No**, by default. |
-| 5 | Visual designer in the first release | **No**; JSON first. |
+| 1 | Who do actions act as? | **An automation identity per plugin and organization, under a declared role.** Its rights are the plugin's grants narrowed by that role; an organization administrator may narrow them further, never widen them. Never the triggering person (a sales rep who wins a deal still gets the invoice draft without the right to create invoices) and never an implicit administrator. Every write is audited with the automation, its definition version, and the person or event that triggered it. |
+| 2 | Are approvals a separate engine? | **No, an extension of workflow transitions, with a real approval request.** It holds the steps, a quorum (N of M approvers), amount thresholds, delegation with an end date, and escalation when it waits too long. An approval is bound to the record version ([History](history.md)): a change after approval voids it and asks again. |
+| 3 | Triggers: events or polling? | **Write outbox**, written in the same transaction as the record: a rolled-back write leaves no trigger, a crash loses none. Delivery is at least once; each run carries an idempotency key (automation, record, record version) so a retry never acts twice. |
+| 4 | Can an approver approve their own record? | **No, enforced by the kernel (segregation of duties).** The requester, the record's creator and its last editor cannot approve it; delegation to oneself or in a circle is refused; administrators get no bypass. An organization may relax this only through an audited setting, and every approval made under it is flagged in the audit log. |
+| 5 | Visual designer in the first release | **No; JSON first**, with load-time checks, `simulate`, the run log, and a read-only diagram of each automation in the admin screen. An editor can come later as a Studio page over the same JSON. |
+| 6 | How does `call` reach plugin code? (2026-12-08, later) | **Through declared actions only.** Plugins list `[[automation_action]]` entries with an input schema, a capability and their effects; `call` may name one of the plugin's own or one of a dependency's. No loops, branches or variables between steps; complex logic stays inside one plugin function. |
+
+Also decided:
+
+- **Definition versions**: each run records the version of the automation it ran; old versions stay readable.
+- **Change control**: enabling, disabling or changing an automation is audited; for automations that move money it can
+  itself require an approval.
+- **Time zones**: schedules run in the organization's time zone, with defined behaviour across daylight-saving changes.
+- **Failures**: a run that keeps failing goes to a dead-letter list, its owner is notified, and an administrator can
+  retry it by hand.
+- **Cost caps**: per-organization limits on actions that cost money or send messages (SMS, email, payments), on top of
+  `automation.max_per_hour`.

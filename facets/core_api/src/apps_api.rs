@@ -671,14 +671,6 @@ async fn list_apps(
         }
     };
 
-    // Plugins the company the person works in does not have are left out of the launcher.
-    let left_out = aether_core::plugin_manager::api::scope_hidden(
-        &state,
-        &identity,
-        &installed.iter().map(|row| (row.plugin_name.clone(), row.version.clone())).collect::<Vec<_>>(),
-    )
-    .await;
-    let installed: Vec<InstalledRow> = installed.into_iter().filter(|row| !left_out.contains(&row.plugin_name)).collect();
     let installed_pairs: Vec<(String, String)> = installed
         .iter()
         .map(|row| (row.plugin_name.clone(), row.version.clone()))

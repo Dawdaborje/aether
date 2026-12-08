@@ -6,8 +6,8 @@ Run: python3 nexus_e2e.py. Needs the throwaway instance with the plugin `tokplug
 the plugin is loaded. `owner` holds `staff` and `boss`; `bob` holds only `staff`. The refresh checks need the Python
 package `cryptography` (they are skipped without it). Exits 1 when a check fails.
 
-The token endpoint allows 30 attempts a minute per address; a run uses about 15, so wait a minute between runs."""
-import base64, hashlib, json, os, secrets, time, urllib.error, urllib.request
+The token endpoint allows 30 attempts a minute per address; a run uses about 25, so wait a minute between runs. The second-factor checks change the organization's `auth.mfa.policy` and put it back to `optional`."""
+import base64, hashlib, hmac, json, os, secrets, struct, time, urllib.error, urllib.request
 from urllib.parse import parse_qs, quote, urlparse
 
 from e2e_lib import *
@@ -248,7 +248,7 @@ def act(token, page, action, body, key=None):
 code, _, body = nx("POST", "/pages/tokplug.lead_new/actions/submit", None, {"input": {"title": "x"}})
 check("an action needs a signed-in app", code == 401, (code, body))
 code, _, ecat = nx("GET", "/catalog", BT)
-check("(the hand-made edit page is in the catalog; setup.sh puts it there)", "tokplug.lead_edit" in [p["id"] for p in ecat["pages"]], ecat)
+check("(the hand-made edit page is in the catalog, loaded from the plugin's nexus_pages/)", "tokplug.lead_edit" in [p["id"] for p in ecat["pages"]], ecat)
 title = f"App {RUN}"
 code, _, made = act(BT, "lead_new", "submit", {"input": {"title": title, "owner": bob_id, "amount": "2.50"}})
 check("the form page's action creates a record (201)", code == 201 and made["data"]["title"] == title, (code, made))
@@ -304,6 +304,54 @@ check("deleting again is a 404", code == 404, (code, body))
 code, odata = every_row(OT)
 check("the owner's record is untouched by all that", any(r["id"] == foreign and r["title"] == f"Owner's {RUN}" for r in odata["data"]), code)
 
+# --- operations: plugin functions the plugin lists in [[nexus.operations]], run as the caller
+code, _, made = act(BT, "lead_new", "submit", {"input": {"title": f"Op {RUN}", "owner": bob_id}})
+op_lead = made["data"]["id"] if code == 201 else None
+code, _, listing = nx("GET", "/catalog", BT)
+check("the hand-made operations page is loaded from the plugin's nexus_pages/", "tokplug.lead_ops" in [p["id"] for p in listing["pages"]], listing)
+code, _, body = nx("GET", "/pages/tokplug.lead_ops/data/mine", BT)
+mine_ops = body["data"] if code == 200 else []
+check("a read operation answers the caller's rows, as the function returns them", code == 200 and any(r.get("id") == op_lead for r in mine_ops), (code, body))
+check("only the declared result fields are sent", all(set(r) <= {"id", "title"} for r in mine_ops), mine_ops)
+check("and only the caller's own, by the record rules the function runs under", not any("Owner's" in r.get("title", "") for r in mine_ops), mine_ops)
+code, _, one = nx("GET", "/pages/tokplug.lead_ops/data/mine?limit=1", BT)
+check("a read operation is paged by the id of its rows", code == 200 and len(one["data"]) == 1 and one["next"] == one["data"][0]["id"], (code, one))
+seen_ops, after = [], None
+for _ in range(50):
+    code, _, pg = nx("GET", "/pages/tokplug.lead_ops/data/mine?limit=1" + (f"&after={after}" if after else ""), BT)
+    seen_ops += [r["id"] for r in pg["data"]] if code == 200 else []
+    after = pg.get("next") if code == 200 else None
+    if not after:
+        break
+check("and paging through it repeats and skips nothing", len(seen_ops) == len(set(seen_ops)) == len(mine_ops), (seen_ops, len(mine_ops)))
+code, _, body = nx("GET", "/pages/tokplug.lead_ops/data/mine?owner=x", BT)
+check("a read operation takes only the inputs the plugin declared", code == 422, (code, body))
+code, _, body = nx("GET", "/pages/tokplug.lead_ops/data/mine?limit=0", BT)
+check("and a limit between 1 and 200", code == 422, (code, body))
+code, _, body = nx("GET", "/pages/tokplug.lead_ops/data/rename", BT)
+check("a write operation is not a data source", code == 404, (code, body))
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"input": {"id": op_lead, "title": "x"}})
+check("a write needs an Idempotency-Key", code == 422, (code, body))
+key = "op-" + RUN
+code, h, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"input": {"id": op_lead, "title": f"Renamed {RUN}"}}, {"Idempotency-Key": key})
+check("a write operation runs the function as the caller (200)", code == 200 and body["data"] == {"id": op_lead, "title": f"Renamed {RUN}"}, (code, body))
+code, h2, again = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"input": {"id": op_lead, "title": f"Renamed {RUN}"}}, {"Idempotency-Key": key})
+check("a retry with the same key is answered, not run again", code == 200 and again == body and h2.get("Idempotent-Replayed") == "true", (code, again))
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"id": op_lead, "input": {"title": f"Row {RUN}"}}, {"Idempotency-Key": key + "r"})
+check("the record a row action was pressed on is the operation's `id` input", code == 200 and body["data"] == {"id": op_lead, "title": f"Row {RUN}"}, (code, body))
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"id": op_lead, "input": {"id": foreign, "title": "z"}}, {"Idempotency-Key": key + "s"})
+check("but not twice: it cannot also be sent in `input`", code == 422, (code, body))
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"input": {"id": op_lead, "title": "y", "amount": "9"}}, {"Idempotency-Key": key + "b"})
+check("an input the plugin did not declare is refused", code == 422, (code, body))
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"input": {"id": op_lead, "title": 5}}, {"Idempotency-Key": key + "c"})
+check("and one of the wrong type", code == 422, (code, body))
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/rename", BT, {"input": {"id": foreign, "title": "mine now"}}, {"Idempotency-Key": key + "d"})
+check("the record rules still apply inside the function: another person's record is not changed", code in (403, 404, 422) and code != 200, (code, body))
+code, odata = every_row(OT)
+check("(and it is still the owner's, untouched)", any(r["id"] == foreign and r["title"] == f"Owner's {RUN}" for r in odata["data"]), code)
+code, _, body = nx("POST", "/pages/tokplug.lead_ops/actions/not_declared", BT, {"input": {}}, {"Idempotency-Key": key + "e"})
+check("an action the page does not declare is a 404", code == 404, (code, body))
+
 # --- devices
 code, _, listing = nx("GET", "/devices", BT)
 active = [d for d in listing["devices"] if d["name"].endswith(RUN) and not d["revoked_at"]] if code == 200 else []
@@ -350,5 +398,138 @@ check("and that token stops at once", code == 401, (code, body))
 if bob_key is not None:
     code, _, body = refresh(bob["refresh_token"], bob_key)
     check("a removed device cannot refresh either", code == 401, (code, body))
+
+# --- a second factor, and the device-code sign-in
+def totp(secret, step):
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    h = hmac.new(key, struct.pack(">Q", step), "sha1").digest()
+    o = h[19] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10**6)
+
+def authorize_with(browser, mfa_code=None):
+    body = {"code_challenge": challenge_of("m" * 50), "redirect_uri": REDIRECT, "state": "s"}
+    if mfa_code is not None:
+        body["mfa_code"] = mfa_code
+    return browser.call("POST", f"{API}/auth/authorize", body)
+
+def set_policy(value):
+    code, body = owner_b.call("PUT", "/api/settings/auth.mfa.policy", {"value": value})
+    check(f"the organization's second-factor policy is {value}", code in (200, 204), (code, body))
+
+code, status = owner_b.call("GET", "/api/auth/mfa/status")
+check("no second factor to begin with, and none asked for", code == 200 and not status["enrolled"] and status["needs"] == "nothing", (code, status))
+code, body = authorize_with(owner_b)
+check("so the app connects without a code", code == 200, (code, body))
+code, body = Browser().call("GET", "/api/auth/mfa/status")
+check("the factor's endpoints need a signed-in person", code in (401, 403), (code, body))
+
+set_policy("required")
+code, status = owner_b.call("GET", "/api/auth/mfa/status")
+check("a required policy asks them to set one up", status["needs"] == "enroll", status)
+code, body = authorize_with(owner_b)
+check("the app is no way around it: no login code without a factor", code == 403 and body["error"]["mfa"] == "enroll", (code, body))
+
+code, enrolled = owner_b.call("POST", "/api/auth/mfa/enroll", {"account": "owner"})
+check("setting up gives a secret and an authenticator link", code == 200 and enrolled["uri"].startswith("otpauth://totp/") and enrolled["secret"] in enrolled["uri"], (code, enrolled))
+code, body = authorize_with(owner_b)
+check("an unfinished setup protects nothing yet", code == 403 and body["error"]["mfa"] == "enroll", (code, body))
+code, body = owner_b.call("POST", "/api/auth/mfa/confirm", {"code": "12345"})
+check("a code that is not six digits does not finish the setup", code == 422, (code, body))
+now_step = int(time.time() // 30)
+code, done = owner_b.call("POST", "/api/auth/mfa/confirm", {"code": totp(enrolled["secret"], now_step)})
+recovery = done.get("recovery_codes", []) if code == 200 else []
+check("the first right code turns it on and shows ten recovery codes once", code == 200 and len(recovery) == 10 and len(set(recovery)) == 10, (code, done))
+code, body = owner_b.call("POST", "/api/auth/mfa/enroll", {})
+check("a second setup while one is on is refused", code == 422, (code, body))
+code, status = owner_b.call("GET", "/api/auth/mfa/status")
+check("the status says so", status["enrolled"] and status["needs"] == "code" and status["recovery_codes_left"] == 10 and "secret" not in json.dumps(status), status)
+
+code, body = authorize_with(owner_b)
+check("now the app's login asks for the code", code == 403 and body["error"]["mfa"] == "code", (code, body))
+code, body = authorize_with(owner_b, "000000" if totp(enrolled["secret"], now_step) != "000000" else "000001")
+check("a wrong code is refused", code == 403 and body["error"]["mfa"] == "code" and "not right" in body["error"]["message"], (code, body))
+good = totp(enrolled["secret"], now_step + 1)
+code, body = authorize_with(owner_b, good)
+check("the right code gives the login code", code == 200 and "code=" in body["redirect"], (code, body))
+code, body = authorize_with(owner_b, good)
+check("a code works once, even inside its time", code == 403, (code, body))
+code, body = authorize_with(owner_b, totp(enrolled["secret"], now_step - 5))
+check("an old code is refused", code == 403, (code, body))
+code, body = authorize_with(owner_b, recovery[0])
+check("a recovery code works instead", code == 200, (code, body))
+code, body = authorize_with(owner_b, recovery[0])
+check("once", code == 403, (code, body))
+code, body = authorize_with(owner_b, recovery[1].upper().replace("-", " "))
+check("a recovery code is read without case or dash", code == 200, (code, body))
+code, status = owner_b.call("GET", "/api/auth/mfa/status")
+check("two are spent", status["recovery_codes_left"] == 8, status)
+
+code, body = owner_b.call("POST", "/api/auth/mfa/remove", {"code": recovery[2]})
+check("a required factor cannot be removed", code == 403, (code, body))
+code, status = owner_b.call("GET", "/api/auth/mfa/status")
+check("and the refused attempt spent nothing", status["enrolled"] and status["recovery_codes_left"] == 8, status)
+set_policy("optional")
+
+# the device code: an app with no browser shows a short code
+code, _, started = nx("POST", "/auth/device", body={"name": f"kiosk {RUN}", "platform": "linux"})
+check("an app asks for a device code, no sign-in needed", code == 200 and started["device_code"] and len(started["user_code"]) == 9 and started["interval"] >= 1 and started["verification_path"] == "/web/nexus/device", (code, started))
+code, _, body = nx("POST", "/auth/device", body={"name": "", "platform": "linux"})
+check("a nameless app is refused", code == 400, (code, body))
+pub, _ = public_key()
+poll = lambda dc: nx("POST", "/auth/token", body={"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": dc, "device": {"name": "kiosk", "platform": "linux", "app_version": "0.1", "public_key": pub}})
+code, _, body = poll(started["device_code"])
+check("until the person decides, the answer is `authorization_pending`", code == 400 and body["error"]["reason"] == "authorization_pending", (code, body))
+code, _, body = poll(started["device_code"])
+check("polling faster than the interval is told to slow down", code == 400 and body["error"]["reason"] == "slow_down", (code, body))
+code, _, body = poll("aec_" + "0" * 64)
+check("an unknown device code has run out", code == 400 and body["error"]["reason"] == "expired_token", (code, body))
+
+code, body = Browser().call("GET", f"{API}/auth/device/request?user_code={started['user_code']}")
+check("looking at a request needs a signed-in person", code in (401, 403), (code, body))
+code, seen = owner_b.call("GET", f"{API}/auth/device/request?user_code={started['user_code'].lower().replace('-', '')}")
+check("the person sees which app asks and from where, typing the code any way", code == 200 and seen["name"] == f"kiosk {RUN}" and seen["platform"] == "linux" and seen["ip"], (code, seen))
+code, body = owner_b.call("GET", f"{API}/auth/device/request?user_code=BBBB-BBBB")
+check("a code nobody asked for is not found", code == 404, (code, body))
+code, body = owner_b.call("POST", f"{API}/auth/device/decision", {"user_code": started["user_code"], "approve": True})
+check("approving needs their second factor too", code == 403 and body["error"]["mfa"] == "code", (code, body))
+code, body = owner_b.call("POST", f"{API}/auth/device/decision", {"user_code": started["user_code"], "approve": True, "mfa_code": recovery[3]})
+check("with it they approve", code == 200, (code, body))
+time.sleep(5.2)
+code, _, tokens = poll(started["device_code"])
+check("the app's next poll signs it in", code == 200 and tokens["access_token"].startswith("aen_"), (code, tokens))
+code, _, body = nx("GET", "/catalog", tokens["access_token"])
+check("and the tokens work", code == 200, (code, body))
+time.sleep(5.2)
+code, _, body = poll(started["device_code"])
+check("a device code signs in once", code == 400 and body["error"]["reason"] == "expired_token", (code, body))
+code, body = owner_b.call("POST", f"{API}/auth/device/decision", {"user_code": started["user_code"], "approve": True, "mfa_code": recovery[4]})
+check("and cannot be approved again", code == 404, (code, body))
+
+code, _, other = nx("POST", "/auth/device", body={"name": f"stranger {RUN}", "platform": "linux"})
+code, body = owner_b.call("POST", f"{API}/auth/device/decision", {"user_code": other["user_code"], "approve": False})
+check("a refusal needs no factor", code == 200, (code, body))
+time.sleep(5.2)
+code, _, body = poll(other["device_code"])
+check("the refused app is told so", code == 403 and body["error"]["reason"] == "access_denied", (code, body))
+
+bob_b = sign_in(USER2, PASSWORD2)
+code, _, third = nx("POST", "/auth/device", body={"name": f"bob's {RUN}", "platform": "linux"})
+code, body = bob_b.call("POST", f"{API}/auth/device/decision", {"user_code": third["user_code"], "approve": True})
+check("a person without a factor, where none is required, approves with no code", code == 200, (code, body))
+time.sleep(5.2)
+code, _, bobs = poll(third["device_code"])
+code2, _, body = nx("GET", "/devices", bobs.get("access_token"))
+check("and the app is signed in as them, not as anyone else", code == 200 and code2 == 200 and body["current"] == bobs["device_id"] and all(d["id"] != tokens["device_id"] for d in body["devices"]), (code, code2, body))
+
+# a factor is removed with a code, and the policy is put back
+code, body = owner_b.call("POST", "/api/auth/mfa/remove", {"code": "000000" if totp(enrolled["secret"], now_step) != "000000" else "000001"})
+check("removing it needs a right code", code == 403, (code, body))
+code, body = owner_b.call("POST", "/api/auth/mfa/remove", {"code": recovery[5]})
+check("a recovery code will do", code == 200, (code, body))
+code, status = owner_b.call("GET", "/api/auth/mfa/status")
+check("it is gone, with its recovery codes", not status["enrolled"] and status["recovery_codes_left"] == 0 and status["needs"] == "nothing", status)
+code, body = authorize_with(owner_b)
+check("and the app connects without a code again", code == 200, (code, body))
+
 
 finish()

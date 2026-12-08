@@ -200,6 +200,15 @@ async fn ask(
     Ok(value)
 }
 
+/// Serve the rest of this request in one key of `spec` (`<plugin>.<scope>`): the kernel's questions about the scope are
+/// answered from `key` without asking the provider, and `context::get().company` shows `visited`. The rule cache is
+/// shared by the plugins the request calls, so they are all in that key too.
+pub fn enter_scope(cache: &crate::access::RuleCache, spec: &str, key: &str, visited: JsonValue) {
+    cache.set(&format!("scope.{spec}.current"), JsonValue::String(key.to_string()));
+    cache.set(&format!("scope.{spec}.allowed"), serde_json::json!([key]));
+    cache.set("scope.visited", visited);
+}
+
 /// What the plugin that provides `scope` (`<plugin>.<name>`) answers for the caller: `allowed` or `current`.
 async fn scope_answer(ctx: &PluginHostContext, scope: &str, what: &str) -> Result<JsonValue, HostError> {
     let (plugin, name) = scope
@@ -222,34 +231,6 @@ pub async fn default_scope(ctx: &PluginHostContext, scope: &str) -> Result<Optio
     Ok(match scope_answer(ctx, scope, "default").await? {
         JsonValue::String(key) if !key.is_empty() => Some(key),
         _ => None,
-    })
-}
-
-/// The condition keeping a scoped model's records to the scopes the caller may see: those made in one of their
-/// scopes, or made before the model was scoped (unmarked). Empty for a model that is not scoped, or a caller the
-/// rules do not hold, and when the provider has no list to give (it is not set up).
-async fn scope_condition(
-    ctx: &PluginHostContext,
-    grant: &ModelGrant,
-    prefix: &str,
-) -> Result<Scope, HostError> {
-    let open = Scope { sql: String::new(), binds: Vec::new() };
-    let Some(scope) = grant.schema.as_ref().and_then(|schema| schema.scope.as_deref()) else {
-        return Ok(open);
-    };
-    // Records from before the model was scoped are claimed once (the column exists from here on).
-    super::db::ensure_scope_column(ctx, &grant.table, scope).await?;
-    if exempt(ctx).await? {
-        return Ok(open);
-    }
-    let allowed = scope_answer(ctx, scope, "allowed").await?;
-    if !allowed.is_array() {
-        return Ok(open);
-    }
-    let name = format!("{prefix}sc");
-    Ok(Scope {
-        sql: format!("(`{SCOPE_COLUMN}` IS NONE OR `{SCOPE_COLUMN}` IN ${name})"),
-        binds: vec![(name, allowed)],
     })
 }
 
@@ -348,15 +329,48 @@ pub async fn scope(
             Scope { sql, binds }
         }
     };
-    let provided = scope_condition(ctx, grant, prefix).await?;
-    Ok(Some(match (rules.sql.is_empty(), provided.sql.is_empty()) {
-        (_, true) => rules,
-        (true, false) => provided,
-        (false, false) => Scope {
-            sql: format!("({}) AND ({})", rules.sql, provided.sql),
-            binds: rules.binds.into_iter().chain(provided.binds).collect(),
-        },
-    }))
+    // A model kept per company lives in the company's own database: nothing more to filter.
+    owned_scope(ctx, grant, op, prefix, rules).await
+}
+
+/// For a model kept per person (`[data] isolation = "user"`), `rules` narrowed to the caller's own records. Someone not
+/// signed in has none. The kernel's own jobs, and readers holding one of the model's `see_all_roles`, are not narrowed.
+async fn owned_scope(
+    ctx: &PluginHostContext,
+    grant: &ModelGrant,
+    op: Operation,
+    prefix: &str,
+    mut rules: Scope,
+) -> Result<Option<Scope>, HostError> {
+    // Records every organization shares are written only by the kernel's own calls.
+    if grant.schema.as_ref().is_some_and(|schema| schema.shared) && op != Operation::Read && !exempt(ctx).await? {
+        return Ok(None);
+    }
+    let Some(schema) = grant.schema.as_ref().filter(|schema| schema.owned) else {
+        return Ok(Some(rules));
+    };
+    if exempt(ctx).await? {
+        return Ok(Some(rules));
+    }
+    if op == Operation::Read && !schema.owner_readers.is_empty() {
+        let owner = grant.rule_owner(&ctx.plugin_name);
+        let held = held_for(ctx, grant).await?;
+        if schema
+            .owner_readers
+            .iter()
+            .any(|role| held.contains(&crate::data_model::rules::qualify(owner, role)))
+        {
+            return Ok(Some(rules));
+        }
+    }
+    let crate::access::audit::Actor::User(user) = &ctx.audit.actor else {
+        return Ok(None);
+    };
+    let bind = format!("{prefix}_owner");
+    let own = format!("{} = ${bind}", crate::data_model::OWNER_COLUMN);
+    rules.sql = if rules.sql.is_empty() { own } else { format!("({}) AND {own}", rules.sql) };
+    rules.binds.push((bind, JsonValue::String(user.clone())));
+    Ok(Some(rules))
 }
 
 /// What the workflow of `grant`'s model allows the caller to do when a write sets the workflow

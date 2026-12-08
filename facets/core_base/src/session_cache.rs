@@ -9,7 +9,7 @@ use aether_orm::{
     AuthUser, CreatedSession, SessionError, SessionUserRow, ValidSession, find_session_by_token,
     hash_token, revoke_session_by_token, revoke_sessions_for_user, set_session_org,
 };
-use surrealdb::{Surreal, engine::remote::ws::Client, types::RecordId};
+use surrealdb::{Surreal, engine::any::Any as Client, types::RecordId};
 
 use crate::cache::Cache;
 
@@ -40,6 +40,7 @@ pub fn warm_created(cache: &Cache, created: &CreatedSession, user: &AuthUser) {
             is_active: user.is_active,
         },
         expires_unix: created.record.expires_unix,
+        mfa_at_unix: created.record.mfa_at_unix,
     };
     put_valid(cache, &created.record.token_hash, &session);
 }

@@ -95,8 +95,20 @@
 	let email = $state('');
 	/** Companies the invited person is given access to (when the organization uses companies). */
 	let companyIds = $state<string[]>([]);
+	/** Whether the admin has picked companies by hand; until then the choice follows the company they work in. */
+	let companiesPicked = $state(false);
 	const inviteExtra = $derived(companyIds.length ? { companies: companyIds } : undefined);
+	/** Inviting from inside a company (not the default one) gives access to that company unless the admin picks otherwise. */
+	function startingCompanies(): string[] {
+		const current = companyStore.current;
+		return current && !current.is_default ? [current.id] : [];
+	}
+	$effect(() => {
+		const start = startingCompanies();
+		if (!companiesPicked) companyIds = start;
+	});
 	function toggleCompany(id: string, on: boolean) {
+		companiesPicked = true;
 		companyIds = on ? [...companyIds, id] : companyIds.filter((value) => value !== id);
 	}
 	let query = $state(textParam(page.url.searchParams, 'q'));
@@ -248,7 +260,8 @@
 				}
 				username = '';
 				email = '';
-				companyIds = [];
+				companiesPicked = false;
+				companyIds = startingCompanies();
 			} else {
 				await addExisting.mutateAsync({ login: login.trim(), extra: inviteExtra });
 				login = '';

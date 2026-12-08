@@ -8,7 +8,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use surrealdb::{
     Notification, Surreal,
-    engine::remote::ws::Client,
+    engine::any::Any as Client,
     types::{Action, SurrealValue},
 };
 
@@ -72,30 +72,24 @@ pub fn node_id() -> &'static str {
 
 /// Record a signal in the core database (best-effort; never fails the caller).
 pub async fn emit(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    core: &crate::databases::Db,
     kind: SignalKind,
     plugin: Option<&str>,
     version: Option<&str>,
     org: Option<&str>,
 ) {
-    if let Err(error) = emit_inner(db, namespace, core_database, kind, plugin, version, org).await {
+    if let Err(error) = emit_inner(core, kind, plugin, version, org).await {
         log::warn!("mantle signal emit ({}): {error}", kind.as_str());
     }
 }
 
 async fn emit_inner(
-    db: &Surreal<Client>,
-    namespace: &str,
-    core_database: &str,
+    db: &crate::databases::Db,
     kind: SignalKind,
     plugin: Option<&str>,
     version: Option<&str>,
     org: Option<&str>,
 ) -> Result<(), surrealdb::Error> {
-    db.use_ns(namespace).await?;
-    db.use_db(core_database).await?;
     db.query(
         "CREATE mantle_signals SET \
             kind = $kind, \
@@ -270,7 +264,7 @@ pub fn spawn_listener(databases: crate::databases::Databases, cache: Cache) -> t
 }
 
 async fn run_live_session(databases: &crate::databases::Databases, cache: &Cache) -> Result<(), surrealdb::Error> {
-    let core = databases.core().await?;
+    let core = databases.platform().await?;
     // Catch anything written while we were offline or between reconnects.
     match drain(core.as_ref(), cache).await {
         Ok(0) => {}
@@ -369,7 +363,7 @@ pub fn spawn_role_watcher(
 async fn org_names(
     databases: &crate::databases::Databases,
 ) -> Result<std::collections::HashSet<String>, surrealdb::Error> {
-    let core = databases.core().await?;
+    let core = databases.platform().await?;
     let mut response = core.query("SELECT VALUE db_name FROM org_databases;").await?.check()?;
     let names: Vec<String> = response.take(0)?;
     Ok(names.into_iter().collect())
@@ -431,7 +425,7 @@ async fn watch_core_table_once(
     cache: &Cache,
     table: &'static str,
 ) -> Result<(), surrealdb::Error> {
-    let core = databases.core().await?;
+    let core = databases.platform().await?;
     let mut stream = core.select(table).live().await?;
     bust_all_orgs(databases, cache, table).await;
     while let Some(item) = stream.next().await {

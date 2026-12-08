@@ -111,6 +111,8 @@ pub fn filter_sql(table: Table) -> String {
 
 #[derive(Debug, Deserialize)]
 struct ListQuery {
+    /// A company's key: show that company's own audit trail instead of the organization's.
+    company: Option<String>,
     table: Option<String>,
     limit: Option<i64>,
     offset: Option<i64>,
@@ -200,6 +202,10 @@ async fn list(
         Ok(org) => org,
         Err(response) => return response,
     };
+    let org = match company_of(&state, &db, query.company.as_deref(), org).await {
+        Ok(org) => org,
+        Err(response) => return response,
+    };
     let Some(table) = Table::parse(query.table.as_deref().unwrap_or("data_access")) else {
         return failure(StatusCode::BAD_REQUEST, "`table` must be data_access, plugin_calls or page_visits");
     };
@@ -251,10 +257,38 @@ async fn list(
     .into_response()
 }
 
+/// The database to show: the company's when one is named (its own audit trail and chains), else `org`.
+async fn company_of(
+    state: &AppState,
+    db: &str,
+    company: Option<&str>,
+    org: aether_core::state::Db,
+) -> Result<aether_core::state::Db, Response> {
+    let Some(key) = company.map(str::trim).filter(|key| !key.is_empty()) else {
+        return Ok(org);
+    };
+    aether_core::company_db::validate_key(key).map_err(|error| failure(StatusCode::BAD_REQUEST, &error.to_string()))?;
+    state.databases().company(db, key).await.map_err(|error| database_error("company", error))
+}
+
+#[derive(Debug, Deserialize)]
+struct CompanyQuery {
+    company: Option<String>,
+}
+
 /// The chain heads and the latest verification. Either may be missing in an organization the
 /// sealer has not reached yet.
-async fn chain(State(state): State<AppState>, headers: HeaderMap, Path(db): Path<String>) -> Response {
+async fn chain(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(db): Path<String>,
+    Query(query): Query<CompanyQuery>,
+) -> Response {
     let org = match guard(&state, &headers, &db).await {
+        Ok(org) => org,
+        Err(response) => return response,
+    };
+    let org = match company_of(&state, &db, query.company.as_deref(), org).await {
         Ok(org) => org,
         Err(response) => return response,
     };
@@ -274,8 +308,17 @@ async fn chain(State(state): State<AppState>, headers: HeaderMap, Path(db): Path
     Json(json!({ "heads": heads, "last_verification": last })).into_response()
 }
 
-async fn verify(State(state): State<AppState>, headers: HeaderMap, Path(db): Path<String>) -> Response {
+async fn verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(db): Path<String>,
+    Query(query): Query<CompanyQuery>,
+) -> Response {
     let org = match guard(&state, &headers, &db).await {
+        Ok(org) => org,
+        Err(response) => return response,
+    };
+    let org = match company_of(&state, &db, query.company.as_deref(), org).await {
         Ok(org) => org,
         Err(response) => return response,
     };

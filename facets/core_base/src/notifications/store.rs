@@ -1,7 +1,7 @@
 //! The `notifications` and `notification_reads` tables of one organization database.
 
 use serde_json::Value;
-use surrealdb::{Surreal, engine::remote::ws::Client, types::SurrealValue};
+use surrealdb::{Surreal, engine::any::Any as Client, types::SurrealValue};
 
 use super::model::{Audience, Level, NewNotification, Notification, Viewer};
 

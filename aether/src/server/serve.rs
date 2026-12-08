@@ -6,7 +6,7 @@ use axum::Router;
 use std::error::Error;
 use std::net::UdpSocket;
 use surrealdb::Surreal;
-use surrealdb::engine::remote::ws::Client as SurrealClient;
+use surrealdb::engine::any::Any as SurrealClient;
 
 mod error {
     use axum::Json;
@@ -63,21 +63,12 @@ pub async fn run_server(
     dev_watch: bool,
     config_path: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn Error + Send + Sync + '_>> {
-    let namespace = config
-        .database
-        .as_ref()
-        .map(|d| d.namespace.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "aether".into());
-
     let server_config = config.server.clone();
     let docs_mount = config.docs.enabled.then(|| config.docs.mount_path()).flatten();
 
     let state = match AppState::new(
         db_conn.clone(),
         config.clone(),
-        namespace,
-        "core",
         config_path,
     )
     .await
@@ -159,7 +150,7 @@ pub async fn run_server(
     // Background jobs. The scheduler runs here unless it was turned off or a standalone one
     // is running; either way this server finds a standalone one (to wake it) through the database.
     let discovery = aether_core::scheduler::control::spawn_discovery(&state);
-    let dev_reload = dev_watch.then(|| super::dev_watch::spawn(state.clone(), state.namespace.clone()));
+    let dev_reload = dev_watch.then(|| super::dev_watch::spawn(state.clone()));
     let (scheduler_stop, scheduler_stopping) = tokio::sync::watch::channel(false);
     let scheduler_task = if scheduling && state.config.scheduler.embedded {
         let settings = state.config.scheduler.clone();
@@ -184,8 +175,6 @@ pub async fn run_server(
 
     let setup = super::setup::SetupContext::new(
         db_conn,
-        state.namespace.clone(),
-        "core".into(),
         (*state.config).clone(),
         state.config_path.clone(),
         state.clone(),
@@ -206,6 +195,7 @@ pub async fn run_server(
     let development_for_warnings = state.config.configuration.as_ref().is_some_and(|core| core.is_development_mode);
     let app = app
         .fallback(aether_core::error_pages::not_found)
+        .layer(axum::middleware::map_response(aether_core::access::identity::mark_mfa_refusal))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_UPLOAD_BODY))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
