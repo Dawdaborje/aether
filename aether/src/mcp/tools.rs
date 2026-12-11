@@ -625,6 +625,18 @@ mod tests {
         assert!(e.starts_with("INVALID"), "{e}");
     }
 
+    /// `tests/fixtures/extension_plugins`: `notes_base` owns an extensible model; `notes_plus` extends it
+    /// (`note_extra`) and inherits it (`task`). Each folder loads on its own; whether the owner exists is
+    /// checked when the two are installed together.
+    #[tokio::test]
+    async fn the_extension_fixture_plugins_are_valid() {
+        for name in ["notes_base", "notes_plus"] {
+            let path = format!("{}/../tests/fixtures/extension_plugins/{name}", env!("CARGO_MANIFEST_DIR"));
+            let verdict = validate_plugin(&path).await.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(verdict.starts_with("VALID"), "{name}: {verdict}");
+        }
+    }
+
     #[test]
     fn prompts_name_the_tools() {
         let p = build_plugin_prompt("track expenses", None);
