@@ -13,7 +13,7 @@ pub enum MigrateTarget {
 }
 
 #[derive(Parser, Debug, Clone)]
-#[command(name = "aether", about = "Aether kernel CLI")]
+#[command(name = "aether", version, about = "Aether kernel CLI")]
 pub struct Args {
     #[arg(short, long)]
     pub verbose: bool,

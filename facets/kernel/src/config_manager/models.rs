@@ -891,6 +891,7 @@ mod logging_tests {
             dir: "/var/log/aether".into(),
             filename: "kernel.log".into(),
             stdout: true,
+            db_filename: None,
         };
         assert_eq!(
             logging.file_path(Path::new("/srv/aether")).unwrap(),

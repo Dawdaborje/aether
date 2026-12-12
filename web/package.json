@@ -59,6 +59,7 @@
 	},
 	"dependencies": {
 		"@carbon/charts-svelte": "1.22.18",
+		"@tanstack/charts": "1.5.0",
 		"@tanstack/svelte-query": "^6.4.7",
 		"d3-geo": "^3.1.2",
 		"d3-hierarchy": "^3.1.3",

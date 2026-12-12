@@ -106,3 +106,35 @@ export function arcPath(
 export function clip(label: string, max: number): string {
 	return label.length <= max ? label : `${label.slice(0, Math.max(1, max - 1))}…`;
 }
+
+/** A card's guide line over its first series: its average, its median, or the straight line that fits it best. */
+export function guideFor(card: {
+	guide?: 'average' | 'median' | 'trend' | null;
+	series: { values: number[] }[];
+}): { from: number; to: number; label: string } | null {
+	const values = card.series[0]?.values ?? [];
+	if (!card.guide || values.length < 2) return null;
+	if (card.guide === 'average') {
+		const mean = values.reduce((a, b) => a + b, 0) / values.length;
+		return { from: mean, to: mean, label: `Average ${formatValue(mean, 'compact')}` };
+	}
+	if (card.guide === 'median') {
+		const sorted = [...values].sort((a, b) => a - b);
+		const mid = sorted.length >> 1;
+		const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+		return { from: median, to: median, label: `Median ${formatValue(median, 'compact')}` };
+	}
+	// Least squares through (index, value).
+	const n = values.length;
+	const meanX = (n - 1) / 2;
+	const meanY = values.reduce((a, b) => a + b, 0) / n;
+	let num = 0;
+	let den = 0;
+	values.forEach((v, i) => {
+		num += (i - meanX) * (v - meanY);
+		den += (i - meanX) ** 2;
+	});
+	const slope = den ? num / den : 0;
+	const at = (i: number) => meanY + slope * (i - meanX);
+	return { from: at(0), to: at(n - 1), label: 'Trend' };
+}

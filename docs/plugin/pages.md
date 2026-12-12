@@ -26,6 +26,7 @@ shell (SvelteKit-style children), use `wrap` on `<page>`.
 | `menu_group="Employee"` | Collapsible sidebar section (collapsible). |
 | `menu_group_icon="users"` | Lucide icon for that section (otherwise the first page icon, or a folder). |
 | `menu_description="Leads not yet contacted"` | A line under the menu entry where the layout has room for it (the `mega` navigation of some themes). At most 200 characters. |
+| `menu_app="hr_reports"` | List this page in that app's sidebar instead of its own plugin's. `menu_group` is the section it sits under. While that app is not installed the page stays in its own plugin's sidebar. |
 | `menu_badge="open_leads"` | A count beside the menu entry: the web app calls this function (`fn` of this plugin, or `plugin.fn`) for the person looking, through the ordinary call API, every minute and after each navigation. A positive number (`99+` above 99), a list (its length), `{ "count": n }` or short text shows; zero, `null` or a failure shows nothing. |
 | `icon` / `sort` | Lucide icon id drawn on the sidebar link, and order among menu entries. Lowercase letters, digits and `-` (for example `calendar-days`). |
 | `roles="hr_user,hr_manager"` | Who may open the page and see it in menus (OR). Short names become `<plugin>.name`. Omit = any member who holds a role (of the plugin, when it offers roles). `roles="member"` = any signed-in member, even one with no role: use it for pages meant for customers. `org_admin` always passes. |
@@ -532,6 +533,8 @@ A board is `{ title?, description?, refresh_secs?, filters: [], items: [] }`.
   `meter` `bullet` `boxplot` `histogram` `lollipop` `wordcloud` `alluvial` `combo`, and d3 for `funnel`. A card may
   set `renderer: "carbon"` (or `"layerchart"`) to draw `bar`, `stacked_bar`, `line`, `area`, `pie`, `donut`,
   `scatter`, `bubble`, `heatmap`, `treemap` or `sankey` (as alluvial) with the other library; other kinds ignore it.
+  `renderer: "tanstack"` draws `bar`, `stacked_bar`, `row`, `line`, `area`, `pie`, `donut`, `scatter` or `bubble`
+  with TanStack Charts, loaded only on pages that ask for it.
   Carbon loads only on pages that show a Carbon chart. Every kind shows "No data for this selection" when its
   values are empty or all zero, and drills with the same `segment` whichever library draws it.
 
