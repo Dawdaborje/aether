@@ -160,6 +160,10 @@ struct MenuPageRow {
     /// `menu_badge="<function>"` on the page: the web app calls it for a count beside the entry.
     #[serde(default)]
     menu_badge: Option<String>,
+    /// `menu_app="<plugin>"` on the page: list the entry in that app's sidebar instead of its own
+    /// plugin's (a shared app such as HR Reports). Ignored while that app is not installed.
+    #[serde(default)]
+    menu_app: Option<String>,
     /// `menu_description="…"` on the page: a line under the entry (the `mega` nav variant).
     #[serde(default)]
     menu_description: Option<String>,
@@ -308,6 +312,7 @@ async fn launcher_catalog(
                  required_roles, component_tree.menu_when AS menu_when, \
                  component_tree.menu_badge AS menu_badge, \
                  component_tree.menu_description AS menu_description, \
+                 component_tree.menu_app AS menu_app, \
                  plugin.name AS plugin_name, plugin.version AS plugin_version, \
                  plugin.workspace AS workspace \
                  FROM plugin_ui_pages \
@@ -725,8 +730,16 @@ async fn list_apps(
                     continue;
                 }
             }
+            let host = row
+                .menu_app
+                .as_deref()
+                .and_then(|name| catalog.apps.iter().find(|app| app.name == name));
+            let key = match host {
+                Some(app) => (app.name.clone(), app.version.clone()),
+                None => (row.plugin_name.clone(), row.plugin_version.clone()),
+            };
             grouped
-                .entry((row.plugin_name.clone(), row.plugin_version.clone()))
+                .entry(key)
                 .or_default()
                 .push(row);
         }
@@ -1125,6 +1138,7 @@ mod tests {
             required_roles: None,
             menu_when: None,
             menu_badge: None,
+            menu_app: None,
             menu_description: None,
             plugin_name: "hr".into(),
             plugin_version: "0.1.0".into(),

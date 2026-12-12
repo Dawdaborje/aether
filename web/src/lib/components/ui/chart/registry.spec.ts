@@ -14,6 +14,10 @@ describe('rendererFor', () => {
 		expect(rendererFor('map', 'carbon')).toBe('layerchart');
 		expect(rendererFor('funnel', 'carbon')).toBe('d3');
 		expect(rendererFor('radar', 'layerchart')).toBe('carbon');
+		expect(rendererFor('bar', 'tanstack')).toBe('tanstack');
+		expect(rendererFor('row', 'tanstack')).toBe('tanstack');
+		expect(rendererFor('row', 'carbon')).toBe('layerchart');
+		expect(rendererFor('treemap', 'tanstack')).toBe('layerchart');
 	});
 
 	it('returns null for unknown kinds', () => {

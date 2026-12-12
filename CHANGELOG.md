@@ -5,6 +5,24 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Added
+
+- A page's `menu_app="<plugin>"` lists it in that app's sidebar instead of its own plugin's.
+- A `<modal hidden="true">` has no button of its own, and a form in a modal with only `edit_source` shows the clicked
+  row read-only.
+- TanStack Charts as a chart library: a card with `renderer: "tanstack"` draws `bar`, `stacked_bar`, `row`, `line`,
+  `area`, `pie`, `donut`, `scatter` and `bubble` with it.
+- The chart builder has a "Chart library" choice for the kinds more than one library can draw.
+- `aether --version` and `-V`.
+
+### Fixed
+
+- List views no longer flash record ids before the linked records' names.
+- A catalog change drops the cached apps list, and an install seen by the live query tells open browsers.
+- Markdown tables in form fields use the full width.
+
 ## [0.3.1] - 2026-12-12
 
 ### Fixed

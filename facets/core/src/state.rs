@@ -213,7 +213,11 @@ impl AppState {
         // CLI `--load-plugins` / `--upgrade-plugin` write signals; LIVE SELECT applies them.
         let _ = crate::plugin_manager::mantle_signals::spawn_listener(state.databases().clone(), state.cache.clone());
         // Role, role-holder and installed-plugin writes bust the role caches, whoever makes them.
-        let _ = crate::plugin_manager::mantle_signals::spawn_role_watcher(state.databases().clone(), state.cache.clone());
+        let _ = crate::plugin_manager::mantle_signals::spawn_role_watcher(
+            state.databases().clone(),
+            state.cache.clone(),
+            state.notifications.clone(),
+        );
         Ok(state)
     }
 

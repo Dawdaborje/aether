@@ -241,7 +241,7 @@ export default defineConfig({
 										'Draw icons with <AppIcon name="…" /> from $lib/icons; add new icons to src/lib/icons/registry.ts.'
 								},
 								{
-									group: ['layerchart', 'layerchart/**', '@carbon/charts*', 'd3-*'],
+									group: ['layerchart', 'layerchart/**', '@carbon/charts*', '@tanstack/charts*', 'd3-*'],
 									message:
 										'Draw charts with <ChartView card={…} /> from $lib/components/ui/chart; add new kinds to its registry.'
 								}

@@ -169,6 +169,9 @@ export function activeInstalledApp(
 	plugin?: string | null
 ): AppTileData | null {
 	if (!apps?.length) return null;
+	// A page listed in another app's sidebar (`menu_app`) belongs to that app, not to its own plugin's.
+	const listing = apps.filter((app) => app.menus?.some((item) => navHref(item.href) === pathname));
+	if (listing[0] && !listing.some((app) => app.plugin === plugin)) return listing[0];
 	if (plugin) {
 		const byPlugin = apps.find((app) => app.plugin === plugin);
 		// Prefer the page's own tile when it still exposes menus (or owns the path).

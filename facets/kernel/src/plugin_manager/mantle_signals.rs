@@ -13,6 +13,7 @@ use surrealdb::{
 };
 
 use crate::cache::Cache;
+use crate::notifications::{HubMessage, NotificationHub, UiEvent};
 use crate::plugin_manager::{installed, surface};
 
 /// Backoff when the live query drops (reconnect).
@@ -299,6 +300,22 @@ async fn run_live_session(databases: &crate::databases::Databases, cache: &Cache
 /// How often the organizations are rescanned for new or removed ones.
 const ORG_SCAN: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long `installed_plugins` has to be quiet before browsers are told: an install writes one row per plugin.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Tell the organization's open browsers, with the transient event `kernel` / `plugins.changed`, to read the
+/// apps list and theme again.
+pub fn announce_plugins_changed(hub: &NotificationHub, org: &str) {
+    hub.publish(
+        org,
+        HubMessage::Event(std::sync::Arc::new(UiEvent {
+            plugin: "kernel".into(),
+            event: "plugins.changed".into(),
+            payload: serde_json::json!({}),
+        })),
+    );
+}
+
 /// The tables of an organization whose rows feed the role and permission caches, and what a
 /// write to each makes stale.
 const WATCHED: [&str; 3] = ["roles", "org_user_roles", "installed_plugins"];
@@ -312,11 +329,13 @@ const WATCHED_CORE: [&str; 2] = ["plugins", "plugin_workspaces"];
 ///
 /// For every organization, a `LIVE SELECT` on [`WATCHED`] busts the matching Mantle entries on any
 /// write, whoever made it: this process, another node, the CLI or a hand-run query. The code paths
-/// that invalidate directly stay as they are (they are instant); this catches the rest.
+/// that invalidate directly stay as they are (they are instant); this catches the rest. A change to
+/// `installed_plugins` also tells open browsers, so an install made outside this server shows without a refresh.
 /// Organizations that appear later are picked up at the next scan, and a dropped stream reconnects.
 pub fn spawn_role_watcher(
     databases: crate::databases::Databases,
     cache: Cache,
+    hub: NotificationHub,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut watching: std::collections::HashMap<String, Vec<tokio::task::JoinHandle<()>>> =
@@ -345,6 +364,7 @@ pub fn spawn_role_watcher(
                                     tokio::spawn(watch_table(
                                         databases.clone(),
                                         cache.clone(),
+                                        hub.clone(),
                                         org.clone(),
                                         table,
                                     ))
@@ -372,11 +392,12 @@ async fn org_names(
 async fn watch_table(
     databases: crate::databases::Databases,
     cache: Cache,
+    hub: NotificationHub,
     org: String,
     table: &'static str,
 ) {
     loop {
-        if let Err(error) = watch_table_once(&databases, &cache, &org, table).await {
+        if let Err(error) = watch_table_once(&databases, &cache, &hub, &org, table).await {
             log::debug!("mantle role watcher {org}.{table}: {error}");
         }
         tokio::time::sleep(RECONNECT_WAIT).await;
@@ -386,6 +407,7 @@ async fn watch_table(
 async fn watch_table_once(
     databases: &crate::databases::Databases,
     cache: &Cache,
+    hub: &NotificationHub,
     org: &str,
     table: &'static str,
 ) -> Result<(), surrealdb::Error> {
@@ -403,6 +425,11 @@ async fn watch_table_once(
         };
         let _ = note.action;
         bust_for_table(cache, org, table);
+        if table == "installed_plugins" {
+            while let Ok(Some(_)) = tokio::time::timeout(SETTLE, stream.next()).await {}
+            bust_for_table(cache, org, table);
+            announce_plugins_changed(hub, org);
+        }
     }
     Ok(())
 }
@@ -445,12 +472,19 @@ async fn bust_all_orgs(databases: &crate::databases::Databases, cache: &Cache, t
     match org_names(databases).await {
         Ok(names) => {
             for org in &names {
-                let _ = cache.warm_invalidate_role_catalog(org);
+                bust_for_core_write(cache, org);
             }
             log::debug!("mantle: core.{table} written; role caches busted for {} org(s)", names.len());
         }
         Err(error) => log::debug!("mantle role watcher: organizations: {error}"),
     }
+}
+
+/// The plugin catalog changed (a load, a rebuild): the role catalog and the apps list, which holds each
+/// app's menu entries, are read from it.
+fn bust_for_core_write(cache: &Cache, org: &str) {
+    let _ = cache.warm_invalidate_role_catalog(org);
+    let _ = cache.warm_invalidate_apps_launcher(org);
 }
 
 fn bust_for_table(cache: &Cache, org: &str, table: &str) {
@@ -496,6 +530,25 @@ mod tests {
         let deal = cache.table_gen("acme", "deal");
         apply_one(&cache, &row(Some("some-other-node"), "*"));
         assert!(cache.table_gen("acme", "deal") > deal);
+    }
+
+    #[test]
+    fn a_catalog_write_drops_the_apps_list() {
+        let cache = cache();
+        cache.warm_set_apps_launcher_json("acme", &serde_json::json!({ "apps": [] })).unwrap();
+        bust_for_core_write(&cache, "acme");
+        assert!(cache.warm_get_apps_launcher_json("acme").unwrap().is_none());
+    }
+
+    #[test]
+    fn open_browsers_are_told_that_plugins_changed() {
+        let hub = crate::notifications::NotificationHub::default();
+        let mut open = hub.subscribe("acme");
+        announce_plugins_changed(&hub, "acme");
+        let Ok(crate::notifications::HubMessage::Event(event)) = open.try_recv() else {
+            panic!("no event");
+        };
+        assert_eq!((event.plugin.as_str(), event.event.as_str()), ("kernel", "plugins.changed"));
     }
 
     #[test]
