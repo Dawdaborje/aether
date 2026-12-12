@@ -1,0 +1,8 @@
+{
+  "model_id": "mdl_drnze2dnkc5veeqtkpfw",
+  "name": "task",
+  "inherits": "notes_base.note",
+  "fields": [
+    { "id": "fld_kluv44il2bqneu3mirye", "name": "due", "type": "date" }
+  ]
+}

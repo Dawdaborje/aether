@@ -842,6 +842,7 @@ async fn get_db_context(args: &Args) -> crate::cli::db::DbContext {
 
 /// Like [`get_db_context`] for `--serve`, but a database that was never initialized gets its
 /// schema and seeds here: the web setup page then asks for the organization and administrator.
+/// A database with migrations pending is migrated here too (core and every organization).
 async fn serve_context(args: &Args) -> crate::cli::db::DbContext {
     let context = connect_context(args).await;
     if matches!(
@@ -857,6 +858,15 @@ async fn serve_context(args: &Args) -> crate::cli::db::DbContext {
         .await;
         if let Err(err) = prepared {
             log::error!("Could not prepare the database: {err}");
+            std::process::exit(1);
+        }
+    }
+    // An older database (migrations shipped since it was initialized): bring it up to date, the
+    // same as `aether --migrate`, rather than stopping and asking for that command.
+    if let Ok(SchemaStatus::Pending(pending)) = core_schema_status(context.db, &context.databases.platform_namespace(), aether_core::databases::PLATFORM_DATABASE).await {
+        log::info!("Applying {} pending migration(s) before serving.", pending.len());
+        if let Err(err) = migrate_system(context.db, &context.databases, true).await {
+            log::error!("Could not apply the pending migrations: {err}");
             std::process::exit(1);
         }
     }

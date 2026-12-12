@@ -19,3 +19,14 @@
   and the plugin's use of it in the plugin.
 - Plugin docs cannot link into `docs/` with relative paths (they live in other repos): name the
   kernel page in plain text instead.
+
+## Branches and versions
+
+- Work on a branch from `dev`, push it to `Dawdaborje/aether` (the only remote) and open the pull request into
+  `dev`. Never push to `dev` or `main` directly, and never open a pull request against `main`: `main` only gets
+  `dev` once CI and the tests pass. Details: `CONTRIBUTING.md`.
+- Bump the version in every change that alters behaviour, following Semantic Versioning: breaking change = MAJOR
+  (MINOR while the version is `0.x`), new backwards-compatible capability (a feature) = MINOR, fix or internal
+  change = PATCH, tests/CI/formatting only = none. The bump is part of the same pull request: every crate's
+  `[package] version`, `Cargo.lock`, the version line in `README.md` and a `CHANGELOG.md` entry. Bump from the
+  version currently on `dev`.

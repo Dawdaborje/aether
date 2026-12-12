@@ -79,6 +79,22 @@ pub struct AppliedModel {
     /// The graph edge tables defined for the model's hierarchy and many2many fields.
     #[serde(default)]
     pub edges: std::collections::BTreeSet<String>,
+    /// The snapshot of a model that `extends` another: its fields are columns of the owner's
+    /// table (`model_id` is that table) and it is kept apart from the owner's own snapshot.
+    #[serde(default)]
+    pub extension: bool,
+}
+
+impl AppliedModel {
+    /// The `model_schema` record this snapshot lives in: the table for a model, `<table>__<plugin>`
+    /// for an extender, so one table can carry the owner's snapshot and each extender's.
+    pub fn record_key(&self) -> String {
+        if self.extension {
+            format!("{}__{}", self.model_id, self.plugin)
+        } else {
+            self.model_id.clone()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -254,13 +270,15 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
     let mut blockers = Vec::new();
     let mut notes = Vec::new();
 
-    if applied.is_none() {
+    // An extender has no table: its columns go on the owner's, which already holds `row_count` rows.
+    let extension = def.extends.is_some();
+    if applied.is_none() && !extension {
         ops.push(Op::CreateTable {
             table: table.clone(),
             comment: format!("{plugin}.{model}"),
         });
     }
-    let rows = if applied.is_some() { row_count } else { 0 };
+    let rows = if applied.is_some() || extension { row_count } else { 0 };
     let mut snapshot = AppliedModel {
         model_id: table.clone(),
         plugin: plugin.to_string(),
@@ -268,6 +286,7 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
         fields: BTreeMap::new(),
         indexes: BTreeMap::new(),
         edges: std::collections::BTreeSet::new(),
+        extension,
     };
 
     for field in &def.fields {
@@ -609,8 +628,9 @@ pub async fn plan_models_in(
     let mut plans = Vec::with_capacity(models.len());
     for def in &models {
         let table = def.model_id.clone().unwrap_or_default();
-        let applied = read_applied(db, &table, &def.name).await?;
-        let rows = if applied.is_some() {
+        let extender = def.extends.is_some().then_some(plugin);
+        let applied = read_applied(db, &table, &def.name, extender).await?;
+        let rows = if applied.is_some() || extender.is_some() {
             count_rows(db, &table).await?
         } else {
             0
@@ -648,10 +668,11 @@ pub async fn apply_plans(
             script.push_str(";\n");
         }
         script.push_str(
-            "UPSERT type::record('model_schema', $table) CONTENT { model_id: $table, plugin: $plugin, name: $name, snapshot: $snapshot, applied_at: time::now() };\nCOMMIT TRANSACTION;",
+            "UPSERT type::record('model_schema', $key) CONTENT { model_id: $table, plugin: $plugin, name: $name, snapshot: $snapshot, applied_at: time::now() };\nCOMMIT TRANSACTION;",
         );
         let mut query = db
             .query(script)
+            .bind(("key", plan.snapshot.record_key()))
             .bind(("table", plan.table.clone()))
             .bind(("plugin", plan.snapshot.plugin.clone()))
             .bind(("name", plan.model.clone()))
@@ -705,12 +726,13 @@ pub async fn apply_plans_at_once(
             script.push_str(";\n");
         }
         script.push_str(&format!(
-            "UPSERT type::record('model_schema', $table_{m}) CONTENT {{ model_id: $table_{m}, plugin: $plugin_{m}, name: $name_{m}, snapshot: $snapshot_{m}, applied_at: time::now() }};\n"
+            "UPSERT type::record('model_schema', $key_{m}) CONTENT {{ model_id: $table_{m}, plugin: $plugin_{m}, name: $name_{m}, snapshot: $snapshot_{m}, applied_at: time::now() }};\n"
         ));
         let snapshot = serde_json::to_value(&plan.snapshot).map_err(|source| ApplyError::Snapshot {
             model: plan.model.clone(),
             source,
         })?;
+        binds.push((format!("key_{m}"), plan.snapshot.record_key().into()));
         binds.push((format!("table_{m}"), plan.table.clone().into()));
         binds.push((format!("plugin_{m}"), plan.snapshot.plugin.clone().into()));
         binds.push((format!("name_{m}"), plan.model.clone().into()));
@@ -756,14 +778,22 @@ pub async fn apply_plans_at_once(
     Ok(())
 }
 
+/// What was last applied for `table`: the model's own snapshot, or (`extender` is the plugin)
+/// that plugin's snapshot of the fields it added to the table.
 async fn read_applied(
     db: &Surreal<Client>,
     table: &str,
     model: &str,
+    extender: Option<&str>,
 ) -> Result<Option<AppliedModel>, ApplyError> {
     let mut response = db
-        .query("SELECT VALUE snapshot FROM model_schema WHERE model_id = $table;")
+        .query(if extender.is_some() {
+            "SELECT VALUE snapshot FROM model_schema WHERE model_id = $table AND plugin = $plugin AND snapshot.extension = true;"
+        } else {
+            "SELECT VALUE snapshot FROM model_schema WHERE model_id = $table AND snapshot.extension != true;"
+        })
         .bind(("table", table.to_string()))
+        .bind(("plugin", extender.unwrap_or_default().to_string()))
         .await?
         .check()?;
     let snapshots: Vec<Value> = response.take(0)?;
@@ -817,6 +847,57 @@ mod tests {
             { "name": "pages", "type": "int" },
             { "name": "code", "type": "string", "index": "unique" }
         ]))
+    }
+
+    fn owner_and_extender() -> (ModelDef, ModelDef) {
+        let owner = first();
+        let mut extender: ModelDef = serde_json::from_value(json!({
+            "name": "note_extra", "extends": "notes.note",
+            "fields": [{ "name": "score", "type": "int", "required": true, "default": 5 }]
+        }))
+        .unwrap();
+        sync_ids(&mut extender);
+        // What `extend::planning_def` hands the planner: the owner's table.
+        extender.model_id = owner.model_id.clone();
+        (owner, extender)
+    }
+
+    #[test]
+    fn an_extender_defines_its_fields_on_the_owners_table_and_creates_no_table() {
+        let (owner, extender) = owner_and_extender();
+        let plan = plan("hr", &extender, None, 40);
+        let sql = ops_of(&plan).join("\n");
+        assert!(!sql.contains("DEFINE TABLE"), "{sql}");
+        assert!(sql.contains(&format!("DEFINE FIELD")) && sql.contains(&owner.model_id.clone().unwrap()), "{sql}");
+        assert!(sql.contains("note_extra.score"), "{sql}");
+        assert!(plan.ops.iter().any(|op| matches!(op, Op::Backfill { .. })), "40 owner rows get the default: {:?}", plan.ops);
+        assert!(plan.snapshot.extension);
+        assert_eq!(plan.snapshot.fields.len(), 1, "only its own fields");
+    }
+
+    #[test]
+    fn the_owner_and_the_extender_keep_separate_snapshot_records() {
+        let (owner, extender) = owner_and_extender();
+        let table = owner.model_id.clone().unwrap();
+        let owner_snapshot = plan("notes", &owner, None, 0).snapshot;
+        let extender_snapshot = plan("hr", &extender, None, 0).snapshot;
+        assert_eq!(owner_snapshot.record_key(), table);
+        assert_eq!(extender_snapshot.record_key(), format!("{table}__hr"));
+        // An owner upgrade that does not list the extender's column leaves it alone.
+        let upgrade = plan("notes", &owner, Some(&owner_snapshot), 10);
+        assert!(upgrade.ops.is_empty(), "{:?}", upgrade.ops);
+    }
+
+    #[test]
+    fn removing_an_extender_field_hides_it_and_keeps_its_data() {
+        let (_, extender) = owner_and_extender();
+        let applied = plan("hr", &extender, None, 0).snapshot;
+        let mut gone = extender.clone();
+        gone.fields.clear();
+        let plan = plan("hr", &gone, Some(&applied), 10);
+        assert!(plan.snapshot.fields.values().all(|field| field.deprecated));
+        assert!(plan.notes.iter().any(|note| note.contains("hidden")), "{:?}", plan.notes);
+        assert!(plan.snapshot.extension);
     }
 
     #[test]

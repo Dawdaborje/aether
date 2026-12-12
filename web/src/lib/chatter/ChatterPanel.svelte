@@ -38,6 +38,13 @@
 	let thread = $state<ChatterThread | null>(null);
 	let loadError = $state<string | null>(null);
 	let showTrash = $state(false);
+	/** Lines loaded with "Load older", oldest first; they come before `thread.messages`. */
+	let older = $state<ChatterMessage[]>([]);
+	/** Whether lines older than `older` remain; none until "Load older" was used. */
+	let olderMore = $state<boolean | null>(null);
+	let loadingOlder = $state(false);
+	const PAGE = 20;
+	const PAGE_MAX = 100;
 	/** Titles of linked records in change lines (`id → display name`). */
 	let linkTitles = $state<Record<string, string>>({});
 
@@ -69,9 +76,11 @@
 	async function load(): Promise<void> {
 		const current = ++latest;
 		// Always fresh (another person may just have posted); the cache shares one request.
+		// Keep what was loaded on show: ask for as many lines as are on screen (up to the most one page may hold).
+		const limit = Math.min(PAGE_MAX, PAGE + older.length);
 		const answer = await client.fetchQuery({
-			queryKey: [...threadKey, showTrash],
-			queryFn: () => chatterApi.thread(plugin, model, recordKey, showTrash),
+			queryKey: [...threadKey, showTrash, limit],
+			queryFn: () => chatterApi.thread(plugin, model, recordKey, showTrash, { limit }),
 			staleTime: 0
 		});
 		if (current !== latest) return;
@@ -87,6 +96,8 @@
 		loadError = null;
 		const data = answer.data;
 		if (data && data.enabled) {
+			older = [];
+			olderMore = null;
 			thread = data;
 			if (!data.can.note && mode === 'note') mode = 'message';
 			if (!data.can.message && data.can.note) mode = 'note';
@@ -110,7 +121,11 @@
 		void recordKey;
 		void showTrash;
 		void version;
-		untrack(() => void load());
+		untrack(() => {
+			older = [];
+			olderMore = null;
+			void load();
+		});
 	});
 
 	// Someone else posted: look again.
@@ -124,8 +139,36 @@
 		})
 	);
 
+	const hasMore = $derived(olderMore ?? thread?.has_more ?? false);
+
+	async function loadOlder(): Promise<void> {
+		const first = older[0] ?? thread?.messages[0];
+		if (!thread || !first || loadingOlder) return;
+		loadingOlder = true;
+		const answer = await chatterApi.thread(plugin, model, recordKey, showTrash, {
+			before: first.id,
+			limit: PAGE
+		});
+		loadingOlder = false;
+		const data = answer.data;
+		if (!answer.ok || !data || !data.enabled) {
+			failure = answer.error ?? 'Could not load older lines.';
+			return;
+		}
+		failure = null;
+		older = [...data.messages, ...older];
+		olderMore = data.has_more;
+		const titles: Record<string, string> = {};
+		await Promise.all(
+			[...linkIdsByTarget({ ...data, tracked: thread.tracked })].map(async ([target, ids]) => {
+				Object.assign(titles, await recordTitles(plugin, target, ids));
+			})
+		);
+		linkTitles = { ...linkTitles, ...titles };
+	}
+
 	const visible = $derived(
-		(thread?.messages ?? []).filter((message) => showTrash || !message.deleted_at)
+		[...older, ...(thread?.messages ?? [])].filter((message) => showTrash || !message.deleted_at)
 	);
 
 	function initials(name: string): string {
@@ -469,6 +512,13 @@
 				<li class="px-4 py-6 text-center text-sm text-muted-foreground">Nothing here yet.</li>
 			{/each}
 		</ol>
+		{#if hasMore}
+			<div class="flex justify-center border-t px-4 py-3">
+				<Button size="sm" variant="outline" onclick={loadOlder} disabled={loadingOlder}>
+					{loadingOlder ? 'Loading…' : 'Load older'}
+				</Button>
+			</div>
+		{/if}
 	</section>
 {:else if loadError}
 	<p class="mt-8 text-sm text-destructive" role="alert">{loadError}</p>

@@ -68,8 +68,17 @@ pub async fn install_plugins(
     let mut company_models = Vec::with_capacity(order.len());
     // The models each plugin keeps per person get a hidden owner column.
     let mut owned_models = Vec::with_capacity(order.len());
+    // The versions that will be installed, for the models a plugin extends or inherits.
+    let mut versions = installed.clone();
+    for record in &order {
+        versions.insert(record.name.clone(), record.version.clone());
+    }
     for record in &order {
         let defs = models_of(&planned_models, &record.id);
+        let dependencies = record.dependencies.clone().unwrap_or_default();
+        let defs = super::super::model_links::planning_models(&core, &record.name, &dependencies, defs, &versions)
+            .await
+            .map_err(CatalogError::ForeignLink)?;
         let data = super::super::company_models::data_of(&core, &record.name, &record.version).await?;
         let shared = super::super::company_models::platform_models(data.as_ref(), &defs);
         let (defs, scoped) = super::super::company_models::split(data.as_ref(), defs);
@@ -266,11 +275,29 @@ pub async fn upgrade_plugins(
         // Make the organization's data match the new version's models first. A change that
         // cannot be applied safely stops the upgrade before the version is moved.
         let defs = models_of(&planned_models, &target.id);
+        let dependencies = target.dependencies.clone().unwrap_or_default();
+        let defs = super::super::model_links::planning_models(&core, &spec.name, &dependencies, defs, &installed)
+            .await
+            .map_err(CatalogError::ForeignLink)?;
         let data = super::super::company_models::data_of(&core, &spec.name, &target.version).await?;
         let shared = super::super::company_models::platform_models(data.as_ref(), &defs);
         let (defs, scoped) = super::super::company_models::split(data.as_ref(), defs);
         let plans = model_apply::plan_models(&org, &spec.name, &defs).await?;
+        // Plugins whose models inherit or extend this one follow it; one that cannot stops the upgrade.
+        let mut after = installed.clone();
+        after.insert(spec.name.clone(), target.version.clone());
+        let follow = super::super::model_links::follow_plans(&core, &org, &spec.name, &after)
+            .await
+            .map_err(CatalogError::ForeignLink)?;
+        for plans in &follow {
+            if let Some((model, problems)) = model_apply::blockers(plans).into_iter().next() {
+                return Err(model_apply::ApplyError::Blocked { model, problems }.into());
+            }
+        }
         model_apply::apply_plans(&org, &plans).await?;
+        for plans in &follow {
+            model_apply::apply_plans(&org, plans).await?;
+        }
         super::super::company_models::define_owner_columns(&org, data.as_ref(), &defs).await?;
         super::super::company_models::apply_to_companies(databases, org_database, &org, &spec.name, &scoped).await?;
         super::super::company_models::apply_to_platform(databases, &spec.name, &shared).await?;

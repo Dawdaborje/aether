@@ -183,6 +183,25 @@
 		void focusFirst();
 	}
 
+	/**
+	 * The request failed (the server's request timeout answers 504 while setup is long), but setup
+	 * runs on without it: follow it, as after a reload. True when it is running or already done.
+	 */
+	async function followRunningSetup(): Promise<boolean> {
+		const now = await fetchSetupStatus();
+		if (!now) return false;
+		if (now.running) {
+			stage = now.stage;
+			watching = true;
+			return true;
+		}
+		if (!now.needs_setup) {
+			await goto(resolve('/login'), { replaceState: true });
+			return true;
+		}
+		return false;
+	}
+
 	async function onSubmit(e: Event) {
 		e.preventDefault();
 		error = problem(step);
@@ -218,6 +237,7 @@
 			}
 		} catch (err) {
 			if (err instanceof CsrfError) csrf = err.reason;
+			else if (await followRunningSetup()) error = '';
 			else if (err instanceof ServerUnavailableError) error = 'The server could not be reached.';
 			else error = err instanceof Error ? err.message : 'Setup failed';
 		} finally {

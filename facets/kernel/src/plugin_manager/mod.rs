@@ -14,6 +14,7 @@ pub mod screens;
 pub mod load;
 pub mod load_paths;
 pub mod model_edit;
+pub mod model_links;
 pub mod mantle_signals;
 pub mod models;
 pub mod overlays;

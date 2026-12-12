@@ -13,6 +13,7 @@ pub mod runner;
 pub mod scaffold;
 pub mod seed;
 pub mod setup_mcp;
+pub mod split_logs;
 pub mod uninstall;
 
 pub use runner::run;

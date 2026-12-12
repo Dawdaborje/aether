@@ -61,12 +61,12 @@
 	);
 	const page = $derived<MantleOrgPage | null>(orgsQuery.data ?? null);
 	const pageError = $derived(
-		orgsQuery.error ? loadFailure(orgsQuery.error, 'The organizations could not be loaded.') : null
+		orgsQuery.error ? loadFailure(orgsQuery.error, 'The databases could not be loaded.') : null
 	);
 	const detail = $derived<OrgMantleStats | null>(expanded ? (detailQuery.data ?? null) : null);
 	const detailError = $derived(
 		detailQuery.error
-			? loadFailure(detailQuery.error, 'The organization could not be loaded.')
+			? loadFailure(detailQuery.error, 'The database could not be loaded.')
 			: null
 	);
 	const loading = $derived(statsQuery.isFetching || orgsQuery.isFetching);
@@ -254,7 +254,7 @@
 					{#if system.warmup && system.warmup.pending > 0}
 						Preloading {system.warmup.pending.toLocaleString()} popular items…
 					{:else}
-						Across {stats.org_count.toLocaleString()} organizations
+						Across {stats.org_count.toLocaleString()} {stats.org_count === 1 ? 'database' : 'databases'}
 					{/if}
 				</p>
 			</div>
@@ -337,7 +337,7 @@
 		<section class="rounded-xl border border-border bg-card">
 			<div class="flex flex-wrap items-center gap-3 border-b border-border p-3">
 				<h2 class="text-sm font-medium">
-					Organizations
+					Databases
 					<span class="ml-1 font-normal text-muted-foreground tabular-nums">
 						{stats.org_count.toLocaleString()}
 					</span>
@@ -352,14 +352,14 @@
 							bind:value={query}
 							oninput={onSearch}
 							type="search"
-							placeholder="Find an organization…"
-							aria-label="Find an organization"
+							placeholder="Find a database…"
+							aria-label="Find a database"
 							class="pl-8"
 						/>
 					</div>
 					<NativeSelect
 						class="w-40"
-						aria-label="Sort organizations"
+						aria-label="Sort databases"
 						value={sort}
 						onchange={(event) => onSort(event.currentTarget.value as MantleOrgSort)}
 					>
@@ -373,13 +373,13 @@
 			{#if pageError && !page}
 				<LoadFailed message={pageError} onRetry={loadOrgs} />
 			{:else if !page}
-				<TableSkeleton rows={5} columns={3} label="Loading organizations…" class="border-0" />
+				<TableSkeleton rows={5} columns={3} label="Loading databases…" class="border-0" />
 			{:else if page.orgs.length === 0}
 				<p class="px-4 py-8 text-center text-sm text-muted-foreground">
 					{#if query.trim()}
-						No organization matches “{query.trim()}”.
+						No database matches “{query.trim()}”.
 					{:else}
-						No organization has used the cache yet. Traffic fills this in.
+						No database has used the cache yet. Traffic fills this in.
 					{/if}
 				</p>
 			{:else}

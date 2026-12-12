@@ -46,6 +46,15 @@
 	<MapChart card={card as SeriesCard} {onsegment} />
 {:else if renderer === 'd3' && card.kind === 'funnel'}
 	<FunnelChart {card} {onsegment} />
+{:else if renderer === 'tanstack'}
+	<!-- Loaded only when a card asks for it. -->
+	{#await import('./tanstack/TanStackChart.svelte')}
+		<div class="h-60" role="status" aria-label="Loading chart"></div>
+	{:then module}
+		<module.default card={card as SeriesCard | BubbleCard} {onsegment} />
+	{:catch}
+		<p class="text-sm text-destructive" role="alert">This chart could not be shown.</p>
+	{/await}
 {:else if renderer === 'carbon'}
 	<CarbonChart {card} {onsegment} />
 {:else}

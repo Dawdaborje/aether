@@ -1,0 +1,20 @@
+[plugin]
+name = "notes_base"
+label = "Notes base"
+version = "0.1.0"
+description = "Owns an extensible note model; test fixture for model extends and inherits."
+authors = [{ name = "Aether tests", email = "tests@example.com" }]
+dependencies = []
+capabilities = ["db::query", "db::mutate"]
+access_models = [{ name = "note", permissions = ["read", "write"] }]
+is_builtin = false
+script = "main.rhai"
+
+[plugin.api]
+version = "0.1"
+
+[plugin.meta]
+kind = "addon"
+
+[communication]
+channels = []

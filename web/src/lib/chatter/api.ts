@@ -40,6 +40,8 @@ export interface ChatterThread {
 	member: boolean;
 	tracked: TrackedField[];
 	messages: ChatterMessage[];
+	/** Older lines than the first of `messages` remain. */
+	has_more: boolean;
 	followers: Follower[];
 	following: boolean;
 	muted: boolean;
@@ -87,10 +89,23 @@ const record = (plugin: string, model: string, key: string) =>
 	`${encodeURIComponent(plugin)}/${encodeURIComponent(model)}/${encodeURIComponent(key)}`;
 
 export const chatterApi = {
-	thread: (plugin: string, model: string, key: string, trash = false) =>
-		request<ChatterThread | { enabled: false }>(
-			`${record(plugin, model, key)}${trash ? '?trash=true' : ''}`
-		),
+	/** The newest `limit` lines, or the `limit` lines before the one with id `before`. */
+	thread: (
+		plugin: string,
+		model: string,
+		key: string,
+		trash = false,
+		page: { before?: string; limit?: number } = {}
+	) => {
+		const query = new URLSearchParams();
+		if (trash) query.set('trash', 'true');
+		if (page.before) query.set('before', page.before);
+		if (page.limit) query.set('limit', String(page.limit));
+		const text = query.toString();
+		return request<ChatterThread | { enabled: false }>(
+			`${record(plugin, model, key)}${text ? `?${text}` : ''}`
+		);
+	},
 	post: (
 		plugin: string,
 		model: string,

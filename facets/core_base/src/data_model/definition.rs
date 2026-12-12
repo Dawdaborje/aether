@@ -504,6 +504,17 @@ pub struct ModelDef {
     /// (a plugin may still run `import::start` itself).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<ImportHookDef>,
+    /// Lets other plugins add fields to this model with `extends` (default: no).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extensible: bool,
+    /// `plugin.model` of another plugin's model that this one adds fields to. It has no table of
+    /// its own: its fields become columns of that model's table, under this model's field ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
+    /// `plugin.model` this model is built from: its own table with the parent's fields (same
+    /// ids) followed by its own. Resolved before the model is planned or loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inherits: Option<String>,
 }
 
 /// How a model takes imported rows (`"import": {}` or `"import": { "function": "import_employee", ... }`).
@@ -955,7 +966,50 @@ impl ModelDef {
                 }
             }
         }
+        self.extension_problems(&mut problems);
         problems
+    }
+
+    /// What `extends` and `inherits` forbid. An extender's columns sit on another plugin's
+    /// table, which inserts rows without knowing them, so it may only add plain optional fields.
+    fn extension_problems(&self, problems: &mut Vec<String>) {
+        let model = &self.name;
+        for (key, target) in [("extends", &self.extends), ("inherits", &self.inherits)] {
+            if let Some(target) = target
+                && !target.split_once('.').is_some_and(|(plugin, name)| is_name(plugin) && is_name(name))
+            {
+                problems.push(format!("{model}: `{key}` `{target}` must be `plugin.model`"));
+            }
+        }
+        if self.extends.is_some() && self.inherits.is_some() {
+            problems.push(format!("{model}: `extends` and `inherits` cannot both be set"));
+        }
+        if self.extends.is_none() {
+            return;
+        }
+        if self.extensible {
+            problems.push(format!("{model}: an extender cannot be `extensible`"));
+        }
+        for field in &self.fields {
+            let name = &field.name;
+            if field.required && field.default.is_none() {
+                problems.push(format!("{model}.{name}: an extender field that is `required` needs a `default` (the owner inserts rows without it)"));
+            }
+            if matches!(field.kind, FieldType::Child | FieldType::Many2many) || field.hierarchy || field.sequence.is_some() {
+                problems.push(format!("{model}.{name}: an extender cannot add a child, many2many, hierarchy or sequence field"));
+            }
+        }
+        for (key, present) in [
+            ("checks", !self.checks.is_empty()),
+            ("unique_when", !self.unique_when.is_empty()),
+            ("indexes", !self.indexes.is_empty()),
+            ("chatter", self.chatter.is_some()),
+            ("history", self.history.is_some()),
+        ] {
+            if present {
+                problems.push(format!("{model}: an extender cannot set `{key}`; the owner's model decides it"));
+            }
+        }
     }
 }
 
@@ -1642,6 +1696,50 @@ mod tests {
         assert!(plain.for_import().fields[0].required, "without a hook nothing changes");
         let wrong = serde_json::from_value::<ModelDef>(json!({ "name": "n", "fields": [], "import": { "function": "f", "fn": "g" } }));
         assert!(wrong.is_err(), "a misspelt hook key is refused");
+    }
+
+    fn extender(extra: Value) -> ModelDef {
+        let mut whole = json!({
+            "name": "note_extra",
+            "extends": "notes.note",
+            "fields": [{ "name": "priority", "type": "int", "default": 0 }]
+        });
+        if let Value::Object(map) = extra {
+            whole.as_object_mut().unwrap().extend(map);
+        }
+        let mut model: ModelDef = serde_json::from_value(whole).unwrap();
+        sync_ids(&mut model);
+        model
+    }
+
+    #[test]
+    fn extends_and_inherits_exclude_each_other() {
+        let both = extender(json!({ "inherits": "notes.note" }));
+        let problems = both.problems().join("; ");
+        assert!(problems.contains("`extends` and `inherits`"), "{problems}");
+        assert!(extender(json!({})).problems().is_empty(), "{:?}", extender(json!({})).problems());
+        let extensible_extender = extender(json!({ "extensible": true }));
+        let problems = extensible_extender.problems().join("; ");
+        assert!(problems.contains("`extensible`"), "{problems}");
+    }
+
+    #[test]
+    fn an_extender_field_cannot_be_required_without_a_default() {
+        let model = extender(json!({ "fields": [{ "name": "owner_code", "type": "string", "required": true }] }));
+        let problems = model.problems().join("; ");
+        assert!(problems.contains("owner_code") && problems.contains("default"), "{problems}");
+        let fine = extender(json!({ "fields": [{ "name": "owner_code", "type": "string", "required": true, "default": "x" }] }));
+        assert!(fine.problems().is_empty(), "{:?}", fine.problems());
+    }
+
+    #[test]
+    fn an_extender_cannot_carry_checks_or_child_fields() {
+        let checked = extender(json!({ "checks": [{ "require": { "priority": { "gte": 0 } }, "message": "no" }] }));
+        let problems = checked.problems().join("; ");
+        assert!(problems.contains("`checks`"), "{problems}");
+        let child = extender(json!({ "fields": [{ "name": "lines", "type": "child", "target": "line" }] }));
+        let problems = child.problems().join("; ");
+        assert!(problems.contains("lines") && problems.contains("extender"), "{problems}");
     }
 
     pub fn note() -> ModelDef {

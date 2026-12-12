@@ -64,6 +64,75 @@ fn all_dependencies(manifest: &crate::plugin_manager::models::plugin_def::Plugin
     all
 }
 
+type Schemas = std::collections::HashMap<String, std::sync::Arc<crate::data_model::ModelSchema>>;
+
+/// The schemas of a plugin whose models `extends` or `inherits` another plugin's. They depend on
+/// which versions of those plugins this organization has installed, so they are built here per
+/// call, not once at compile time. `None`: the plugin links to nothing, use `loaded.schemas`.
+/// A plugin whose link cannot be put together falls back to its own schemas and says why.
+async fn effective_schemas(
+    state: &AppState,
+    org: &Db,
+    org_db: &str,
+    core: &Db,
+    loaded: &super::runtime::LoadedPlugin,
+    version: &str,
+) -> Option<std::sync::Arc<Schemas>> {
+    use crate::data_model::link;
+    // shortcut: one process-wide map, emptied past 512 entries; use a real LRU if organizations
+    // run many different parent versions.
+    static BUILT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Schemas>>>> =
+        std::sync::LazyLock::new(Default::default);
+    if !link::needs_foreign(&loaded.models) {
+        return None;
+    }
+    let plugin = &loaded.manifest.plugin.name;
+    let dependencies = &loaded.manifest.plugin.dependencies;
+    let mut key = format!("{plugin}@{version}");
+    let mut foreign = link::Foreign::new();
+    for dependency in dependencies {
+        let Ok(Some(installed)) = warm_installed_plugin(&state.cache, org, org_db, dependency).await else { continue };
+        if !installed.is_enabled {
+            continue;
+        }
+        key.push_str(&format!("|{dependency}@{}", installed.version));
+        let declared = match state.plugin_runtime.declared_cached(core, dependency, &installed.version).await {
+            Ok(declared) => declared,
+            Err(error) => {
+                log::warn!("`{plugin}` links to `{dependency}`, which is not readable: {error}");
+                continue;
+            }
+        };
+        match link::resolved_alone(dependency, &declared.models) {
+            Ok(models) => foreign.extend(models.into_iter().map(|model| (format!("{dependency}.{}", model.name), model))),
+            Err(error) => log::warn!("`{plugin}` links to `{dependency}`: {error}"),
+        }
+    }
+    if let Some(built) = BUILT.lock().ok().and_then(|built| built.get(&key).cloned()) {
+        return Some(built);
+    }
+    let models = match link::effective(plugin, dependencies, &loaded.models, &foreign) {
+        Ok(models) => models,
+        Err(error) => {
+            log::error!("`{plugin}`'s models cannot be linked to the plugins it depends on: {error}");
+            return None;
+        }
+    };
+    let manifest = &loaded.manifest;
+    let schemas = std::sync::Arc::new(crate::data_model::schemas_isolated(
+        &models,
+        |model| manifest.data_isolation(model),
+        manifest.data.as_ref().map_or(&[][..], |data| data.see_all_roles.as_slice()),
+    ));
+    if let Ok(mut built) = BUILT.lock() {
+        if built.len() > 512 {
+            built.clear();
+        }
+        built.insert(key, schemas.clone());
+    }
+    Some(schemas)
+}
+
 /// Read-only grants for every model of each installed dependency, keyed `plugin.model`.
 async fn attach_dependency_reads(
     state: &AppState,
@@ -461,14 +530,16 @@ pub async fn prepare_call(
         })?;
 
     let manifest = &loaded.manifest;
+    let linked = effective_schemas(state, &org, &identity.org_db, &core, &loaded, &installed.version).await;
+    let schemas = linked.as_deref().unwrap_or(&loaded.schemas);
     let (granted, mut models) = if anonymous {
-        let models = anonymous_grants(manifest, &loaded.schemas, &public_models);
+        let models = anonymous_grants(manifest, schemas, &public_models);
         let readable = models.values().any(|grant| grant.can_read);
         (anonymous_capabilities(manifest, readable), models)
     } else {
         (
             manifest.plugin.capabilities.iter().cloned().collect(),
-            user_grants(manifest, &loaded.schemas),
+            user_grants(manifest, schemas),
         )
     };
     for (name, grant) in models.iter_mut() {

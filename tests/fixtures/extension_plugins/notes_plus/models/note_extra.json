@@ -1,0 +1,8 @@
+{
+  "model_id": "mdl_zq43le5sxj7n2vcdfbuu",
+  "name": "note_extra",
+  "extends": "notes_base.note",
+  "fields": [
+    { "id": "fld_xft4tfksjliep5apihhh", "name": "priority", "type": "int", "default": 0 }
+  ]
+}

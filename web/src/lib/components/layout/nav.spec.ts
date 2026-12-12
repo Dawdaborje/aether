@@ -13,6 +13,18 @@ import {
 } from './nav';
 
 describe('builtInNav', () => {
+	it('links a non-developer who manages users or roles to Administration', () => {
+		const admin = (items: { label: string; href?: string }[]) => items.find((i) => i.label === 'Administration');
+		expect(admin(builtInNav(false, true, false, false, false, 'main').items)?.href).toBe(
+			'/system-administration/organizations/main/members'
+		);
+		expect(admin(builtInNav(false, false, false, false, true, 'main').items)?.href).toBe(
+			'/system-administration/organizations/main/roles'
+		);
+		expect(admin(builtInNav(false, true).items)).toBeUndefined();
+		expect(admin(builtInNav(true, true, false, false, false, 'main').items)?.href).toBe('/system-administration');
+	});
+
 	it('gives developers no organization pages without the roles for them', () => {
 		const hrefs = builtInNav(true).items.map((item) => item.href);
 		expect(hrefs).not.toContain('/system-administration/users');
@@ -316,8 +328,10 @@ describe('adminNav', () => {
 		expect(labels({ developer: true, users: true, roles: false })).not.toContain('Roles');
 	});
 
-	it('offers nothing to someone who is not a developer', () => {
-		expect(adminNav('main', { developer: false, users: true, roles: true }).items).toEqual([]);
+	it('offers a non-developer only the pages their roles open', () => {
+		const labels = adminNav('main', { developer: false, users: true, roles: false }).items.map((i) => i.label);
+		expect(labels).toEqual(['Users']);
+		expect(adminNav('main', { developer: false, users: false, roles: false }).items).toEqual([]);
 		expect(adminNav(null, { developer: false, users: true, roles: true }).items).toEqual([]);
 	});
 

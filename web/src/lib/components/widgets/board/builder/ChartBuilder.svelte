@@ -8,6 +8,7 @@
 	import { getPageState, keyOf, rowsOf, text } from '$lib/pages/pageContext.svelte';
 	import type { PageNode } from '$lib/dsl/types';
 	import BoardCard from '../BoardCard.svelte';
+	import { rendererFor } from '$lib/components/ui/chart/registry';
 	import type { Card } from '../types';
 	import {
 		GRAINS,
@@ -97,6 +98,8 @@
 	let target = $state('');
 	let lowerIsBetter = $state(false);
 	let guide = $state('none');
+	/** The library that draws it; `auto` is the kind's default. */
+	let renderer = $state('auto');
 	let format = $state('number');
 	let currency = $state('');
 	let description = $state('');
@@ -115,6 +118,14 @@
 	const temporal = $derived(fields.filter((f) => f.temporal));
 	const kinds = $derived(Object.fromEntries(fields.map((f) => [f.name, f.kind])));
 	const info_ = $derived(kindInfo(kind));
+	/** The libraries that can draw this kind, when there is a choice. */
+	const libraries = $derived(
+		[
+			['layerchart', 'LayerChart'],
+			['carbon', 'Carbon Charts'],
+			['tanstack', 'TanStack Charts']
+		].filter(([value]) => rendererFor(kind, value) === value)
+	);
 	const missing = $derived(problems(kind, dims, measures));
 	const sortChoices = $derived([
 		...measures
@@ -140,6 +151,7 @@
 		target: target.trim() === '' || Number.isNaN(Number(target)) ? null : Number(target),
 		lower_is_better: lowerIsBetter,
 		guide,
+		renderer,
 		format,
 		currency,
 		description,
@@ -197,6 +209,7 @@
 		target = typeof c.target === 'number' ? String(c.target) : '';
 		lowerIsBetter = c.lower_is_better === true;
 		guide = str('guide', 'none');
+		renderer = str('renderer', 'auto');
 		format = str('format', 'number');
 		currency = str('currency');
 		description = str('description');
@@ -292,6 +305,7 @@
 		while (dims.length < wanted.dims[0]) dims.push({ field: '', grain: '' });
 		while (measures.length < wanted.measures[0]) addMeasure('count');
 		if (guide !== 'none' && !['bar', 'line', 'area'].includes(next)) guide = 'none';
+		if (renderer !== 'auto' && rendererFor(next, renderer) !== renderer) renderer = 'auto';
 	}
 	function addDim() {
 		dims.push({ field: '', grain: '' });
@@ -556,8 +570,7 @@
 					<textarea
 						class="{input} h-24 py-1.5 font-mono text-xs"
 						bind:value={filter.raw}
-						aria-label="Filter as JSON"
-					></textarea>
+						aria-label="Filter as JSON"></textarea>
 					<Button
 						type="button"
 						variant="ghost"
@@ -718,6 +731,17 @@
 							</select>
 						</div>
 					{/if}
+					{#if libraries.length > 1}
+						<div>
+							<span class={label}>Chart library</span>
+							<select class={input} bind:value={renderer} aria-label="Chart library">
+								<option value="auto">Automatic</option>
+								{#each libraries as [value, title] (value)}
+									<option {value}>{title}</option>
+								{/each}
+							</select>
+						</div>
+					{/if}
 				</div>
 				<div class="flex flex-wrap gap-4 text-sm">
 					<label class="flex items-center gap-2"
@@ -739,8 +763,7 @@
 					<textarea
 						class="{input} h-20 py-1.5"
 						bind:value={info}
-						aria-label="Definition and caveats"
-					></textarea>
+						aria-label="Definition and caveats"></textarea>
 				</div>
 			</section>
 		{/if}

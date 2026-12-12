@@ -46,14 +46,5 @@ pub mod wopi;
 /// theme and launcher without a manual refresh (`web/src/lib/apps/pluginsChanged.ts`).
 pub fn plugins_changed(state: &aether_core::state::AppState, org: &str) {
     aether_core::plugin_manager::installed::invalidate(&state.cache, org);
-    state.notifications.publish(
-        org,
-        aether_core::notifications::HubMessage::Event(std::sync::Arc::new(
-            aether_core::notifications::UiEvent {
-                plugin: "kernel".into(),
-                event: "plugins.changed".into(),
-                payload: serde_json::json!({}),
-            },
-        )),
-    );
+    aether_core::plugin_manager::mantle_signals::announce_plugins_changed(&state.notifications, org);
 }

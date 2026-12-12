@@ -207,7 +207,7 @@ async fn row_count(db: &Surreal<Client>, table: &str) -> Result<u64, UninstallEr
 /// The tables `plugin`'s models created in the organization `db` is on.
 pub async fn owned_data(db: &Surreal<Client>, plugin: &str) -> Result<PluginData, UninstallError> {
     let mut response = db
-        .query("SELECT plugin, name, model_id, snapshot FROM model_schema WHERE plugin = $plugin ORDER BY model_id;")
+        .query("SELECT plugin, name, model_id, snapshot FROM model_schema WHERE plugin = $plugin AND snapshot.extension != true ORDER BY model_id;")
         .bind(("plugin", plugin.to_string()))
         .await?
         .check()?;
@@ -262,7 +262,7 @@ async fn everywhere(
 }
 
 /// Plugins that need `plugin` and are installed, by name.
-async fn dependents_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<String>, UninstallError> {
+pub(crate) async fn dependents_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<String>, UninstallError> {
     let mut response = db
         .query(
             "SELECT VALUE in.plugin_name FROM installed_plugin_depends_on \
@@ -548,7 +548,7 @@ struct StateRow {
 }
 
 /// Plugins that `plugin` needs and are installed, by name.
-async fn dependencies_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<String>, UninstallError> {
+pub(crate) async fn dependencies_of(db: &Surreal<Client>, plugin: &str) -> Result<Vec<String>, UninstallError> {
     let mut response = db
         .query(
             "SELECT VALUE out.plugin_name FROM installed_plugin_depends_on \

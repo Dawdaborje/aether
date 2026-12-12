@@ -1,0 +1,23 @@
+[plugin]
+name = "notes_plus"
+label = "Notes plus"
+version = "0.1.0"
+description = "Adds a priority to notes_base notes (extends) and a task model built from them (inherits); test fixture."
+authors = [{ name = "Aether tests", email = "tests@example.com" }]
+dependencies = ["notes_base"]
+capabilities = ["db::query", "db::mutate"]
+access_models = [
+  { name = "note_extra", permissions = ["read", "write"] },
+  { name = "task", permissions = ["read", "write"] },
+]
+is_builtin = false
+script = "main.rhai"
+
+[plugin.api]
+version = "0.1"
+
+[plugin.meta]
+kind = "addon"
+
+[communication]
+channels = []

@@ -67,7 +67,8 @@
 	const block = $derived(node.block === true || node.block === 'true');
 </script>
 
-<div>
+<!-- `hidden="true"`: no button of its own, only the list rows that name it (`edit="…"`) open it. -->
+<div class={node.hidden === true || node.hidden === 'true' ? 'hidden' : ''}>
 	<Button
 		{size}
 		{variant}

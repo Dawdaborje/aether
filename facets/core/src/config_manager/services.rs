@@ -383,6 +383,8 @@ pub struct ConfigOverrides {
     pub db_password: Option<String>,
     /// Folder of the embedded database (`--db-path`), or `memory`.
     pub db_path: Option<String>,
+    /// `--dev-mode`: overrides `is_development_mode` under [configuration].
+    pub dev_mode: Option<bool>,
 }
 
 /// A required string: from `flag_value`, else `table[key]`. A missing or empty
@@ -464,8 +466,13 @@ fn flag_setting(
     table_key: &str,
     field: &str,
     label: &'static str,
+    flag_value: Option<bool>,
+    flag: &'static str,
     missing: &mut Vec<MissingSetting>,
 ) -> Result<Option<bool>, ConfigError> {
+    if flag_value.is_some() {
+        return Ok(flag_value);
+    }
     let invalid = || ConfigError::InvalidType {
         field: label.to_string(),
         expected: "bool".to_string(),
@@ -480,7 +487,7 @@ fn flag_setting(
         None => {
             missing.push(MissingSetting {
                 key: label,
-                flag: None,
+                flag: Some(flag),
                 empty: false,
             });
             Ok(None)
@@ -647,15 +654,23 @@ pub fn load_config(
         "configuration",
         "is_development_mode",
         "configuration.is_development_mode",
+        overrides.dev_mode,
+        "--dev-mode",
         &mut missing,
     )?;
-    let is_development_with_assets = flag_setting(
-        &value,
-        "configuration",
-        "is_development_with_assets",
-        "configuration.is_development_with_assets",
-        &mut missing,
-    )?;
+    // Optional (default false): nothing reads it yet, so it is not worth making people set it.
+    let is_development_with_assets = Some(
+        flag_setting(
+            &value,
+            "configuration",
+            "is_development_with_assets",
+            "configuration.is_development_with_assets",
+            None,
+            "",
+            &mut Vec::new(),
+        )?
+        .unwrap_or(false),
+    );
 
     let (
         Some(host),
@@ -1136,7 +1151,6 @@ mod tests {
                 "database.password",
                 "app_dir",
                 "configuration.is_development_mode",
-                "configuration.is_development_with_assets",
             ]
         );
     }
@@ -1154,7 +1168,7 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains(&path.to_string_lossy().to_string()));
         assert!(message.contains("database.password: is not set. Set `password` under [database] in the config file, or pass --db-password."));
-        assert_eq!(missing_keys(error).len(), 7);
+        assert_eq!(missing_keys(error).len(), 6);
         Ok(())
     }
 
@@ -1184,7 +1198,7 @@ mod tests {
         let path = directory.path().join("aether.toml");
         std::fs::write(
             &path,
-            "[configuration]\nis_development_mode = true\nis_development_with_assets = false\n",
+            "",
         )?;
         let overrides = ConfigOverrides {
             app_dir: Some(directory.path().join("flag_app")),
@@ -1193,8 +1207,10 @@ mod tests {
             db_user: Some("svc".into()),
             db_password: Some("secret".into()),
             db_path: None,
+            dev_mode: Some(true),
         };
         let config = load_config(Some(&path.to_string_lossy()), &overrides)?;
+        assert!(config.configuration.as_ref().is_some_and(|c| c.is_development_mode && !c.is_development_with_assets));
         let database = config.database.ok_or("no database config")?;
         assert_eq!(
             (

@@ -1,0 +1,11 @@
+{
+  "model_id": "mdl_yhczmnnnshbst3hdl427",
+  "name": "note",
+  "label": "Note",
+  "title_field": "title",
+  "extensible": true,
+  "fields": [
+    { "id": "fld_f3ndbct3arw6ljlfibfo", "name": "title", "type": "string", "required": true },
+    { "id": "fld_cfzt4knbsyqfgw5qu3e2", "name": "body", "type": "text" }
+  ]
+}

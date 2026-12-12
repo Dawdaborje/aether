@@ -298,7 +298,15 @@ API (developers only): `GET /api/ui/models`, `POST /api/ui/models/{plugin}/plan`
 A data migration for unsafe type changes (shipped by the plugin), and per-organization custom
 fields on top of a plugin's models. (`image` and `file` fields and one-to-many `child` rows are built.)
 
-## Extending and inheriting models (design, decided; not built yet)
+## Extending and inheriting models
+
+**Built, with these limits for now:** a dependency is a plugin name (no version range yet); an
+`inherits` parent may not itself inherit from a third plugin; an extender's `extends` must name
+another plugin's model; an extender's field of the owner's name shadows the owner's in the
+extender's own view; the `extend` grant is the owner's `"extensible": true` plus the extender's
+declared dependency (no separate admin prompt); chatter, pages and reports do not yet link an
+extender or child model to its parent (only the plugin's own commands do). The upgrade of a parent
+re-plans every installed child and extender and is refused when one of them cannot take it.
 
 Two ways for one plugin to build on another plugin's model. Both need the other plugin as a
 declared dependency (`[dependencies]` in the manifest, with a version range). Dependencies set

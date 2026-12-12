@@ -119,7 +119,8 @@ function rawNavFor(source: NavSource): ThemeNav {
 		authSession.canManageUsers,
 		authSession.canManageOrg,
 		authSession.isOrgDeveloper,
-		authSession.canManageRoles
+		authSession.canManageRoles,
+		orgStore.isSingle ? orgStore.current : null
 	);
 	if (source === 'manage') return manage;
 	// A theme nav with only `footer` links leaves the app's own navigation alone.

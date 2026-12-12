@@ -40,6 +40,7 @@ pub async fn get_prerequisites(args: &Args) -> Result<DbContext, String> {
         db_port: args.db_port,
         db_user: args.db_user.clone(),
         db_password: args.db_password.clone(),
+        dev_mode: args.dev_mode,
     };
     let mut configuration = load_config(config_file.as_deref(), &overrides)
         .map_err(|err| format!("Failed to load configuration: {err}"))?;

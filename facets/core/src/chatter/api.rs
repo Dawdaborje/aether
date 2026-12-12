@@ -47,7 +47,9 @@ const MAX_VISITOR_BODY_CHARS: usize = 2_000;
 const MAX_GUEST_NAME_CHARS: usize = 60;
 const MAX_MENTIONS: usize = 20;
 /// Lines of a thread sent at once.
-const THREAD_LIMIT: u32 = 500;
+/// Lines in one page of a thread when the caller names no `limit`, and the most it may ask for.
+const THREAD_PAGE: u32 = 20;
+const THREAD_PAGE_MAX: u32 = 100;
 const EXCERPT_CHARS: usize = 160;
 
 pub fn routes() -> Router<AppState> {
@@ -525,6 +527,9 @@ async fn localize_system_lines(
 struct ThreadQuery {
     #[serde(default)]
     trash: bool,
+    /// The id of the oldest line already shown: the page of lines before it.
+    before: Option<String>,
+    limit: Option<u32>,
 }
 
 async fn thread(
@@ -543,17 +548,19 @@ async fn thread(
     let with_trash = query.trash && scope.developer;
     let (table, key) = (scope.table().to_string(), scope.key.clone());
 
-    let messages = match store::thread(
+    let limit = query.limit.unwrap_or(THREAD_PAGE).clamp(1, THREAD_PAGE_MAX);
+    let (messages, more) = match store::thread(
         &scope.data,
         &table,
         &key,
         &scope.visible_kinds(),
         with_trash,
-        THREAD_LIMIT,
+        query.before.as_deref().filter(|b| !b.is_empty()),
+        limit,
     )
     .await
     {
-        Ok(messages) => messages,
+        Ok(page) => page,
         Err(error) => return database_failure("thread", error),
     };
     let followers = if scope.member && scope.chatter.followers {
@@ -609,6 +616,7 @@ async fn thread(
         "member": scope.member,
         "tracked": tracked,
         "messages": lines,
+        "has_more": more,
         "followers": followers.iter().map(|follower| json!({
             "actor": follower.actor,
             "label": names.get(&follower.actor).cloned().unwrap_or_else(|| "Someone".into()),
