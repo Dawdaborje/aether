@@ -224,7 +224,7 @@ async fn scoped_tables(core: &Surreal<Client>, organization: &Surreal<Client>) -
         for def in split(Some(&data), defs).1 {
             let table = def.model_id.clone().unwrap_or_default();
             let mut response = organization
-                .query("SELECT VALUE snapshot FROM model_schema WHERE model_id = $table;")
+                .query("SELECT VALUE snapshot FROM model_schema WHERE model_id = $table AND snapshot.extension != true;")
                 .bind(("table", table.clone()))
                 .await?
                 .check()?;

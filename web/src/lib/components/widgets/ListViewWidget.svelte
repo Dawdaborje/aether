@@ -41,7 +41,13 @@
 		totalOf
 	} from '$lib/pages/pageContext.svelte';
 	import { useLiveTopic } from '$lib/pages/liveTopic.svelte';
-	import { Q_FIELD, buildListSearchPayload, chipsToQ } from '$lib/search/filterCodec';
+	import {
+		Q_FIELD,
+		buildListSearchPayload,
+		chipsToFilter,
+		chipsToQ
+	} from '$lib/search/filterCodec';
+	import { matchesFilter, matchesText } from '$lib/search/clientFilter';
 	import { parseFilterOptions } from '$lib/search/filterOptions';
 	import type { FilterOption } from '$lib/search/types';
 	import type { FieldDef, FilterPreset, GroupByOption } from '$lib/search/types';
@@ -109,6 +115,8 @@
 	});
 	/** Server paging / faceted search: the source gets `filter` / `q` / paging. */
 	const serverMode = $derived(xmlPageSize > 0 || filterNodes.length > 0 || Boolean(searchNode));
+	/** No paging and no facets: the source returns every row and knows nothing of `q`, so the browser filters them. */
+	const clientSearch = $derived(serverMode && xmlPageSize === 0 && filterNodes.length === 0);
 	const defaultOrder = $derived(text(node.default_order) ?? text(node.defaultOrder) ?? '');
 	/** `default_group_by="stage"` (comma list): the grouping the list opens with. */
 	const defaultGroupBy = $derived(
@@ -352,8 +360,9 @@
 			payload.offset = offset;
 			if (order) payload.order = order;
 			const search = buildListSearchPayload(chips, searchFields, groupBy);
-			payload.filter = search.filter;
-			const needle = (search.q ?? liveQuery.trim()) || undefined;
+			// A source that knows nothing of `filter` gets none: the browser applies the chips (`shown`).
+			payload.filter = clientSearch ? {} : search.filter;
+			const needle = clientSearch ? undefined : (search.q ?? liveQuery.trim()) || undefined;
 			if (needle) {
 				payload.q = needle;
 				// Older list sources read free-text as `text`.
@@ -368,7 +377,7 @@
 			}
 			if (search.group_by) payload.group_by = search.group_by;
 			// Backward compatible flat filter keys for older plugins.
-			for (const chip of chips) {
+			for (const chip of clientSearch ? [] : chips) {
 				if (chip.field === Q_FIELD || chip.op !== 'eq') continue;
 				const value = String(chip.value ?? '').trim();
 				if (value) payload[chip.field] = value;
@@ -456,16 +465,11 @@
 	});
 
 	const shown = $derived.by(() => {
-		if (serverMode) return rows ?? [];
-		const needle = (activeQ || draftQuery).trim().toLowerCase();
-		if (!needle) return rows ?? [];
-		return (rows ?? []).filter((row) =>
-			columns.some((column) =>
-				String(row[column.field] ?? '')
-					.toLowerCase()
-					.includes(needle)
-			)
-		);
+		if (serverMode && !clientSearch) return rows ?? [];
+		const needle = (activeQ || draftQuery).trim();
+		const facets = clientSearch ? chipsToFilter(chips) : {};
+		if (!needle && Object.keys(facets).length === 0) return rows ?? [];
+		return (rows ?? []).filter((row) => matchesText(row, needle) && matchesFilter(row, facets));
 	});
 
 	// Labels for group headings: a selection's option labels, a column of the row that names the
@@ -498,6 +502,8 @@
 	// Link values are shown by the title the linked model names (its `title_field`), asked of
 	// the kernel once per page of rows.
 	let titles = $state<Record<string, Record<string, string>>>({});
+	// The rows whose titles have been asked for: until then a link cell stays blank, not an id.
+	let titledRows = $state.raw<unknown>(null);
 	const linkTargets = $derived.by(() => {
 		const found = new Map<string, string>();
 		for (const column of columns) {
@@ -517,16 +523,22 @@
 		const loaded = rows;
 		if (!plugin || !loaded || loaded.length === 0 || linkTargets.size === 0) return;
 		let current = true;
+		const asked: Promise<void>[] = [];
 		for (const [field, target] of linkTargets) {
 			const ids = loaded
 				.map((row) => row[field])
 				.filter((value): value is string => typeof value === 'string' && value !== '');
 			if (ids.length === 0) continue;
-			void recordTitles(plugin, target, ids).then((found) => {
-				if (!current || Object.keys(found).length === 0) return;
-				titles = { ...titles, [field]: { ...(titles[field] ?? {}), ...found } };
-			});
+			asked.push(
+				recordTitles(plugin, target, ids).then((found) => {
+					if (!current || Object.keys(found).length === 0) return;
+					titles = { ...titles, [field]: { ...(titles[field] ?? {}), ...found } };
+				})
+			);
 		}
+		void Promise.all(asked).then(() => {
+			if (current) titledRows = loaded;
+		});
 		return () => {
 			current = false;
 		};
@@ -694,7 +706,7 @@
 					}),
 				cell: ({ row }) =>
 					renderComponent(ListViewCell, {
-						value: row.original[column.field],
+						value: column.target && titledRows !== rows ? undefined : row.original[column.field],
 						kind: column.kind,
 						labels
 					})

@@ -75,7 +75,8 @@ organization can override it). Settings live in Settings → Chatter.
 ## API
 
 `/api/chatter/{plugin}/{model}/{key}`: `GET` (thread, followers, what the caller may do, tracked
-field metadata; `{"enabled": false}` when off), `POST …/messages`, `PATCH …/messages/{id}`,
+field metadata; `{"enabled": false}` when off; the newest `limit` lines, 20 by default and at most 100,
+then `?before=<id of the oldest line shown>` for the page before it, with `has_more` saying older lines remain), `POST …/messages`, `PATCH …/messages/{id}`,
 `DELETE …/messages/{id}`, `POST …/messages/{id}/restore`, `PUT …/follow`; `GET /api/chatter/people?q=`
 for mentions. A new post publishes a live `chatter` event so open pages reload their thread.
 

@@ -69,8 +69,8 @@
 			(onRoles && authSession.canManageRoles) ||
 			(onSchedules && authSession.isOrgDeveloper) ||
 			(onDeskSettings && (authSession.canManageOrg || authSession.isDeveloper)) ||
-			(onOrgMembers && authSession.isDeveloper && authSession.canManageUsers) ||
-			(onOrgRoles && authSession.isDeveloper && authSession.canManageRoles) ||
+			(onOrgMembers && authSession.canManageUsers) ||
+			(onOrgRoles && authSession.canManageRoles) ||
 			(onOrgSchedules && authSession.isDeveloper && authSession.isOrgDeveloper) ||
 			(authSession.isDeveloper &&
 				!onDeskSettings &&

@@ -5,6 +5,35 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-12
+
+### Fixed
+
+- The Mantle page counts and lists databases, not organizations: the cache is kept per database, so a
+  company's own database counted as a second organization.
+- A record's chatter thread loads its newest 20 lines (`GET /api/chatter/...` takes `limit` and `before`, and
+  answers `has_more`) and the page has a "Load older" button, instead of every line up to 500 at once.
+- A list page with `<search>` but no `page_size` or `<filter>` searches and filters its rows in the browser,
+  over every value of the row, instead of sending `q` / `filter` to a source that ignores them. Facet chips and
+  the advanced filter apply to those lists too.
+
+## [0.3.0] - 2026-12-11
+
+### Added
+
+- Model `extends` and `inherits`: a plugin adds fields to another plugin's model (the owner opts in with
+  `"extensible": true`; the extender's columns live on the owner's table under its own field ids) or builds a
+  model of its own from it (the parent's fields carry over with their ids and follow the parent). Both need the
+  other plugin under `dependencies`. Upgrading a parent re-plans its children and extenders and is refused when
+  one cannot take the change. See `docs/architecture/models.md`.
+- `CONTRIBUTING.md`: pull requests go to `dev`, `main` follows once CI and the tests pass; versions follow
+  Semantic Versioning.
+
+### Changed
+
+- `model_schema` keeps one snapshot per plugin and table (migration 054): the unique index is now
+  (`model_id`, `plugin`). Uninstalling a plugin that only extends a model no longer touches the owner's table.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

@@ -7,34 +7,7 @@ order: 10
 ---
 ## Architecture Overview
 
-```
-┌─────────────────────────────────────────────────────┐
-│                   SvelteKit Frontend                 │
-│   Dynamic renderer · Plugin UI · Theme tokens       │
-└────────────────────────┬────────────────────────────┘
-                         │ REST / SSE      
-┌────────────────────────▼────────────────────────────┐
-│                    Aether Kernel (Rust)              │
-│                                                     │
-│  ┌──────────┐  ┌──────────┐  ┌───────────────────┐  │
-│  │  Router  │  │  Facets  │  │   Bridge Registry │  │
-│  │  (Axum)  │  │          │  │  AI · mail · pay  │  │
-│  └────┬─────┘  └────┬─────┘  │  storage · auth   │  │
-│       │             │        └───────────────────┘  │
-│  ┌────▼─────────────▼──────────────────────────┐    │
-│  │              WASM Host (Extism)            │    │
-│  │  Capability gating · Per-request instances  │    │
-│  │  Kernel commands · Cross-plugin events       │    │
-│  └────────────────────┬─────────────────────────┘   │
-└───────────────────────┼─────────────────────────────┘
-                        │
-          ┌─────────────▼─────────────┐
-          │        SurrealDB           │
-          │  NS: aether               │
-          │  DB: core  (kernel data)  │
-          │  DB: org_* (org data)     │
-          └───────────────────────────┘
-```
+![Aether Architecture Overview](./architecture-overview.svg)
 
 ## Topics
 

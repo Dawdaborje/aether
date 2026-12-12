@@ -18,7 +18,8 @@ export function builtInNav(
 	canManageUsers = false,
 	canManageOrg = false,
 	isOrgDeveloper = false,
-	canManageRoles = false
+	canManageRoles = false,
+	orgDb: string | null = null
 ): ThemeNav {
 	return {
 		header: 'Aether',
@@ -27,7 +28,8 @@ export function builtInNav(
 			canManageUsers,
 			canManageOrg,
 			isOrgDeveloper,
-			canManageRoles
+			canManageRoles,
+			orgDb
 		)
 	};
 }
@@ -38,14 +40,16 @@ export function manageNavItems(
 	canManageUsers = false,
 	canManageOrg = false,
 	isOrgDeveloper = false,
-	canManageRoles = false
+	canManageRoles = false,
+	orgDb: string | null = null
 ): NavItem[] {
 	const items = baseManageItems(
 		isDeveloper,
 		canManageUsers,
 		canManageOrg,
 		isOrgDeveloper,
-		canManageRoles
+		canManageRoles,
+		orgDb
 	);
 	return items;
 }
@@ -64,7 +68,8 @@ function baseManageItems(
 	canManageUsers: boolean,
 	canManageOrg: boolean,
 	isOrgDeveloper: boolean,
-	canManageRoles: boolean
+	canManageRoles: boolean,
+	orgDb: string | null
 ): NavItem[] {
 	const items: NavItem[] = isDeveloper
 		? [
@@ -77,6 +82,15 @@ function baseManageItems(
 				{ label: 'Bridges', href: '/desk/bridges', icon: 'plug' }
 			]
 		: [];
+	// Not a developer: Administration opens the organization's Members (or Roles) page, the only ones their roles allow.
+	if (!isDeveloper && orgDb && (canManageUsers || canManageRoles)) {
+		const page = canManageUsers ? 'members' : 'roles';
+		items.push({
+			label: 'Administration',
+			href: `/system-administration/organizations/${encodeURIComponent(orgDb)}/${page}`,
+			icon: 'building-2'
+		});
+	}
 	if (canManageUsers) {
 		items.push({ label: 'Users', href: '/users', icon: 'users' });
 	}
@@ -256,8 +270,8 @@ export function adminNav(
 	const org = `/system-administration/organizations/${encodeURIComponent(orgDb)}`;
 	const items: NavItem[] = [];
 	if (can.developer) items.push({ label: 'Organization', href: `${org}/overview`, icon: 'building-2' });
-	if (can.developer && can.users) items.push({ label: 'Users', href: `${org}/members`, icon: 'users' });
-	if (can.developer && can.roles) items.push({ label: 'Roles', href: `${org}/roles`, icon: 'shield' });
+	if (can.users) items.push({ label: 'Users', href: `${org}/members`, icon: 'users' });
+	if (can.roles) items.push({ label: 'Roles', href: `${org}/roles`, icon: 'shield' });
 	if (can.developer) items.push({ label: 'Audit log', href: `${org}/audit`, icon: 'clipboard-list' });
 	// What plugins provide (HR configuration, parties, …): once the Modules page, now the sidebar.
 	return { header, items: [...items, ...pluginLinks] };

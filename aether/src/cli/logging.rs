@@ -82,26 +82,93 @@ fn peek_config_file(args: &Args) -> Option<PathBuf> {
     default.exists().then_some(default)
 }
 
-struct Tee<A: Write, B: Write> {
-    a: A,
-    b: B,
-}
+/// Writes every record to each sink; one failing sink does not stop the others.
+struct Fanout(Vec<Box<dyn Write + Send>>);
 
-impl<A: Write, B: Write> Write for Tee<A, B> {
+impl Write for Fanout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.a.write(buf)?;
-        let _ = self.b.write_all(&buf[..n]);
-        Ok(n)
+        for sink in &mut self.0 {
+            let _ = sink.write_all(buf);
+        }
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.a.flush()?;
-        self.b.flush()?;
+        for sink in &mut self.0 {
+            let _ = sink.flush();
+        }
         Ok(())
     }
 }
 
-/// Configure `env_logger` for stderr and/or a log file.
+/// Where SurrealDB's own log lines go, when not into the main log: `--db-log-file`, else
+/// `[logging] db_filename`.
+fn resolve_db_log_file(args: &Args) -> Option<PathBuf> {
+    if let Some(path) = args.db_log_file.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        return Some(absolute_from_cwd(path));
+    }
+    let app_dir_override = args.app_dir.as_deref().map(absolute_from_cwd);
+    let (logging, app_dir) = peek_logging(peek_config_file(args).as_deref(), app_dir_override);
+    let base = app_dir.unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    logging.db_file_path(&base)
+}
+
+/// Records from the embedded SurrealDB and its storage engines.
+fn is_db_target(target: &str) -> bool {
+    let root = target.split("::").next().unwrap_or(target);
+    root.starts_with("surreal") || root == "rocksdb"
+}
+
+/// Sends SurrealDB's records to their own logger, everything else to the main one.
+struct Router {
+    main: env_logger::Logger,
+    db: env_logger::Logger,
+}
+
+impl Router {
+    fn pick(&self, target: &str, module: Option<&str>) -> &env_logger::Logger {
+        // SurrealDB's tracing spans reach `log` with the target `tracing::span`; only their module path says whose they are.
+        if is_db_target(target) || module.is_some_and(is_db_target) { &self.db } else { &self.main }
+    }
+}
+
+impl log::Log for Router {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        self.pick(metadata.target(), None).enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record) {
+        self.pick(record.target(), record.module_path()).log(record);
+    }
+
+    fn flush(&self) {
+        self.main.flush();
+        self.db.flush();
+    }
+}
+
+/// Open `path` for appending, creating its directory. `None` (with a note on stderr) when it cannot be.
+fn open_log_file(path: &PathBuf, what: &str) -> Option<Box<dyn Write + Send>> {
+    if let Some(parent) = path.parent()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        eprintln!("Could not create {what} directory {}: {error}", parent.display());
+        return None;
+    }
+    match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(file) => {
+            eprintln!("Logging {what} to {}", path.display());
+            Some(Box::new(file))
+        }
+        Err(error) => {
+            eprintln!("Could not open {what} file {}: {error}", path.display());
+            None
+        }
+    }
+}
+
+/// Configure `env_logger` for stderr and/or a log file, and optionally a separate sink
+/// (file and/or terminal pane) for SurrealDB's lines.
 pub fn init_logger(args: &Args) {
     let level = match LevelFilter::from_str(&args.log) {
         Ok(l) => l,
@@ -137,43 +204,51 @@ pub fn init_logger(args: &Args) {
         .filter_module("regalloc2", LevelFilter::Warn)
         .filter_module("extism", LevelFilter::Info);
 
-    if let Some(path) = &destination.file {
-        if let Some(parent) = path.parent()
-            && let Err(error) = fs::create_dir_all(parent)
-        {
-            eprintln!(
-                "Could not create log directory {}: {error}; logging to stderr only",
-                parent.display()
-            );
-            builder.target(env_logger::Target::Stderr).init();
-            return;
-        }
-        match OpenOptions::new().create(true).append(true).open(path) {
-            Ok(file) => {
-                let writer: Box<dyn Write + Send> = if destination.stdout {
-                    Box::new(Tee {
-                        a: file,
-                        b: io::stderr(),
-                    })
-                } else {
-                    Box::new(file)
-                };
-                builder.target(env_logger::Target::Pipe(writer));
-                eprintln!("Logging to {}", path.display());
-            }
-            Err(error) => {
-                eprintln!(
-                    "Could not open log file {}: {error}; logging to stderr only",
-                    path.display()
-                );
-                builder.target(env_logger::Target::Stderr);
-            }
-        }
-    } else {
-        builder.target(env_logger::Target::Stderr);
+    let panes = super::split_logs::start(args);
+    let split = panes.is_some();
+
+    let mut main_sinks: Vec<Box<dyn Write + Send>> = Vec::new();
+    let mut db_sinks: Vec<Box<dyn Write + Send>> = Vec::new();
+    if let Some(path) = &destination.file
+        && let Some(file) = open_log_file(path, "log")
+    {
+        main_sinks.push(file);
+    }
+    // stderr when nothing else takes the main log, or when asked for alongside the file.
+    if !split && (main_sinks.is_empty() || destination.stdout) {
+        main_sinks.push(Box::new(io::stderr()));
+    }
+    if let Some(path) = resolve_db_log_file(args)
+        && let Some(file) = open_log_file(&path, "database log")
+    {
+        db_sinks.push(file);
+    }
+    if let Some(panes) = panes {
+        main_sinks.push(panes.aether);
+        db_sinks.push(panes.db);
+        // Colour codes would be drawn as text inside the panes.
+        builder.write_style(env_logger::WriteStyle::Never);
     }
 
-    builder.init();
+    builder.target(env_logger::Target::Pipe(Box::new(Fanout(main_sinks))));
+    if db_sinks.is_empty() {
+        builder.init();
+        return;
+    }
+    let mut db_builder = env_logger::Builder::new();
+    db_builder
+        .filter_level(level)
+        .write_style(if split {
+            env_logger::WriteStyle::Never
+        } else {
+            env_logger::WriteStyle::Auto
+        })
+        .target(env_logger::Target::Pipe(Box::new(Fanout(db_sinks))));
+    let (main, db) = (builder.build(), db_builder.build());
+    let max = main.filter().max(db.filter());
+    if log::set_boxed_logger(Box::new(Router { main, db })).is_ok() {
+        log::set_max_level(max);
+    }
 }
 
 #[cfg(test)]
@@ -186,6 +261,22 @@ mod tests {
     fn args_with(rest: &[&str]) -> Args {
         Args::try_parse_from(std::iter::once("aether").chain(rest.iter().copied()))
             .expect("parse args")
+    }
+
+    #[test]
+    fn database_targets_are_routed_apart() {
+        for target in ["surrealdb::core::kvs", "surrealdb_core::dbs", "surrealkv::lsm", "rocksdb::db"] {
+            assert!(is_db_target(target), "{target}");
+        }
+        for target in ["aether::server", "aether_core::databases", "hyper::proto"] {
+            assert!(!is_db_target(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn db_log_file_flag_sets_path() {
+        let path = resolve_db_log_file(&args_with(&["--db-log-file", "/tmp/aether-db.log"]));
+        assert_eq!(path.as_deref(), Some(Path::new("/tmp/aether-db.log")));
     }
 
     #[test]

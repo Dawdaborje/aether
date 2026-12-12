@@ -95,7 +95,7 @@ You need the `aether` binary and a running SurrealDB. The [Extism CLI](https://g
 
 ## Status
 
-Version 0.2.0; see the [changelog](CHANGELOG.md) for what each release brings.
+Version 0.3.1; see the [changelog](CHANGELOG.md) for what each release brings.
 
 Aether began as an experiment by Dawda Borje Kujabi: a way to explore systems programming, capability-based security and plugin architecture. Building it has taught Dawda a great deal, and that experience has given the project a clear vision of what it is and what it stands for.
 
