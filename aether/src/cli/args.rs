@@ -121,6 +121,14 @@ pub struct Args {
     /// When writing a log file, do not also write to stderr
     pub no_log_stdout: bool,
 
+    #[arg(long = "db-log-file", value_name = "PATH")]
+    /// Write SurrealDB's log lines to this file instead of the main log. Overrides `[logging] db_filename`.
+    pub db_log_file: Option<String>,
+
+    #[arg(long = "split-logs", action = clap::ArgAction::SetTrue)]
+    /// With --serve in a terminal: show Aether's logs and SurrealDB's logs in two panes (q or Ctrl-C quits)
+    pub split_logs: bool,
+
     #[arg(long, value_name = "PATH")]
     /// Directory Aether stores plugins (WASM, manifests), compiled views and plugin configs in
     pub app_dir: Option<String>,
@@ -317,6 +325,10 @@ pub struct Args {
     #[arg(long)]
     /// Folder of the embedded database (or `memory`); overrides `path` under [database]
     pub db_path: Option<String>,
+
+    #[arg(long, value_name = "BOOL", num_args = 0..=1, default_missing_value = "true")]
+    /// Development mode (`--dev-mode` or `--dev-mode false`); overrides `is_development_mode` under [configuration]
+    pub dev_mode: Option<bool>,
 
     #[arg(long)]
     /// SurrealDB host; overrides `host` under [database]

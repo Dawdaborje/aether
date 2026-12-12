@@ -792,6 +792,10 @@ pub struct LoggingConfig {
     /// Also write to stderr when file logging is on. Default `true`.
     #[serde(default = "default_true")]
     pub stdout: bool,
+    /// File name inside `dir` for SurrealDB's own log lines. Unset: they stay in the main log.
+    /// Written even when `file = false`. `--db-log-file` overrides it.
+    #[serde(default)]
+    pub db_filename: Option<String>,
 }
 
 fn default_log_dir() -> String {
@@ -809,11 +813,23 @@ impl Default for LoggingConfig {
             dir: default_log_dir(),
             filename: default_log_filename(),
             stdout: true,
+            db_filename: None,
         }
     }
 }
 
 impl LoggingConfig {
+    /// Path of the SurrealDB log file when `db_filename` is set, else `None`.
+    pub fn db_file_path(&self, app_dir: &Path) -> Option<PathBuf> {
+        let name = self.db_filename.as_deref()?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let dir = self.dir.trim();
+        let dir = PathBuf::from(if dir.is_empty() { "logs" } else { dir });
+        Some(if dir.is_absolute() { dir } else { app_dir.join(dir) }.join(name))
+    }
+
     /// Path of the log file when file logging is enabled, else `None`.
     ///
     /// `dir` is resolved against `app_dir` when relative. Empty `filename` falls

@@ -325,7 +325,7 @@
 		<Field data-part="form.field" data-field={name}>
 			<FieldLabel class="text-xs font-medium text-muted-foreground">{label}</FieldLabel>
 			<FieldContent>
-				<div class="text-sm" data-part="form.markdown">
+				<div class="text-sm [&_table]:w-full" data-part="form.markdown">
 					<MarkdownBlocks blocks={parseMarkdown(String(value.current ?? ''))} />
 				</div>
 			</FieldContent>

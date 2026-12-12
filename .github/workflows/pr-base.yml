@@ -1,0 +1,20 @@
+name: pr-base
+
+# Pull requests go to `dev`; `main` only takes the merge of `dev` once CI and the tests pass (CONTRIBUTING.md).
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  from-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only `dev` may be merged into `main`
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$HEAD_REF" != "dev" ] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::Open the pull request against \`dev\`, not \`main\` (see CONTRIBUTING.md)."
+            exit 1
+          fi

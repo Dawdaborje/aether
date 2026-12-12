@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 560" width="820" height="560" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Aether Architecture Overview</title>
+  <desc id="arch-desc">SvelteKit Frontend communicates over REST and SSE with the Aether Kernel in Rust (Router, Facets, Bridge Registry, and Extism WASM Host), which connects to SurrealDB.</desc>
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fbff"/>
+      <stop offset="100%" stop-color="#eef5ff"/>
+    </linearGradient>
+    <linearGradient id="kernel-header" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2b8cf0"/>
+      <stop offset="100%" stop-color="#1d6fd8"/>
+    </linearGradient>
+    <linearGradient id="wasm-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1b2a4a"/>
+      <stop offset="100%" stop-color="#243b67"/>
+    </linearGradient>
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1b2a4a" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2b8cf0"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0" y="0" width="820" height="560" rx="20" fill="url(#bg-grad)" stroke="#cfe2fc" stroke-width="1.5"/>
+
+  <!-- 1. SvelteKit Frontend -->
+  <g filter="url(#card-shadow)">
+    <rect x="110" y="28" width="600" height="74" rx="14" fill="#ffffff" stroke="#4aa8ff" stroke-width="1.8"/>
+    <rect x="110" y="28" width="8" height="74" rx="4" fill="#4aa8ff"/>
+    <text x="410" y="59" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="18" font-weight="700" fill="#1b2a4a">SvelteKit Frontend</text>
+    <text x="410" y="83" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#475569">Dynamic renderer  ·  Plugin UI  ·  Theme tokens</text>
+  </g>
+
+  <!-- Arrow: Frontend -> Kernel -->
+  <line x1="410" y1="102" x2="410" y2="144" stroke="#2b8cf0" stroke-width="2.2" marker-end="url(#arrow)"/>
+  <rect x="362" y="110" width="96" height="22" rx="11" fill="#e0efff" stroke="#93c5fd" stroke-width="1"/>
+  <text x="410" y="125" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" fill="#1d6fd8">REST / SSE</text>
+
+  <!-- 2. Aether Kernel (Rust) -->
+  <g filter="url(#card-shadow)">
+    <rect x="60" y="150" width="700" height="252" rx="18" fill="#ffffff" stroke="#2b8cf0" stroke-width="2"/>
+    <path d="M 60 168 Q 60 150 78 150 L 742 150 Q 760 150 760 168 L 760 190 L 60 190 Z" fill="url(#kernel-header)"/>
+    <text x="410" y="176" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="16" font-weight="700" fill="#ffffff">Aether Kernel (Rust)</text>
+  </g>
+
+  <!-- Kernel Row 1: Router, Facets, Bridge Registry -->
+  <g>
+    <!-- Router -->
+    <rect x="86" y="210" width="184" height="72" rx="12" fill="#f0f7ff" stroke="#93c5fd" stroke-width="1.4"/>
+    <text x="178" y="241" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#1b2a4a">Router</text>
+    <text x="178" y="262" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" fill="#2b8cf0">Axum</text>
+
+    <!-- Facets -->
+    <rect x="292" y="210" width="184" height="72" rx="12" fill="#f0f7ff" stroke="#93c5fd" stroke-width="1.4"/>
+    <text x="384" y="241" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#1b2a4a">Facets</text>
+    <text x="384" y="262" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="#475569">Auth · Cache · Audit · Jobs</text>
+
+    <!-- Bridge Registry -->
+    <rect x="498" y="210" width="236" height="72" rx="12" fill="#f0f7ff" stroke="#93c5fd" stroke-width="1.4"/>
+    <text x="616" y="241" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15" font-weight="700" fill="#1b2a4a">Bridge Registry</text>
+    <text x="616" y="262" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="#475569">AI · Mail · Pay · Storage · Auth</text>
+  </g>
+
+  <!-- Arrows: Router & Facets -> WASM Host -->
+  <line x1="178" y1="282" x2="178" y2="306" stroke="#2b8cf0" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="384" y1="282" x2="384" y2="306" stroke="#2b8cf0" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="616" y1="282" x2="616" y2="306" stroke="#93c5fd" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+
+  <!-- Kernel Row 2: WASM Host (Extism) -->
+  <g>
+    <rect x="86" y="312" width="648" height="70" rx="12" fill="url(#wasm-grad)"/>
+    <text x="410" y="341" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="15.5" font-weight="700" fill="#ffffff">WASM Host (Extism · Lua · Rhai)</text>
+    <text x="410" y="364" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="12" font-weight="500" fill="#bae6fd">Capability gating  ·  Per-request instances  ·  Kernel commands  ·  Cross-plugin events</text>
+  </g>
+
+  <!-- Arrow: Kernel -> SurrealDB -->
+  <line x1="410" y1="402" x2="410" y2="438" stroke="#2b8cf0" stroke-width="2.2" marker-end="url(#arrow)"/>
+
+  <!-- 3. SurrealDB -->
+  <g filter="url(#card-shadow)">
+    <rect x="140" y="444" width="540" height="88" rx="14" fill="#ffffff" stroke="#2b8cf0" stroke-width="1.8"/>
+    <text x="410" y="472" text-anchor="middle" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#1b2a4a">SurrealDB</text>
+
+    <!-- DB Pills -->
+    <rect x="172" y="488" width="118" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+    <text x="231" y="506" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" fill="#1d6fd8">NS: aether</text>
+
+    <rect x="304" y="488" width="184" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+    <text x="396" y="506" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" fill="#1d6fd8">DB: core (kernel data)</text>
+
+    <rect x="502" y="488" width="146" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+    <text x="575" y="506" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600" fill="#1d6fd8">DB: org_* (org)</text>
+  </g>
+</svg>

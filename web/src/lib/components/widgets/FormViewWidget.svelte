@@ -16,6 +16,7 @@
 	import * as Alert from '$lib/components/ui/alert';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { FieldGroup } from '$lib/components/ui/field';
+	import { DetailSkeleton } from '$lib/components/ui/skeleton';
 	import { navHref } from '$lib/components/layout/nav';
 	import { getPageChrome } from '$lib/pages/pageChrome.svelte';
 	import {
@@ -127,7 +128,7 @@
 	const editing = $derived.by(() => {
 		const row = modal?.editing;
 		const key = row ? keyOf(row.id) : '';
-		return key && text(node.edit_function) ? key : '';
+		return key && (text(node.edit_function) || text(node.edit_source)) ? key : '';
 	});
 	/// `source`: a function that returns the record to edit (called with the page's route values).
 	const source = $derived(editing ? text(node.edit_source) : text(node.source));
@@ -248,6 +249,8 @@
 	const emptyNode = $derived((node.children ?? []).find((child) => child.type === 'empty'));
 
 	let loading = $state(false);
+	/** False until a record's first answer arrives: the form shows a skeleton, not empty fields. */
+	let hasLoaded = $state(false);
 	let saving = $state(false);
 	let failure = $state<string | null>(null);
 	/** The source failed (a link that is not valid, a record that is gone): there is nothing to fill in. */
@@ -425,11 +428,13 @@
 			return;
 		}
 		const current = ++latest;
+		if (identityChanged) hasLoaded = false;
 		loading = true;
 		const args = editing ? { ...page.args, id: editing } : page.args;
 		void page.call(source, args).then((result) => {
 			if (current !== latest) return;
 			loading = false;
+			hasLoaded = true;
 			noRecord = result.ok && (result.data === null || result.data === undefined);
 			// Nothing to edit: a form that creates, so its defaults apply.
 			if (noRecord && Object.keys(fieldDefaults).length > 0) {
@@ -581,10 +586,6 @@
 		</div>
 	{/if}
 
-	{#if loading}
-		<p class="text-sm text-muted-foreground">Loading…</p>
-	{/if}
-
 	{#if draftOffer}
 		<Alert.Root role="status">
 			<Alert.Title>Unsaved changes found</Alert.Title>
@@ -621,6 +622,8 @@
 			<Alert.Title>This page cannot be shown</Alert.Title>
 			<Alert.Description>{failure ?? 'It could not be loaded.'}</Alert.Description>
 		</Alert.Root>
+	{:else if loading && !hasLoaded}
+		<DetailSkeleton fields={6} />
 	{:else if noRecord && emptyNode}
 		<PageRenderer node={emptyNode} />
 	{:else}

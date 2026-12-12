@@ -157,26 +157,29 @@ pub async fn insert(db: &Surreal<Client>, new: &NewMessage) -> Result<Message, s
         .ok_or_else(|| surrealdb::Error::internal("chatter message was not created".to_string()))
 }
 
-/// A record's thread, oldest first. The trash is left out unless `with_trash`; kinds a viewer
-/// may not read (notes, for visitors) are left out through `kinds`.
+/// One page of a record's thread: the newest `limit` lines older than `before` (a line's ulid; none = from the
+/// newest), returned oldest first. The second value says whether older lines remain. The trash is left out
+/// unless `with_trash`; kinds a viewer may not read (notes, for visitors) are left out through `kinds`.
 pub async fn thread(
     db: &Surreal<Client>,
     model_id: &str,
     record_key: &str,
     kinds: &[Kind],
     with_trash: bool,
+    before: Option<&str>,
     limit: u32,
-) -> Result<Vec<Message>, surrealdb::Error> {
+) -> Result<(Vec<Message>, bool), surrealdb::Error> {
     let trash = if with_trash {
         ""
     } else {
         " AND deleted_at = NONE AND record_deleted_at = NONE"
     };
-    let mut response = db
+    let older = if before.is_some() { " AND ulid < $before" } else { "" };
+    let mut query = db
         .query(format!(
             "SELECT {COLUMNS} FROM chatter_messages \
-             WHERE model_id = $model AND record_key = $key AND kind IN $kinds{trash} \
-             ORDER BY ulid LIMIT $limit;"
+             WHERE model_id = $model AND record_key = $key AND kind IN $kinds{trash}{older} \
+             ORDER BY ulid DESC LIMIT $limit;"
         ))
         .bind(("model", model_id.to_string()))
         .bind(("key", record_key.to_string()))
@@ -187,11 +190,17 @@ pub async fn thread(
                 .map(|k| k.as_str().to_string())
                 .collect::<Vec<_>>(),
         ))
-        .bind(("limit", u64::from(limit)))
-        .await?
-        .check()?;
-    let rows: Vec<Row> = response.take(0)?;
-    Ok(rows.into_iter().map(Row::into_message).collect())
+        // One more than asked, to know whether there is an older page.
+        .bind(("limit", u64::from(limit) + 1));
+    if let Some(before) = before {
+        query = query.bind(("before", before.to_string()));
+    }
+    let mut response = query.await?.check()?;
+    let mut rows: Vec<Row> = response.take(0)?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    rows.reverse();
+    Ok((rows.into_iter().map(Row::into_message).collect(), more))
 }
 
 /// One line, trash included.
