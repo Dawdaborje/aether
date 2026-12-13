@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+
+### Fixed
+
+- A plugin that reads a dependency's model no longer has to answer the dependency's rule variables. A bare `$name`
+  in a rule is now asked of the plugin that owns the rule, so installing two apps together (Prism with Calendar,
+  Mail, Planner or HR) no longer fails with "plugin export `rule_var_…` is missing".
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
