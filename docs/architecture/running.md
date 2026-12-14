@@ -7,6 +7,33 @@ order: 380
 ---
 # Running Aether
 
+## Starting in an empty folder
+
+`aether -s` in a folder with nothing in it (hidden files and the `aether` program aside) writes an `aether.toml`,
+keeps its database in `db_data/` with no SurrealDB to install, and keeps files in `app_dir/`. It listens on
+`127.0.0.1` only, because whoever reaches the setup page first becomes the administrator. To let other machines in,
+finish setup, then set `[server] host = "0.0.0.0"` and read about HTTPS below. In a folder that already holds files
+nothing is written, and missing settings are reported.
+
+To back up such an installation, stop Aether and copy `aether.toml`, `db_data/` and `app_dir/`.
+
+## Editions
+
+| Edition | Plugins it carries |
+|---|---|
+| slim | none |
+| medium | the base workspace and accounting |
+| full | every open-source plugin |
+
+A new organization gets the base plugins installed; the others wait in the catalog. A newer download adds newer
+plugin versions to the catalog and never upgrades what an organization has installed. A plugin whose dependencies
+an edition does not carry is left out: medium has no `gl_erp` or `gl_hrms`, which need ERP and HRMS.
+
+`python3 scripts/release.py all` builds every edition for Linux (x86-64, arm64), Windows (x86-64) and macOS (arm64)
+into `dist/`, with checksums. `--target host` builds for this machine only and `--dry-run` shows the commands. It
+rebuilds the web app and the plugins first, reads the plugins from `../plugins/borjestech` (`--plugins`), and lists
+any build tool that is missing.
+
 ## Installing a release
 
 Each tagged release (`v*`) publishes two things:

@@ -16,6 +16,18 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
   in a rule is now asked of the plugin that owns the rule, so installing two apps together (Prism with Calendar,
   Mail, Planner or HR) no longer fails with "plugin export `rule_var_…` is missing".
 
+## [0.5.0] - 2026-12-13
+
+### Added
+
+- `aether -s` in an empty folder writes `aether.toml` (embedded database, this machine only) and opens the setup page.
+- Editions: slim, medium and full carry different plugins inside the binary; `scripts/release.py` builds them for
+  Linux, Windows and macOS. The web app is compiled into release builds.
+
+### Changed
+
+- `--http-port` keeps the `[server] host` from the settings file; before, it listened on every address.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

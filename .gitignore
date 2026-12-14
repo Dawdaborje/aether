@@ -39,3 +39,6 @@ history.txt
 p_focus.txt
 pane_0.txt
 lcov.info
+
+# Release downloads (scripts/release.py)
+/dist

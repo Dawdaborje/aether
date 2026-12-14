@@ -46,8 +46,10 @@ pub(crate) fn get_local_ip() -> String {
 }
 
 pub fn get_server_host(conf: Option<ServerConfig>, port: Option<u16>) -> String {
+    // `--http-port` changes the port only: it must not open a private server to the network.
     if let Some(port) = port {
-        return format!("0.0.0.0:{port}");
+        let host = conf.map_or_else(|| "0.0.0.0".to_string(), |server| server.host);
+        return format!("{host}:{port}");
     }
     if let Some(server_config) = conf {
         return format!("{}:{}", server_config.host, server_config.port);

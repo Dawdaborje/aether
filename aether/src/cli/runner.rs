@@ -674,7 +674,13 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(_host) = &args.serve {
+        if super::first_run::write_config_if_empty(&args, &current_path)? {
+            log::warn!("Empty folder: wrote aether.toml. The database goes in db_data, files in app_dir.");
+        }
         let ctx = serve_context(&args).await;
+        if let Err(err) = crate::server::bundle::load_into_catalog(&ctx).await {
+            log::error!("Could not add the carried plugins to the catalog: {err}");
+        }
         if let Err(err) = run_server(
             ctx.config,
             args.http_port,

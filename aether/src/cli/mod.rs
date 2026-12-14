@@ -1,6 +1,7 @@
 pub mod args;
 pub mod audit;
 pub mod db;
+pub mod first_run;
 pub mod generation;
 pub mod initialization;
 pub mod layout;
