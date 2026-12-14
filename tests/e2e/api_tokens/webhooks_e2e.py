@@ -83,7 +83,7 @@ def setting(key, value):
     check(f"setting {key}", code == 200, (code, body))
 
 
-code, body = admin.call("POST", "/api/ui/tokens", {"name": f"webhooks {RUN}", "scopes": {"functions": ["tokplug.win", "tokplug.quiet"]}})
+code, body = create_token(admin, {"name": f"webhooks {RUN}", "scopes": {"functions": ["tokplug.win", "tokplug.quiet"]}})
 token = body.get("token")
 check("a token to make the plugin announce events", code == 201, (code, body))
 

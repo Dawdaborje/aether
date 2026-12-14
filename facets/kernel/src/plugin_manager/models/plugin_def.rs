@@ -610,6 +610,9 @@ pub struct PluginManifest {
     /// Functions the AI assistant may call (`[[ai_tool]]`); see [`PluginAiToolDef`].
     #[serde(default)]
     pub ai_tool: Vec<PluginAiToolDef>,
+    /// Functions automations may `call` (`[[automation_action]]`); see [`PluginAutomationActionDef`].
+    #[serde(default)]
+    pub automation_action: Vec<PluginAutomationActionDef>,
     /// The plugin's own documentation (`[docs]`); see [`PluginDocsDef`]. Without this table the plugin has none.
     #[serde(default)]
     pub docs: Option<PluginDocsDef>,
@@ -1503,6 +1506,63 @@ pub struct PluginAiToolDef {
     pub writes: bool,
 }
 
+/// A function of the plugin that automations may call.
+///
+/// ```toml
+/// [[automation_action]]
+/// name = "create_invoice_draft"
+/// function = "create_invoice_draft"
+/// input = "schemas/invoice_draft_input.json"   # JSON Schema of `with`
+/// capability = "invoice::create"
+/// effects = ["money"]
+/// ```
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginAutomationActionDef {
+    pub name: String,
+    pub function: String,
+    /// Package file with the JSON Schema of the call's `with`.
+    pub input: String,
+    /// What the automation's identity needs to call it.
+    #[serde(default)]
+    pub capability: String,
+    /// What the function costs, so caps and change control can count it.
+    #[serde(default)]
+    pub effects: Vec<ActionEffect>,
+}
+
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActionEffect {
+    Money,
+    Message,
+}
+
+impl PluginAutomationActionDef {
+    pub fn validate(&self) -> Result<(), String> {
+        let name = &self.name;
+        if !plain_name(name, |c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
+        }) {
+            return Err(format!(
+                "the name `{name}` is lowercase letters, digits and `_`, at most 64 characters"
+            ));
+        }
+        if !plain_name(&self.function, |c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(format!("`{name}`: `function` names one of the plugin's functions"));
+        }
+        if !self.capability.is_empty() && !self.capability.contains("::") {
+            return Err(format!("`{name}`: `capability` is a kernel capability, like `db::mutate`"));
+        }
+        if self.input.trim().is_empty() {
+            return Err(format!("`{name}`: `input` names a JSON Schema file"));
+        }
+        Ok(())
+    }
+}
+
 fn no_arguments() -> serde_json::Value {
     serde_json::json!({ "type": "object", "properties": {} })
 }
@@ -1965,6 +2025,9 @@ pub enum ManifestError {
     #[error("`[[ai_tool]]`: {0}")]
     AiTool(String),
 
+    #[error("`[[automation_action]]`: {0}")]
+    AutomationAction(String),
+
     #[error("`[[api]]`: {0}")]
     Api(String),
 
@@ -2250,6 +2313,16 @@ impl PluginManifest {
                 if !names.insert(pack.name.clone()) {
                     return Err(wrap(format!("two packs are named `{}`", pack.name)));
                 }
+            }
+        }
+        let mut actions = std::collections::HashSet::new();
+        for action in &manifest.automation_action {
+            action.validate().map_err(ManifestError::AutomationAction)?;
+            if !actions.insert(action.name.clone()) {
+                return Err(ManifestError::AutomationAction(format!(
+                    "two actions are named `{}`",
+                    action.name
+                )));
             }
         }
         let mut tools = std::collections::HashSet::new();
@@ -2698,6 +2771,28 @@ mod command_tests {
         ] {
             assert!(
                 matches!(parse(text), Err(ManifestError::GifPack(_))),
+                "{label}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn automation_actions_are_read_and_checked() -> Result<(), ManifestError> {
+        let entry = "[[automation_action]]\nname = \"draft\"\nfunction = \"f\"\n\
+                     input = \"schemas/draft.json\"\ncapability = \"invoice::create\"\n";
+        let manifest = parse(&format!("{entry}effects = [\"money\", \"message\"]\n"))?;
+        assert_eq!(manifest.automation_action[0].effects.len(), 2);
+        assert!(parse(entry)?.automation_action[0].effects.is_empty());
+        for (label, text) in [
+            ("name", entry.replace("\"draft\"", "\"Bad Name\"")),
+            ("function", entry.replace("\"f\"", "\"a-b\"")),
+            ("capability", entry.replace("invoice::create", "invoice")),
+            ("input", entry.replace("schemas/draft.json", " ")),
+            ("twice", format!("{entry}{entry}")),
+        ] {
+            assert!(
+                matches!(parse(&text), Err(ManifestError::AutomationAction(_))),
                 "{label}"
             );
         }

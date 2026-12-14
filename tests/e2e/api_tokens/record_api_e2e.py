@@ -24,7 +24,7 @@ def sign_in(user, password):
 
 
 def make_token(b, name, scopes):
-    code, body = b.call("POST", "/api/ui/tokens", {"name": f"{name} {RUN}", "scopes": scopes})
+    code, body = create_token(b, {"name": f"{name} {RUN}", "scopes": scopes})
     check(f"a token '{name}' is made", code == 201, (code, body))
     return body.get("token")
 
@@ -154,6 +154,6 @@ check("a browser session reads through the API", code == 200, (code, body))
 code, body = owner_b.call("PATCH", f"{L}/{aid}", {"title": f"A2 {RUN}"})
 check("and changes with its CSRF token", code == 200, (code, body))
 code, body = owner_b.call("PATCH", f"{L}/{aid}", {"title": "no csrf"}, csrf=False)
-check("but not without it", code == 403 and body == {"error": "csrf"}, (code, body))
+check("but not without it", code == 403 and body["error"] == "csrf", (code, body))
 
 finish()

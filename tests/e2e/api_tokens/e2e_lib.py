@@ -2,7 +2,7 @@
 script-like client with only a bearer token, and a tiny checker. See README.md.
 
 Plain Python 3, no packages. AETHER_URL, AETHER_USER and AETHER_PASSWORD override the defaults."""
-import http.cookiejar, json, os, sys, urllib.request, urllib.error
+import base64, hmac, http.cookiejar, json, os, struct, sys, time, urllib.request, urllib.error
 
 BASE = os.environ.get("AETHER_URL", "http://127.0.0.1:17890")
 USER = os.environ.get("AETHER_USER", "owner")
@@ -60,3 +60,25 @@ def machine(method, path, token, body=None, extra=None):
         except Exception:
             return e.code, raw.decode(errors="replace")
 
+
+def totp(secret, step=None):
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    h = hmac.new(key, struct.pack(">Q", int(time.time() // 30) if step is None else step), "sha1").digest()
+    o = h[19] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10**6)
+
+def create_token(browser, body):
+    """Making a token takes a second factor given just now: set one up, use it, and take it away again, so the
+    person signs in by password alone on the next run."""
+    code, new = browser.call("POST", "/api/auth/mfa/enroll", {})
+    if code != 200:
+        sys.exit(f"cannot set up a second factor: {code} {new}")
+    code, done = browser.call("POST", "/api/auth/mfa/confirm", {"code": totp(new["secret"])})
+    if code != 200:
+        sys.exit(f"cannot confirm the second factor: {code} {done}")
+    recovery = done["recovery_codes"]
+    browser.call("POST", "/api/auth/mfa/step-up", {"code": recovery[0]})
+    try:
+        return browser.call("POST", "/api/ui/tokens", body)
+    finally:
+        browser.call("POST", "/api/auth/mfa/remove", {"code": recovery[1]})

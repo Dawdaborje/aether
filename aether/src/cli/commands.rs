@@ -20,7 +20,7 @@ pub(crate) fn operating_system_user() -> String {
     if clean.is_empty() { "unknown".to_string() } else { clean }
 }
 
-async fn state_for(ctx: DbContext) -> Result<AppState, String> {
+pub(crate) async fn state_for(ctx: DbContext) -> Result<AppState, String> {
     AppState::new(
         ctx.db.clone(),
         ctx.config,

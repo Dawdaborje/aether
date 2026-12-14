@@ -287,6 +287,8 @@ pub async fn csrf_protect(
         && !is_token_request(&path, request.headers(), &jar)
         && !is_nexus_request(&path, &jar)
         && !is_inbound_hook(&path)
+        // SCIM reads a bearer token and no cookie, so a forged browser request carries nothing it would use.
+        && !path.starts_with("/api/auth/scim/")
     {
         let peer = request
             .extensions()

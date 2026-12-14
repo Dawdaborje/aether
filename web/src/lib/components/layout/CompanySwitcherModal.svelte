@@ -25,7 +25,7 @@
 			disabled={companyStore.switching}
 			aria-current={current ? 'true' : undefined}
 			onclick={() => void companyStore.choose(company.id)}
-			class="flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 {current
+			class="flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 {current
 				? 'border-primary bg-primary/5'
 				: 'border-border hover:bg-accent'}"
 		>
@@ -61,7 +61,7 @@
 		}
 	}}
 >
-	<Dialog.Content>
+	<Dialog.Content class="pb-4">
 		<Dialog.Header>
 			<Dialog.Title>Switch company</Dialog.Title>
 			<Dialog.Description>

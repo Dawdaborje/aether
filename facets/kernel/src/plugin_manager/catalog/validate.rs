@@ -73,7 +73,7 @@ pub struct OfflineCheck {
     /// Manual routes that cannot be checked without the catalog (other plugins' pages, kernel screens).
     pub warnings: Vec<String>,
     /// Checks that were not made, and why (most need the catalog, which is a database).
-    pub skipped: Vec<&'static str>,
+    pub skipped: Vec<String>,
 }
 
 /// [`check_plugin`] without a database: parses and validates a package on disk and stops there.
@@ -127,7 +127,7 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
     validate_page_layouts(&pages, &layouts)?;
     read_app(&manifest, &manifest_path, &pages)?;
     let rule_files = read_rule_files(&package_dir).await?;
-    crate::data_model::rules::parse_all(
+    let rules = crate::data_model::rules::parse_all(
         &rule_files
             .iter()
             .map(|(path, text)| (logical_path(path), text.clone()))
@@ -138,6 +138,17 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
         plugin: manifest.plugin.name.clone(),
         problems: problems.join("; "),
     })?;
+
+    // Without the catalog the actions of the dependencies are not known.
+    let automations = read_automations(
+        &package_dir,
+        &manifest,
+        &models,
+        &rules,
+        &[],
+        &manifest.plugin.dependencies,
+    )
+    .await?;
 
     for declared in declared_files(&manifest) {
         resolve_package_file(&package_dir, declared).await?;
@@ -159,15 +170,36 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
         problems: problems.join("; "),
     })?;
     let (manuals, warnings) = super::stage::read_manuals(&package_dir, &manifest, &pages)?;
-    let mut skipped = vec![
+    let mut skipped: Vec<String> = [
         "links from this plugin's models to models of other plugins (need the catalog)",
         "components used from other plugins (need the catalog)",
         "model ids already taken in the catalog",
-    ];
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let mut unchecked_calls: Vec<&str> = automations
+        .definitions
+        .iter()
+        .flat_map(|def| &def.actions)
+        .filter_map(|action| match action {
+            crate::data_model::automations::Action::Call { action, .. } => action.split_once('.'),
+            _ => None,
+        })
+        .map(|(of, _)| of)
+        .filter(|of| manifest.plugin.dependencies.iter().any(|d| d == of))
+        .collect();
+    unchecked_calls.sort_unstable();
+    unchecked_calls.dedup();
+    if !unchecked_calls.is_empty() {
+        skipped.push(format!(
+            "automation calls into {} (need the catalog)",
+            unchecked_calls.join(", ")
+        ));
+    }
     if let Some(code_file) = manifest.plugin.code_file() {
         // A compiled plugin is checked before it is built; only a script is read here.
         if !manifest.plugin.is_script() && resolve_package_file(&package_dir, code_file).await.is_err() {
-            skipped.push("the WebAssembly module is not built yet (see the README), so it was not checked");
+            skipped.push("the WebAssembly module is not built yet (see the README), so it was not checked".to_string());
         }
     }
     if let Some(code_file) = manifest.plugin.code_file().filter(|_| manifest.plugin.is_script()) {

@@ -167,6 +167,26 @@ pub fn required<'a>(values: &'a Values, bridge: &str, name: &str) -> Result<&'a 
         .ok_or_else(|| ConfigError(format!("{bridge}: `{name}` is not set")))
 }
 
+/// What a mailbox bridge found since a position, for the kernel's inbound mail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Polled {
+    /// Where to go on from when `messages` is empty. Only the bridge reads it.
+    pub position: String,
+    /// Oldest first.
+    pub messages: Vec<NewMail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMail {
+    /// Where to go on from once this one is handled.
+    pub position: String,
+    /// The server's arrival time.
+    pub received_at: String,
+    /// The message as it arrived; only its headers when it was larger than the caller takes.
+    pub raw: Vec<u8>,
+    pub complete: bool,
+}
+
 /// How many seconds a bridge waits for its provider.
 pub const REQUEST_TIMEOUT_SECS: u64 = 30;
 

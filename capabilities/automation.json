@@ -1,0 +1,27 @@
+{
+  "code": "automation",
+  "name": "Automation",
+  "description": "The organization's automations: what is installed, what ran, and switching them.",
+  "capabilities": [
+    {
+      "code": "read",
+      "name": "See Automations",
+      "description": "List automations and their runs, dry-run one, and see what one may be built on; a person sees their own. Maps to automation::list, runs, simulate and sources."
+    },
+    {
+      "code": "run",
+      "name": "Run Automations",
+      "description": "Start a manual automation on a record the person can read. Maps to automation::run."
+    },
+    {
+      "code": "write",
+      "name": "Write Automations",
+      "description": "Save and delete automations for the signed-in person; they run with that person's rights. Maps to automation::save and delete."
+    },
+    {
+      "code": "manage",
+      "name": "Manage Automations",
+      "description": "Switch automations off and on and retry dead runs. Administrators only. Maps to automation::enable, disable and retry."
+    }
+  ]
+}

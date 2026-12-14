@@ -18,3 +18,14 @@ class PageTrail {
 }
 
 export const pageTrail = new PageTrail();
+
+/** Names a page that has no control panel. Call while the page's component is being set up. */
+export function titleCrumb(label: string): void {
+	$effect(() => {
+		const mine = [{ label }];
+		pageTrail.crumbs = mine;
+		return () => {
+			if (pageTrail.crumbs === mine) pageTrail.crumbs = null;
+		};
+	});
+}

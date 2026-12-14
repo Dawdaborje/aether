@@ -676,6 +676,29 @@ pub async fn set_setting(
             ),
         }
     } else {
+        // A value sign-in could not act on is refused here rather than locking people out later.
+        let valid = match key {
+            "auth.mfa.policy" => matches!(value.as_str(), Some("off" | "optional" | "required" | "required_for_roles")),
+            "auth.mfa.required_roles" => value.as_array().is_some_and(|roles| roles.iter().all(JsonValue::is_string)),
+            "auth.mfa.remember_days" | "auth.mfa.grace_days" => value
+                .as_i64()
+                .is_some_and(|days| (0..=crate::access::trusted_devices::MAX_DAYS).contains(&days)),
+            "org.timezone" => value.as_str().is_some_and(|zone| {
+                crate::scheduler::schedule::Recurrence::parse(Some("0 0 * * *"), None, Some(zone)).is_ok()
+            }),
+            _ => true,
+        };
+        if !valid {
+            return Err(SettingsError::Invalid(if key == "auth.mfa.policy" {
+                "the second step is `off`, `optional`, `required` or `required_for_roles`".into()
+            } else if key.ends_with("_days") {
+                "enter a number of days from 0 (off) to 90".into()
+            } else if key == "org.timezone" {
+                "enter a time zone name such as Europe/Stockholm".into()
+            } else {
+                "enter a list of role names, such as [\"org_admin\"]".into()
+            }));
+        }
         value
     };
 

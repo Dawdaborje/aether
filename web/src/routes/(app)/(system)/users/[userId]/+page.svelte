@@ -9,7 +9,8 @@
 	let { params }: { params: { userId: string } } = $props();
 
 	const userId = $derived(decodeURIComponent(params.userId));
-	const crumbLabel = $derived(userId.replace(/^users:/, '') || 'User');
+	let name = $state('');
+	const crumbLabel = $derived(name || 'User');
 
 	$effect(() => {
 		if (authSession.isLoading) return;
@@ -32,6 +33,6 @@
 {:else}
 	<div class="flex h-full min-h-0 w-full flex-col">
 		<ControlPanel crumbs={[{ label: 'Users', href: '/users' }, { label: crumbLabel }]} />
-		<MemberDetail db={orgStore.current} {userId} listHref="/users" />
+		<MemberDetail bind:name db={orgStore.current} {userId} listHref="/users" />
 	</div>
 {/if}

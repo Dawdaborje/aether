@@ -279,6 +279,17 @@ pub async fn set_session_org(
     Ok(())
 }
 
+/// Stamp a new session with when the factor was given on this trusted browser: earlier than now, so it never counts
+/// as a recent one.
+pub async fn set_session_mfa_at(db: &Surreal<Client>, session_id: &RecordId, unix: i64) -> Result<(), SessionError> {
+    db.query("UPDATE $target SET mfa_at = time::from_unix($at);")
+        .bind(("target", session_id.clone()))
+        .bind(("at", unix))
+        .await?
+        .check()?;
+    Ok(())
+}
+
 /// Stamp a session as having given a second factor now (the person just set one up in it).
 pub async fn set_session_mfa_now(db: &Surreal<Client>, session_id: &RecordId) -> Result<(), SessionError> {
     db.query("UPDATE $target SET mfa_at = time::now();")

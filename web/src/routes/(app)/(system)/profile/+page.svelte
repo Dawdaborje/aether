@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { titleCrumb } from '$lib/components/layout/pageTrail.svelte';
 	import { createMutation } from '@tanstack/svelte-query';
 	import { reportError } from '$lib/errors/report';
 	import { Button } from '$lib/components/ui/button';
@@ -90,6 +91,8 @@
 			photoWorking = false;
 		}
 	}
+
+	titleCrumb('Profile');
 </script>
 
 {#if user}

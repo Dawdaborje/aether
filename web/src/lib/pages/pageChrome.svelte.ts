@@ -32,6 +32,8 @@ export class PageChrome {
 	barOwner = $state.raw<object | null>(null);
 	/** The page shows a title bar (control panel) that forms can use. */
 	hasBar = $state(false);
+	/** The name of the record the page's main form shows; it replaces the page title in the breadcrumb. */
+	recordName = $state<string | null>(null);
 	/** The page's main form holds changes that are not saved. */
 	dirty = $state(false);
 	createLabel = $state('New');
@@ -126,6 +128,7 @@ export class PageChrome {
 
 	clear(): void {
 		this.createHref = null;
+		this.recordName = null;
 		this.createLabel = 'New';
 		this.searchable = false;
 		this.query = '';

@@ -7,7 +7,7 @@ order: 210
 ---
 # Import and export
 
-**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV and JSON out. Not built: locale-formatted export, `aether import` on the command line, `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
+**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV and JSON out. Not built: `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
 
 Getting data in is the first thing every new organization needs. The importer's promise: **you see exactly what will happen before it happens, and you can take it back.**
 
@@ -67,13 +67,56 @@ Row by row, with the code of any write: type coercion, `required`, choices, chec
 
 With a `key`, the same file twice updates nothing and duplicates nothing: unchanged rows are reported as `unchanged`. The job also stores a `file_hash`; an identical file is refused with "already imported" unless `force` is true. Rows that failed are written to `imports/<job>.errors.csv` in the plugin's storage: the original cells plus an `_error` column, ready to be fixed and imported alone.
 
+## From the command line
+
+```sh
+aether import --org acme --username ann --model crm.lead --file leads.csv [--mapping map.json] [--run] [--force]
+```
+
+The [Import screen](#the-flow) without a browser: the file is imported as `--username`, an active member of `--org`,
+through their rules, into a model whose file says `import`. It is a **dry run** unless `--run` is given. It prints the
+job's status and the rows refused (the first 200), and exits with 1 when the job fails or a row is refused. `--mapping`
+is a mapping as below; one without `columns` keeps the guessed columns. The server need not be running: the command runs
+the job itself (and any other import of that organization that is due), unless a scheduler takes it first. Put `import`
+or `export` first, or after `-c`, `-l`, `-e` and `-v`.
+
+## Export from a list
+
+A list offers **Export** when its model's file says `"export": true` (and the list does not say `export="false"`). The
+person picks CSV, Excel or JSON and, for CSV, how numbers and dates are written, and downloads every record they may
+read: not only the page shown, and not narrowed by the list's search. A large export is written in the background and
+the dialog waits for it; closing the dialog does not stop it.
+
+It goes through `kernel.export_ready`, `kernel.export_run` and `kernel.export_status`, so the plugin needs no
+`export::run` capability and no code. `export_run` takes only `model`, `filter`, `fields`, `format`, `include_id`,
+`notation` and `locale`; `on_done` and `ref` are dropped (on `kernel.import_start` too), so a caller cannot choose a
+function for the kernel to run.
+
+From the command line, as a member, under the same opt-in:
+
+```sh
+aether export --org acme --username ann --model crm.lead [--out leads.csv] [--format csv|csv.gz|xlsx|json|auto]
+              [--fields name,email] [--filter '{"status":"won"}'] [--locale fr] [--include-id] [--force]
+```
+
+The file is `<model>.<format>` in the current folder unless `--out` names it, and its ending picks the format. An
+existing file is kept unless `--force`. Like `import`, it needs no running server.
+
 ## Who can see a job
 
 Only the person who started it can read its status and report or undo it (`import_jobs.user`). Other members get the same answer as for a job that does not exist.
 
 ## Export
 
-`export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` writes the records of `model` matching `filter` to a file in the plugin's storage (`exports/<model>-<random>.<extension>`). It reads through the caller's rules, so an export contains exactly what the person can see. `fields` defaults to every field that is not deprecated, a many-to-many or a child table; `include_id` adds an `id` column first. Values stay as stored (ISO dates, decimals as plain text) and the headers are field names, so the file imports back with the same column names and changes nothing.
+`export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` writes the records of `model` matching `filter` to a file in the plugin's storage (`exports/<model>-<random>.<extension>`). It reads through the caller's rules, so an export contains exactly what the person can see. `fields` defaults to every field that is not deprecated, a many-to-many or a child table; `include_id` adds an `id` column first. Values stay as stored (ISO dates, decimals as plain text) and the headers are field names, so the file imports back with the same column names and changes nothing.
+
+**Numbers and dates as people write them.** Without `notation` or `locale` values are written as stored. `notation` is
+the one an import mapping takes, `{ decimal_comma, date_order }`; `locale` (`de`, `fr-FR`, `en-US`, `ja`, ...) picks it
+for you, and a locale the kernel does not list is refused (give `notation` then). Give one of the two, not both.
+Decimal and float fields use the comma where the notation does, and the file is then separated by `;`; dates are written
+`01/03/2026`, `03/01/2026` or `2026/03/01` and date-times add the time in UTC. Such a file imports back with the same
+`notation` in the mapping. Only `csv` and `csv.gz` change: `xlsx` and `json` keep their values, and a `preview` shows
+rows as stored.
 
 **Formats.** `format` is `csv` (the default, UTF-8 with a BOM, so spreadsheets open it correctly), `xlsx`, `csv.gz`, `json` or `auto`. `auto` picks by the row count (see *Export size tiers*): xlsx up to `export.xlsx_max_rows`, csv up to `export.csv_max_rows`, csv.gz beyond. An explicit format that cannot hold that many rows is switched: `xlsx` above `export.xlsx_max_rows` (or the 1 048 575 rows of one sheet) becomes what `auto` would pick, `csv` above `export.csv_max_rows` becomes `csv.gz`; the answer then names the asked-for format in `switched_from` (otherwise `null`). `json` and `csv.gz` are never switched.
 
@@ -171,7 +214,7 @@ Storing the file takes the whole file at once, so every export is held in memory
 | `import::undo { job }` | `import::run` | take back a finished real run |
 | `import::templates { model }` | `import::run` | field list and a CSV header line generated from the model |
 | `import::guess { model, headers }` | `import::run` | mapping proposal |
-| `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | `export::run` | write the file now (`{ storage_key, rows, bytes, format, switched_from, job, download }`), queue it (`{ job, status: "queued", count, format, switched_from }`) or preview it |
+| `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` | `export::run` | write the file now (`{ storage_key, rows, bytes, format, switched_from, job, download }`), queue it (`{ job, status: "queued", count, format, switched_from }`) or preview it |
 | `export::status { job }` | `export::run` | `{ job, status, format, rows, bytes, storage_key, download, error }` |
 
 Lua calls them as `imports.start`, `imports.status`, ... and `exports.run`, `exports.status`, Rhai as `imports::start`, `imports::status`, ... and `exports::run`, `exports::status`; the Rust SDK has `import` and `export` modules (`export::run`, `export::status`). The import job is a scheduler job of kind `import` on the queue `import`; when it ends, the function named by `on_done` is called with `{ job, status, ref }`.
@@ -190,7 +233,7 @@ Lua calls them as `imports.start`, `imports.status`, ... and `exports.run`, `exp
 
 ## Not built
 
-Locale formatting on export; the `import.json` hook file with header aliases and value maps (mappings can carry `values` instead); choosing `link_by` or value maps on the Import screen (it finds links by the target's title field); one file filling several models (import them one after the other, the linked ones first); `aether import --org ... --file ...`; importing from another system's database directly; recurring imports (a [file watch](watch.md) plus `import::start` does this).
+The `import.json` hook file with header aliases and value maps (mappings can carry `values` instead); choosing `link_by` or value maps on the Import screen (it finds links by the target's title field); one file filling several models (import them one after the other, the linked ones first); importing from another system's database directly; recurring imports (a [file watch](watch.md) plus `import::start` does this).
 
 ## Decisions
 

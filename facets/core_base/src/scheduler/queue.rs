@@ -344,10 +344,23 @@ pub async fn claim(
     limit: i64,
     lease_secs: i64,
 ) -> Result<Vec<Job>, QueueError> {
+    claim_filtered(db, node, queues, limit, lease_secs, "", "").await
+}
+
+/// [`claim`], taking only jobs of kind `only`, or none of kind `except` (`""` for either: no such filter).
+pub async fn claim_filtered(
+    db: &Surreal<Client>,
+    node: &str,
+    queues: &[String],
+    limit: i64,
+    lease_secs: i64,
+    only: &str,
+    except: &str,
+) -> Result<Vec<Job>, QueueError> {
     let surql = format!(
         r#"
         BEGIN TRANSACTION;
-        LET $due = (SELECT VALUE id FROM jobs WHERE ($all OR queue IN $queues) AND {CLAIMABLE} ORDER BY run_at LIMIT $limit);
+        LET $due = (SELECT VALUE id FROM jobs WHERE ($all OR queue IN $queues) AND ($only = '' OR kind = $only) AND kind != $except AND {CLAIMABLE} ORDER BY run_at LIMIT $limit);
         LET $claimed = (UPDATE jobs SET
                 state = 'running', locked_by = $node, locked_until = time::now() + <duration> $lease,
                 attempts += 1, date_started = time::now()
@@ -362,6 +375,8 @@ pub async fn claim(
     let mut response = db
         .query(surql)
         .bind(("all", queues.is_empty()))
+        .bind(("only", only.to_string()))
+        .bind(("except", except.to_string()))
         .bind(("queues", queues.to_vec()))
         .bind(("limit", limit))
         .bind(("node", node.to_string()))

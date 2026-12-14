@@ -3,6 +3,7 @@
   "name": "contact",
   "label": "Contact",
   "title_field": "name",
+  "export": true,
   "fields": [
     {
       "id": "fld_yxub73woyv",

@@ -71,6 +71,12 @@ pub struct PluginDbDefinition {
     /// The plugin's `[[ai_tool]]` entries: what the AI assistant may ask it for.
     #[serde(default)]
     pub ai_tools: Option<Vec<serde_json::Value>>,
+    /// The version's checked automations; synced into an organization at install and upgrade.
+    #[serde(default)]
+    pub automations: Option<Vec<serde_json::Value>>,
+    /// The version's `[[automation_action]]` entries, schemas read.
+    #[serde(default)]
+    pub automation_actions: Option<Vec<serde_json::Value>>,
     pub workspace: Option<String>,
     pub kind: Option<String>,
     pub artifact_path: Option<String>,

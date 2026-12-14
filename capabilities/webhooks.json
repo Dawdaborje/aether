@@ -1,0 +1,12 @@
+{
+  "code": "webhooks",
+  "name": "Webhooks",
+  "description": "Send the plugin's own events to outside addresses.",
+  "capabilities": [
+    {
+      "code": "manage",
+      "name": "Manage webhooks",
+      "description": "Subscribe an address to the plugin's own events (those with `webhook` in [[events]]), remove and list its subscriptions, and read their deliveries. Maps to kernel commands webhooks::subscribe, unsubscribe, list and deliveries."
+    }
+  ]
+}

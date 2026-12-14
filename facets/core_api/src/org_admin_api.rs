@@ -20,6 +20,7 @@ use aether_core::access::{
     audit::Actor,
     identity::{IdentityError, SESSION_COOKIE, identify, with_retry_after},
 };
+use aether_core::access::recent_mfa::RecentFactor;
 use aether_core::app_dir::AppDir;
 use aether_core::application::settings_api::{require_active_user, require_session};
 use aether_core::magic_link::{self, CreateMagicLink, PURPOSE_PASSWORD_RESET};
@@ -944,6 +945,7 @@ async fn kick_member(
 }
 
 async fn set_password(
+    _recent: RecentFactor,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((db, user_id)): Path<(String, String)>,
@@ -975,6 +977,7 @@ async fn set_password(
 }
 
 async fn send_password_reset(
+    _recent: RecentFactor,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((db, user_id)): Path<(String, String)>,
@@ -1389,6 +1392,7 @@ struct KernelPermissionsBody {
 /// Set what a custom role may do to the organization. Nobody can give a role a permission they lack.
 async fn role_kernel_permissions_put(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, role)): Path<(String, String)>,
     Json(body): Json<KernelPermissionsBody>,
@@ -1545,6 +1549,7 @@ struct RecordGrantsBody {
 /// what they open.
 async fn role_record_grants_put(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, role)): Path<(String, String)>,
     Json(body): Json<RecordGrantsBody>,
@@ -1581,6 +1586,7 @@ async fn role_record_grants_put(
 
 async fn create_role(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path(db): Path<String>,
     Json(body): Json<CreateRoleBody>,
@@ -1610,6 +1616,7 @@ async fn create_role(
 
 async fn patch_role(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, role)): Path<(String, String)>,
     Json(body): Json<PatchRoleBody>,
@@ -1654,6 +1661,7 @@ async fn patch_role(
 
 async fn delete_role(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, role)): Path<(String, String)>,
 ) -> Response {
@@ -1675,6 +1683,7 @@ async fn delete_role(
 
 async fn grant_role(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, user_id)): Path<(String, String)>,
     Json(body): Json<RoleBody>,
@@ -1732,7 +1741,8 @@ async fn change_scoped_role(state: &AppState, db: &str, user_id: &str, role: &st
     }
 }
 
-/// The roles a member was given for one scope only: `[{ role, scope }]`.
+/// The roles a member was given for one scope only: `[{ role, scope, name }]`. `name` is what the scope's provider calls
+/// it (a company's name), for scopes the reader is not in too; `null` when the provider no longer lists it.
 async fn scoped_roles(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1749,10 +1759,24 @@ async fn scoped_roles(
         }
     };
     match roles::scoped_grants(&org, &user_id).await {
-        Ok(rows) => Json(json!({
-            "grants": rows.into_iter().map(|(role, scope)| json!({ "role": role, "scope": scope })).collect::<Vec<_>>()
-        }))
-        .into_response(),
+        Ok(rows) => {
+            let mut entries = std::collections::HashMap::new();
+            let mut grants = Vec::with_capacity(rows.len());
+            for (role, scope) in rows {
+                let mut name = Value::Null;
+                if let Some((spec, key)) = roles::split_scope(&scope) {
+                    if !entries.contains_key(spec) {
+                        let listed = aether_core::plugin_manager::api::scope_entries(&state, &db, spec).await;
+                        entries.insert(spec.to_string(), listed);
+                    }
+                    if let Some(entry) = entries[spec].iter().find(|entry| entry["key"] == key) {
+                        name = entry["name"].clone();
+                    }
+                }
+                grants.push(json!({ "role": role, "scope": scope, "name": name }));
+            }
+            Json(json!({ "grants": grants })).into_response()
+        }
         Err(error) => {
             log::error!("scoped roles of `{user_id}`: {error}");
             failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
@@ -1791,6 +1815,7 @@ async fn set_developer(
 
 async fn grant_developer(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, user_id)): Path<(String, String)>,
 ) -> Response {
@@ -1799,6 +1824,7 @@ async fn grant_developer(
 
 async fn revoke_developer(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, user_id)): Path<(String, String)>,
 ) -> Response {
@@ -1807,6 +1833,7 @@ async fn revoke_developer(
 
 async fn revoke_role(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     headers: HeaderMap,
     Path((db, user_id, role)): Path<(String, String, String)>,
     Query(query): Query<ScopeQuery>,
@@ -1857,6 +1884,7 @@ async fn ownership_transfers(
 
 async fn transfer(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     uri: Uri,

@@ -1,11 +1,11 @@
 [plugin]
 name = "tokplug"
 label = "Token test"
-version = "0.9.0"
+version = "0.11.0"
 description = "Functions, models, events and hooks, to try API tokens, the record API, webhooks, hooks and imports."
 authors = [{ name = "Test", email = "test@example.com" }]
 dependencies = []
-capabilities = ["db::query", "db::mutate", "events::emit", "import::run", "export::run", "storage::read", "mail::thread"]
+capabilities = ["db::query", "db::mutate", "events::emit", "import::run", "export::run", "storage::read", "mail::thread", "mail::manage", "mail::unmatched"]
 access_models = [{ name = "lead", permissions = ["read", "write"] }, { name = "memo", permissions = ["read", "write"] }, { name = "contact", permissions = ["read", "write"] }]
 is_builtin = false
 script = "main.lua"

@@ -134,6 +134,7 @@ async fn audit_cached(
                 request_id = $__audit_request,
                 actor_type = $__audit_actor_type,
                 actor_id = $__audit_actor_id,
+                on_behalf_of = $__audit_on_behalf_of,
                 plugin = $__audit_plugin,
                 function_name = $__audit_function,
                 model = $__audit_model,
@@ -147,6 +148,7 @@ async fn audit_cached(
         .bind(("__audit_request", ctx.audit.request_id.clone()))
         .bind(("__audit_actor_type", ctx.audit.actor.kind().to_string()))
         .bind(("__audit_actor_id", ctx.audit.actor.id().map(str::to_string)))
+        .bind(("__audit_on_behalf_of", ctx.audit.actor.on_behalf_of().map(str::to_string)))
         .bind(("__audit_plugin", ctx.plugin_name.clone()))
         .bind(("__audit_function", ctx.function.clone()))
         .bind(("__audit_model", model.to_string()))
@@ -592,6 +594,7 @@ const RESERVED_TABLES: &[&str] = &[
     "history_redactions",
     "import_jobs",
     "import_rows",
+    "inbound_cursors",
     "inbound_hooks",
     "inbound_messages",
     "mail_inbox",
@@ -954,6 +957,7 @@ pub(super) async fn run_audited(
             request_id = $__audit_request,
             actor_type = $__audit_actor_type,
             actor_id = $__audit_actor_id,
+            on_behalf_of = $__audit_on_behalf_of,
             plugin = $__audit_plugin,
             function_name = $__audit_function,
             model = $__audit_model,
@@ -973,6 +977,7 @@ pub(super) async fn run_audited(
         .bind(("__audit_request", ctx.audit.request_id.clone()))
         .bind(("__audit_actor_type", ctx.audit.actor.kind().to_string()))
         .bind(("__audit_actor_id", ctx.audit.actor.id().map(str::to_string)))
+        .bind(("__audit_on_behalf_of", ctx.audit.actor.on_behalf_of().map(str::to_string)))
         .bind(("__audit_plugin", ctx.plugin_name.clone()))
         .bind(("__audit_function", ctx.function.clone()))
         .bind(("__audit_model", access.model))
@@ -1987,6 +1992,7 @@ pub(super) async fn plan_create_with<'a>(
         ));
         binds.extend(scope.binds);
     }
+    super::outbox::add(ctx, grant, "create", &mut extra, &mut binds).await?;
     Ok(Plan {
         access: Access {
             operation: "create",
@@ -2181,6 +2187,7 @@ pub(super) async fn plan_update_with<'a>(
                 .to_string()
         }
     };
+    super::outbox::add(ctx, grant, "update", &mut extra, &mut binds).await?;
     Ok(Plan {
         access: Access {
             operation: "update",
@@ -2297,6 +2304,7 @@ async fn plan_increment<'a>(
     );
     let mut extra = chatter_extra(grant, "update")?;
     add_record_check(&mut extra, &mut binds, scope, &req.model, "change");
+    super::outbox::add(ctx, grant, "update", &mut extra, &mut binds).await?;
     Ok(Plan {
         access: Access {
             operation: "update",
@@ -2360,6 +2368,7 @@ pub(super) async fn plan_delete_with<'a>(
         }
     }
     add_record_check(&mut extra, &mut binds, scope, &model, "delete");
+    super::outbox::add(ctx, grant, "delete", &mut extra, &mut binds).await?;
     Ok(Plan {
         access: Access {
             operation: "delete",
@@ -2381,6 +2390,9 @@ pub const MAX_TRANSACTION_OPS: usize = 500;
 /// Variables each write declares for itself. In a transaction every write gets its own copy
 /// (`$rows_0`, `$rows_1`, …) so one cannot overwrite another's.
 const PER_WRITE_VARIABLES: &[&str] = &[
+    "__ob_b",
+    "__ob_a",
+    "__ob_changed",
     "rows",
     "__table",
     "__key",
@@ -2504,7 +2516,8 @@ pub(super) async fn run_composed(
         statements.push_str(&format!(
             "{before}\n{body}\n\
              CREATE data_access SET request_id = $__audit_request, actor_type = $__audit_actor_type, \
-             actor_id = $__audit_actor_id, plugin = $__audit_plugin, function_name = $__audit_function, \
+             actor_id = $__audit_actor_id,
+             on_behalf_of = $__audit_on_behalf_of, plugin = $__audit_plugin, function_name = $__audit_function, \
              model = $__audit_model{suffix}, table_name = $__audit_table{suffix}, \
              operation = $__audit_operation{suffix}, record_ids = {ids}, \
              record_count = array::len($rows{suffix}), ip = $__audit_ip;\n{after}\n"
@@ -2554,6 +2567,7 @@ pub(super) async fn run_composed(
         .bind(("__audit_request", ctx.audit.request_id.clone()))
         .bind(("__audit_actor_type", ctx.audit.actor.kind().to_string()))
         .bind(("__audit_actor_id", ctx.audit.actor.id().map(str::to_string)))
+        .bind(("__audit_on_behalf_of", ctx.audit.actor.on_behalf_of().map(str::to_string)))
         .bind(("__audit_plugin", ctx.plugin_name.clone()))
         .bind(("__audit_function", ctx.function.clone()))
         .bind(("__audit_ip", ctx.audit.ip.clone()))

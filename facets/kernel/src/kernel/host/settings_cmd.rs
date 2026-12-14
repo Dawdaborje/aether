@@ -80,7 +80,7 @@ pub async fn get(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonVal
     Ok(json!({ "ok": true, "data": JsonValue::Object(found) }))
 }
 
-async fn caller_may_change(ctx: &PluginHostContext) -> Result<bool, HostError> {
+pub(super) async fn caller_may_change(ctx: &PluginHostContext) -> Result<bool, HostError> {
     match (ctx.audit.actor.kind(), ctx.audit.actor.id()) {
         ("system", _) => Ok(true),
         ("user", Some(user)) => {

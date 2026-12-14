@@ -114,7 +114,11 @@ pub(super) async fn unchanged_since_last_load(
 
 /// The plugin's `rules/*.json`, as package-relative paths with their text.
 pub(super) async fn read_rule_files(package_dir: &Path) -> Result<Vec<(PathBuf, String)>, CatalogError> {
-    let directory = package_dir.join(crate::data_model::rules::RULE_DIR);
+    read_json_files(package_dir, crate::data_model::rules::RULE_DIR).await
+}
+
+async fn read_json_files(package_dir: &Path, dir: &str) -> Result<Vec<(PathBuf, String)>, CatalogError> {
+    let directory = package_dir.join(dir);
     let mut found = Vec::new();
     let Ok(mut entries) = tokio::fs::read_dir(&directory).await else {
         return Ok(found);
@@ -139,14 +143,107 @@ pub(super) async fn read_rule_files(package_dir: &Path) -> Result<Vec<(PathBuf, 
     Ok(found)
 }
 
+pub(super) struct PluginAutomations {
+    /// The `automations/*.json` files.
+    pub files: Vec<(PathBuf, String)>,
+    pub definitions: Vec<crate::data_model::automations::AutomationDef>,
+    /// The plugin's own `[[automation_action]]` entries, schemas read.
+    pub actions: Vec<crate::data_model::automations::ActionSpec>,
+}
+
+/// The plugin's `[[automation_action]]` entries and `automations/*.json`, checked. `dependencies`
+/// are the actions of the plugins it depends on; `unchecked` the ones that are not at hand.
+pub(super) async fn read_automations(
+    package_dir: &Path,
+    manifest: &PluginManifest,
+    models: &[ModelDef],
+    rules: &[crate::data_model::RuleSet],
+    dependencies: &[crate::data_model::automations::ActionSpec],
+    unchecked: &[String],
+) -> Result<PluginAutomations, CatalogError> {
+    let plugin = &manifest.plugin.name;
+    let wrong = |problems: String| CatalogError::Automations {
+        plugin: plugin.clone(),
+        problems,
+    };
+    let mut actions = Vec::new();
+    for def in &manifest.automation_action {
+        let path = package_dir.join(resolve_package_file(package_dir, &def.input).await?);
+        let text = tokio::fs::read_to_string(&path).await.map_err(io_error(&path))?;
+        actions.push(crate::data_model::automations::ActionSpec {
+            plugin: plugin.clone(),
+            name: def.name.clone(),
+            function: def.function.clone(),
+            capability: def.capability.clone(),
+            effects: def
+                .effects
+                .iter()
+                .map(|effect| format!("{effect:?}").to_lowercase())
+                .collect(),
+            input: serde_json::from_str(&text)
+                .map_err(|error| wrong(format!("{}: {error}", def.input)))?,
+        });
+    }
+    let files = read_json_files(package_dir, crate::data_model::automations::AUTOMATION_DIR).await?;
+    let known: Vec<_> = actions.iter().chain(dependencies).cloned().collect();
+    let roles: Vec<String> = manifest.roles.iter().map(|role| role.name.clone()).collect();
+    let definitions = crate::data_model::automations::parse_all(
+        plugin,
+        &files
+            .iter()
+            .map(|(path, text)| (logical_path(path), text.clone()))
+            .collect::<Vec<_>>(),
+        models,
+        rules,
+        &roles,
+        &known,
+        unchecked,
+    )
+    .map_err(|problems| wrong(problems.join("; ")))?;
+    let problems = cannot_run(manifest, &definitions);
+    if !problems.is_empty() {
+        return Err(wrong(problems.join("; ")));
+    }
+    Ok(PluginAutomations {
+        files,
+        definitions,
+        actions,
+    })
+}
+
+/// What would keep a well-formed automation from ever running in this package.
+fn cannot_run(
+    manifest: &PluginManifest,
+    definitions: &[crate::data_model::automations::AutomationDef],
+) -> Vec<String> {
+    use crate::data_model::automations::Action;
+    let mut problems = Vec::new();
+    if definitions.is_empty() {
+        return problems;
+    }
+    if manifest.plugin.wasm_file.is_none() && manifest.plugin.script.is_none() {
+        problems.push("a plugin with automations needs code (`wasm_file` or `script`)".to_string());
+    }
+    for definition in definitions {
+        let writes = definition.actions.iter().any(|a| matches!(a, Action::Set(_) | Action::Assign { .. }));
+        if writes && !manifest.plugin.capabilities.iter().any(|cap| cap == "db::mutate") {
+            problems.push(format!("automation `{}` changes records: the plugin needs `db::mutate`", definition.name));
+        }
+    }
+    problems
+}
+
 /// Package-relative files, beyond `plugin.toml` and the WASM artifact, that
 /// the manifest points at.
 pub(super) fn declared_files(manifest: &PluginManifest) -> Vec<&str> {
+    // Input schemas of `[[automation_action]]` entries are part of the package.
+    let schemas = manifest.automation_action.iter().map(|action| action.input.as_str());
     manifest
         .theme
         .iter()
         .filter_map(|theme| theme.tokens_file.as_deref())
         .filter(|file| !file.is_empty())
+        .chain(schemas)
         .collect()
 }
 

@@ -7,6 +7,10 @@ export type MfaStatus = {
 	policy: string;
 	/** What the app's login needs now: `nothing`, `code` (their factor) or `enroll` (set one up first). */
 	needs: 'nothing' | 'code' | 'enroll';
+	/** An authenticator app is set up (`enrolled` is also true with only a passkey). */
+	app?: boolean;
+	/** Browsers this person is not asked for a code on. */
+	trusted_devices?: number;
 };
 
 /** The message of an error answer: the API's `{ error: "…" }` or the app API's `{ error: { message } }`. */

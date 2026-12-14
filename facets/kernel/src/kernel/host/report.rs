@@ -739,12 +739,12 @@ fn cmp_json(left: Option<&JsonValue>, right: Option<&JsonValue>) -> std::cmp::Or
 }
 
 async fn preview_limit(ctx: &PluginHostContext) -> u32 {
-    if let Some(value) = read_setting(&ctx.db, "settings_items").await {
+    if let Some(value) = read_setting(&ctx.db, "settings_items", PREVIEW_KEY).await {
         return normalize_preview_rows(Some(&value));
     }
     if let Ok(services) = ctx.services() {
         if let Some(core) = &services.core {
-            if let Some(value) = read_setting(core, "gl_settings_items").await {
+            if let Some(value) = read_setting(core, "gl_settings_items", PREVIEW_KEY).await {
                 return normalize_preview_rows(Some(&value));
             }
         }
@@ -752,13 +752,13 @@ async fn preview_limit(ctx: &PluginHostContext) -> u32 {
     aether_report::PREVIEW_DEFAULT
 }
 
-async fn read_setting(db: &crate::databases::Db, table: &str) -> Option<JsonValue> {
+pub(super) async fn read_setting(db: &crate::databases::Db, table: &str, key: &str) -> Option<JsonValue> {
     validate_ident(table).ok()?;
     let mut response = db
         .query(&format!(
             "SELECT s_value FROM {table} WHERE s_key = $key LIMIT 1;"
         ))
-        .bind(("key", PREVIEW_KEY.to_string()))
+        .bind(("key", key.to_string()))
         .await
         .ok()?;
     let rows: Vec<JsonValue> = response.take(0).ok()?;

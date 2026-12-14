@@ -1,6 +1,6 @@
 [package]
 name = "aether_core_api"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [features]
@@ -10,7 +10,6 @@ schemars = ["dep:schemars", "aether_core/schemars"]
 [dependencies]
 schemars = { version = "1", optional = true }
 aether_core = { path = "../core" }
-aether_core_base = { path = "../core_base" }
 aether_ai = { path = "../ai" }
 aether_orm = { path = "../orm" }
 aether_localization = { path = "../localization" }
@@ -32,3 +31,7 @@ chrono = "0.4"
 base64 = "0.22"
 rand = "0.10"
 time = "0.3"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"

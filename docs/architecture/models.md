@@ -188,6 +188,8 @@ Not checked: `db::increment`. An unset field compares equal to another unset one
 
 ### Importing files
 
+`"export": true` lets people download the records they may read from the model's lists (and with `aether export`).
+
 `"import": {}` lets people import CSV and XLSX files into the model from its lists; `"import": { "function": "import_employee", ... }`
 sends each imported row through a function of the plugin, with its own extra columns, the required fields it fills
 itself and an undo. Without `import` the model has no Import screen. See *Import and export* (`import_export.md`).

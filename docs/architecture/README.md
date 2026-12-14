@@ -28,16 +28,17 @@ These pages document the kernel and the platform features plugins build on. What
 | [API and webhooks](api_and_webhooks.md) | API tokens, the record API with generated OpenAPI and outgoing webhooks and inbound hooks (built) |
 | [Import and export](import_export.md) | CSV and XLSX importer with dry run, upsert keys and undo; CSV and JSON export (built) |
 | [Inbound mail](inbound_mail.md) | Email into records and chatter (mostly built) |
-| [Auth hardening](auth_hardening.md) | Second factor, passkeys, SAML, per-organization policy (proposal) |
+| [Auth hardening](auth_hardening.md) | Second factor, per-organization policy and step-up (built); passkeys, generic OIDC and SCIM (built) |
 | [Field encryption](field_encryption.md) | Per-field encryption with customer-held keys (proposal) |
 | [Sharing](sharing.md) | Share a record with a person or link, with expiry (proposal) |
 | [Automation](automation.md) | Rules that act, assignment, repeats, approvals (proposal) |
 | [Verification](verification.md) | Static checks, previews on a copy, upgrade pre-flight (proposal) |
 | [Document generation](document_generation.md) | One facet that renders Typst and Word templates to PDF and DOCX; HTML and CSS later (proposal) |
 | [Print](print.md) | Print buttons, batches, archiving and organization templates (proposal) |
-| [Views and reports](views_reports.md) | Pivot, graph, gantt, map, tree; saved reports (proposal) |
+| [Views and reports](views_reports.md) | Pivot, graph, gantt, map, tree; saved reports and snapshots |
 | [Customization](customization.md) | Theme edits and saved views (built), per-organization overlays and sandboxed hooks (partly built) |
 | [Federation](federation.md) | Signed, consented exchange between organizations (proposal) |
+| [SurrealDB features](surrealdb_features.md) | SurrealDB 3.x and 4.0 features worth adopting, and what SurrealDB Earth is (proposal) |
 | [Realtime](realtime.md) | WebSocket with topics, presence and typing for chat-like apps |
 | [Kernel improvements](kernel_improvements.md) | Review of the kernel and the work to do, in build order (partly built) |
 | [Custom pages](custom_pages.md) | Panes, live data and plugin layouts (partly built) |

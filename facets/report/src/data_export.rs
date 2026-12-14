@@ -102,6 +102,10 @@ pub fn choose_format(requested: Option<DataFormat>, rows: u64, tiers: &Tiers) ->
 
 /// One csv value: quoted when it holds a comma, quote or line break, or starts or ends with a space.
 pub fn csv_cell(value: &Value) -> String {
+    delimited_cell(value, ',')
+}
+
+fn delimited_cell(value: &Value, delimiter: char) -> String {
     let text = match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
@@ -109,7 +113,7 @@ pub fn csv_cell(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         other => other.to_string(),
     };
-    if text.contains([',', '"', '\n', '\r']) || text.starts_with(' ') || text.ends_with(' ') {
+    if text.contains([delimiter, '"', '\n', '\r']) || text.starts_with(' ') || text.ends_with(' ') {
         format!("\"{}\"", text.replace('"', "\"\""))
     } else {
         text
@@ -127,6 +131,7 @@ enum Sink {
 pub struct RowWriter {
     sink: Sink,
     columns: Vec<String>,
+    delimiter: char,
     rows: u64,
 }
 
@@ -138,18 +143,23 @@ fn xlsx_err(e: XlsxError) -> ReportError {
     ReportError::Invalid(format!("export: {e}"))
 }
 
-fn csv_line(out: &mut impl Write, cells: impl Iterator<Item = String>) -> Result<(), ReportError> {
-    let line = cells.collect::<Vec<_>>().join(",");
+fn csv_line(out: &mut impl Write, delimiter: char, cells: impl Iterator<Item = String>) -> Result<(), ReportError> {
+    let line = cells.collect::<Vec<_>>().join(delimiter.encode_utf8(&mut [0; 4]));
     out.write_all(line.as_bytes()).and_then(|()| out.write_all(b"\n")).map_err(io_err)
 }
 
 impl RowWriter {
     pub fn new(format: DataFormat, columns: Vec<String>) -> Result<RowWriter, ReportError> {
+        RowWriter::delimited(format, columns, ',')
+    }
+
+    /// [`RowWriter::new`] with the separator of csv and csv.gz files (`;` where the comma is the decimal mark).
+    pub fn delimited(format: DataFormat, columns: Vec<String>, delimiter: char) -> Result<RowWriter, ReportError> {
         let sink = match format {
             DataFormat::Csv | DataFormat::CsvGz => {
                 let mut out = Vec::new();
                 out.extend_from_slice("\u{feff}".as_bytes());
-                csv_line(&mut out, columns.iter().cloned())?;
+                csv_line(&mut out, delimiter, columns.iter().cloned())?;
                 if format == DataFormat::Csv {
                     Sink::Csv(out)
                 } else {
@@ -168,7 +178,7 @@ impl RowWriter {
                 Sink::Xlsx { workbook, sheet }
             }
         };
-        Ok(RowWriter { sink, columns, rows: 0 })
+        Ok(RowWriter { sink, columns, delimiter, rows: 0 })
     }
 
     /// Each row is an object; a missing field is an empty cell.
@@ -176,8 +186,8 @@ impl RowWriter {
         for row in rows {
             let cell = |name: &String| row.get(name).unwrap_or(&Value::Null);
             match &mut self.sink {
-                Sink::Csv(out) => csv_line(out, self.columns.iter().map(|c| csv_cell(cell(c))))?,
-                Sink::CsvGz(out) => csv_line(out, self.columns.iter().map(|c| csv_cell(cell(c))))?,
+                Sink::Csv(out) => csv_line(out, self.delimiter, self.columns.iter().map(|c| delimited_cell(cell(c), self.delimiter)))?,
+                Sink::CsvGz(out) => csv_line(out, self.delimiter, self.columns.iter().map(|c| delimited_cell(cell(c), self.delimiter)))?,
                 Sink::Json(out) => {
                     if self.rows > 0 {
                         out.push(b',');

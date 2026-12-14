@@ -278,7 +278,12 @@ async fn import_slice(state: &AppState, org_db: &str, db: &Db, row: &Value) -> R
     let mapping: Mapping = if let Some(used) = row["mapping_used"].as_object() {
         serde_json::from_value(Value::Object(used.clone())).map_err(|e| (format!("the mapping: {e}"), true))?
     } else if let Some(given) = row["mapping"].as_object() {
-        serde_json::from_value(Value::Object(given.clone())).map_err(|e| (format!("the mapping: {e}"), true))?
+        let mut given: Mapping = serde_json::from_value(Value::Object(given.clone())).map_err(|e| (format!("the mapping: {e}"), true))?;
+        // One that only says how the file is written (`notation`, `key`, ...) keeps the guessed columns.
+        if given.columns.is_empty() {
+            given.columns = guess(&table.headers, model, &std::collections::BTreeMap::new()).mapping.columns;
+        }
+        given
     } else {
         let guessed = guess(&table.headers, model, &std::collections::BTreeMap::new());
         db.query("UPDATE import_jobs SET guessed = $g WHERE ulid = $ulid;")

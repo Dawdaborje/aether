@@ -46,19 +46,22 @@
 		}
 	});
 
-	const crumbLabel = $derived(userId.replace(/^users:/, '') || 'User');
+	let name = $state('');
+	const crumbLabel = $derived(name || 'User');
 </script>
 
 {#if authSession.isDeveloper}
 	<div class="flex h-full min-h-0 w-full flex-col">
-		<ControlPanel crumbs={[{ label: 'Users', href: '/system-administration/users' }, { label: crumbLabel }]} />
+		<ControlPanel
+			crumbs={[{ label: 'Users', href: '/system-administration/users' }, { label: crumbLabel }]}
+		/>
 
 		{#if resolveFailed}
 			<p class="px-4 py-4 text-sm text-destructive md:px-6" role="alert">{resolveFailed}</p>
 		{:else if !orgDb}
 			<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">Opening user…</p>
 		{:else}
-			<MemberDetail db={orgDb} {userId} listHref="/system-administration/users" />
+			<MemberDetail bind:name db={orgDb} {userId} listHref="/system-administration/users" />
 		{/if}
 	</div>
 {:else}

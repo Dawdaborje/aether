@@ -333,7 +333,7 @@ impl RuleSet {
     }
 
     /// The transitions `roles` may make, whatever the record looks like.
-    fn transitions_for(&self, plugin: &str, roles: &[String]) -> Vec<&Transition> {
+    pub(super) fn transitions_for(&self, plugin: &str, roles: &[String]) -> Vec<&Transition> {
         match &self.workflow {
             Some(workflow) => workflow
                 .transitions
@@ -618,7 +618,7 @@ impl RuleSet {
     }
 }
 
-fn collect_variables(value: &Value, found: &mut BTreeSet<String>) {
+pub(super) fn collect_variables(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::String(text) => {
             if let Some(name) = variable_name(text) {
@@ -632,14 +632,14 @@ fn collect_variables(value: &Value, found: &mut BTreeSet<String>) {
 }
 
 /// `$name` is a variable; `$$name` is the text `$name`.
-fn variable_name(text: &str) -> Option<&str> {
+pub(super) fn variable_name(text: &str) -> Option<&str> {
     text.strip_prefix('$')
         .filter(|rest| !rest.is_empty() && !rest.starts_with('$'))
 }
 
 /// A filter with its variables replaced by their values and the obvious simplified away: an `and`
 /// holding a filter that matches nothing matches nothing, a list of one is that one.
-fn bind(filter: Filter, variables: &HashMap<String, Value>) -> Filter {
+pub fn bind(filter: Filter, variables: &HashMap<String, Value>) -> Filter {
     simplify(bind_variables(filter, variables))
 }
 

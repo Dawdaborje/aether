@@ -9,8 +9,8 @@ order: 40
 
 **Status: built**, apart from the few things listed under "Not built": [API tokens](#api-tokens), the [record API](#record-api)
 with its generated OpenAPI description, outgoing [webhooks](#webhooks) and [inbound hooks](#inbound-hooks).
-**Not built:** plugin commands to manage webhooks (`webhooks::*`), an IP allow-list per token,
-"recent second factor" before making a token, verification by a provider-specific bridge (Stripe, GitHub) for inbound hooks,
+Making a token takes a second factor given just now ([step-up](auth_hardening.md#step-up-slice-2-built)).
+**Not built:** verification by a provider-specific bridge (Stripe, GitHub) for inbound hooks,
 and a hook that queues its work and answers `202` at once. Choices are marked *Decide*
 in the last section.
 
@@ -31,9 +31,9 @@ every token of theirs (within 30 seconds on other servers, see below).
 A signed-in person (a token cannot make tokens) uses the endpoints, which are also what a profile page would call:
 
 ```
-POST   /api/ui/tokens   { "name": "nightly sync", "scopes": { ... }, "expires_days": 30 }
+POST   /api/ui/tokens   { "name": "nightly sync", "scopes": { ... }, "expires_days": 30, "allowed_ips": ["203.0.113.0/24"] }
                         -> 201 { "id", "token": "aet_...", "expires_days", "note" }   // the token is shown once
-GET    /api/ui/tokens   -> { "tokens": [ { id, name, prefix, scopes, created_at, expires_at, last_used_at, last_ip, revoked_at } ] }
+GET    /api/ui/tokens   -> { "tokens": [ { id, name, prefix, scopes, allowed_ips, created_at, expires_at, last_used_at, last_ip, revoked_at } ] }
 DELETE /api/ui/tokens/{id}
 ```
 
@@ -41,6 +41,13 @@ The token is sent as `Authorization: Bearer aet_...`. It is `aet_` and 64 hex ch
 recognisable. Only its SHA-256 is stored (in the core database, `api_tokens`); a person has at most 50 live tokens
 per organization. A token made without `expires_days` lasts 90 days; the longest allowed is `api.token_max_days`
 (365; 0 allows tokens that never expire).
+
+### Address allow-list
+
+`allowed_ips` limits where a token works from: up to 50 addresses (`203.0.113.7`, `2001:db8::1`) or ranges
+(`203.0.113.0/24`, `2001:db8::/32`). Without it, or empty, the token works from anywhere. A call from any other address,
+or from an unknown one, is answered `403`. It is set when the token is made; to change it, make a new token. Behind a
+reverse proxy, list the proxy in `server.trusted_proxies`, or every caller appears to be the proxy.
 
 ### Scopes
 
@@ -244,8 +251,20 @@ about the clock from a wrong secret. During the day after a rotation both secret
 
 ## Commands
 
-None for plugins yet: tokens, the record API and webhooks are kernel HTTP endpoints. Proposed, so a plugin can manage its
-own subscriptions: `webhooks::subscribe`, `unsubscribe`, `list` and `deliveries` (capability `webhooks::manage`).
+Tokens and the record API are kernel HTTP endpoints only. A plugin with the capability `webhooks::manage` manages its own
+webhook subscriptions, to **its own events only** (those with `webhook` in `[[events]]`): a webhook sends data out of the
+organization, so a plugin cannot send another plugin's.
+
+| Command | Lua / Rhai | Payload and answer |
+|---|---|---|
+| `webhooks::subscribe` | `webhooks.subscribe{...}` / `webhooks::subscribe(#{ ... })` | `{ name, url, events, conditions? }` -> `{ id, secret }`; `events` are short names, as `events::emit` takes them; the secret is shown once |
+| `webhooks::unsubscribe` | `webhooks.unsubscribe(id)` | `{ id }` -> `{ removed }` |
+| `webhooks::list` | `webhooks.list()` | `{ subscriptions: [...] }`, without secrets |
+| `webhooks::deliveries` | `webhooks.deliveries(id[, limit])` | `{ id, limit? }` -> `{ deliveries: [...] }`, newest first, 50 by default, 200 at most |
+
+A plugin sees and removes only what it made; an administrator sees every subscription and may change or remove any.
+Addresses are checked as for an administrator (`https`, public or in `webhooks.allowed_hosts`), and uninstalling the
+plugin removes its subscriptions. A plugin's `http_hosts` does not limit where its webhooks go.
 
 ## Settings
 

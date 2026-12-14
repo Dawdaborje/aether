@@ -67,6 +67,7 @@ export const xmlTagMap = {
 	posts: 'posts',
 	when: 'when',
 	composer: 'composer',
+	flow: 'flow',
 	call: 'call',
 	rail: 'rail',
 	orgchart: 'orgchart',

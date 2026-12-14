@@ -15,16 +15,16 @@ b.call("GET", "/api/auth/methods")
 code, body = b.call("POST", "/api/auth/login", {"username": USER, "password": PASSWORD})
 check("the owner signs in", code == 200, (code, body))
 
-code, body = b.call("POST", "/api/ui/tokens", {"name": "no scopes", "scopes": {}})
+code, body = create_token(b, {"name": "no scopes", "scopes": {}})
 check("a token with no scopes is refused", code == 422, (code, body))
-code, body = b.call("POST", "/api/ui/tokens", {"name": "x", "scopes": {"models": ["lead"]}})
+code, body = create_token(b, {"name": "x", "scopes": {"models": ["lead"]}})
 check("a malformed scope is refused", code == 422, (code, body))
-code, body = b.call("POST", "/api/ui/tokens", {"name": "too long", "scopes": {"plugins": ["tokplug"]}, "expires_days": 99999})
+code, body = create_token(b, {"name": "too long", "scopes": {"plugins": ["tokplug"]}, "expires_days": 99999})
 check("a token cannot outlast the organization's limit", code == 422, (code, body))
 
-code, plug = b.call("POST", "/api/ui/tokens", {"name": "whole plugin " + RUN, "scopes": {"plugins": ["tokplug"]}})
+code, plug = create_token(b, {"name": "whole plugin " + RUN, "scopes": {"plugins": ["tokplug"]}})
 check("a token for a plugin is made", code == 201 and plug.get("token", "").startswith("aet_"), (code, plug))
-code, one = b.call("POST", "/api/ui/tokens", {"name": "one function " + RUN, "scopes": {"functions": ["tokplug.ping"]}, "expires_days": 7})
+code, one = create_token(b, {"name": "one function " + RUN, "scopes": {"functions": ["tokplug.ping"]}, "expires_days": 7})
 check("a token for one function is made", code == 201, (code, one))
 code, listing = b.call("GET", "/api/ui/tokens")
 names = sorted(t["name"] for t in listing.get("tokens", []) if t["name"].endswith(RUN))
@@ -61,13 +61,25 @@ b2 = Browser()
 b2.call("GET", "/api/auth/methods")
 b2.call("POST", "/api/auth/login", {"username": USER, "password": PASSWORD})
 code, body = b2.call("POST", "/api/plugins/tokplug/ping", {"n": 1}, csrf=False, headers={"Authorization": "Bearer " + plug["token"]})
-check("a session cookie plus a token still needs the CSRF token", code == 403 and body == {"error": "csrf"}, (code, body))
+check("a session cookie plus a token still needs the CSRF token", code == 403 and body.get("error") == "csrf", (code, body))
 code, body = b2.call("POST", "/api/plugins/tokplug/ping", {"n": 1})
 check("the browser's own call works", code == 200, (code, body))
 
 # --- the audit trail says which token
 code, body = machine("POST", "/api/plugins/tokplug/ping", plug["token"], {"n": 2}, {"User-Agent": "my-script/1.0"})
 check("(another call, with a user agent)", code == 200)
+
+# --- an address allow-list (this script calls from 127.0.0.1)
+code, body = create_token(b, {"name": "bad address " + RUN, "scopes": {"plugins": ["tokplug"]}, "allowed_ips": ["office"]})
+check("an allow-list entry that is not an address is refused", code == 422, (code, body))
+for ips, wanted, what in (("203.0.113.0/24", 403, "outside the list is refused"), ("127.0.0.0/8", 200, "inside the list works")):
+    code, listed = create_token(b, {"name": f"from {ips} {RUN}", "scopes": {"plugins": ["tokplug"]}, "allowed_ips": [ips]})
+    check(f"a token limited to {ips} is made", code == 201, (code, listed))
+    code, body = machine("POST", "/api/plugins/tokplug/ping", listed.get("token"), {"n": 1})
+    check(f"a call {what}", code == wanted, (code, body))
+    # A forwarded address from a peer that is not a trusted proxy changes nothing.
+    code, body = machine("POST", "/api/plugins/tokplug/ping", listed.get("token"), {"n": 1}, {"X-Forwarded-For": "203.0.113.9"})
+    check(f"a claimed X-Forwarded-For does not change it ({ips})", code == wanted, (code, body))
 
 # --- revoking
 code, listing = b.call("GET", "/api/ui/tokens")

@@ -9,6 +9,7 @@
 		code = $bindable(''),
 		working,
 		confirmLabel,
+		errorId,
 		onconfirm,
 		onsaved
 	}: {
@@ -17,9 +18,18 @@
 		code?: string;
 		working: boolean;
 		confirmLabel: string;
+		/** The id of the message saying why the last code was refused. */
+		errorId?: string;
 		onconfirm: () => void;
 		onsaved: () => void;
 	} = $props();
+
+	const focus = (node: HTMLElement) => node.focus();
+
+	function submit(event: Event) {
+		event.preventDefault();
+		if (!working && code) onconfirm();
+	}
 </script>
 
 {#if recovery}
@@ -36,12 +46,17 @@
 	</p>
 	<code class="block rounded bg-muted p-2 text-sm break-all">{setup.secret}</code>
 	<a class="text-xs underline" href={setup.uri}>Open in an authenticator app on this device</a>
-	<Input
-		bind:value={code}
-		aria-label="Six-digit code from your authenticator app"
-		inputmode="numeric"
-		autocomplete="one-time-code"
-		placeholder="123456"
-	/>
-	<Button onclick={onconfirm} disabled={working || !code}>{confirmLabel}</Button>
+	<form class="space-y-3" onsubmit={submit}>
+		<Input
+			bind:value={code}
+			aria-label="Six-digit code from your authenticator app"
+			aria-invalid={errorId ? true : undefined}
+			aria-describedby={errorId}
+			inputmode="numeric"
+			autocomplete="one-time-code"
+			placeholder="123456"
+			{@attach focus}
+		/>
+		<Button type="submit" disabled={working || !code}>{confirmLabel}</Button>
+	</form>
 {/if}

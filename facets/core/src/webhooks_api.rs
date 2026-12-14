@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 use crate::access::audit::Actor;
 use crate::access::identity::{Identity, identify};
 use crate::state::{AppState, Databases};
-use crate::webhooks::{self, MAX_EVENTS_PER_SUBSCRIPTION, MAX_SUBSCRIPTIONS};
+use crate::webhooks::{self, MAX_EVENTS_PER_SUBSCRIPTION};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -114,20 +114,6 @@ async fn events_problem(admin: &Admin, events: &[String]) -> Result<Option<Strin
     Ok(None)
 }
 
-fn shown(row: &Value) -> Value {
-    let mut out = row.clone();
-    if let Some(map) = out.as_object_mut() {
-        map.remove("secret");
-        let rotating = map
-            .remove("secret_prev_until")
-            .and_then(|t| t.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()))
-            .is_some_and(|until| until > chrono::Utc::now());
-        map.remove("secret_prev");
-        map.insert("old_secret_still_signs".into(), json!(rotating));
-    }
-    out
-}
-
 async fn list(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -145,7 +131,7 @@ async fn list(
         .and_then(|r| r.check());
     match result {
         Ok(mut response) => match response.take::<Vec<Value>>(0) {
-            Ok(rows) => Json(json!({ "subscriptions": rows.iter().map(shown).collect::<Vec<_>>() })).into_response(),
+            Ok(rows) => Json(json!({ "subscriptions": rows.iter().map(webhooks::shown).collect::<Vec<_>>() })).into_response(),
             Err(error) => internal(error),
         },
         Err(error) => internal(error),
@@ -161,14 +147,6 @@ struct CreateBody {
     conditions: Option<Value>,
 }
 
-fn conditions_problem(conditions: &Option<Value>) -> Option<&'static str> {
-    match conditions {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(map)) if map.len() <= 20 && map.values().all(|v| !v.is_object() && !v.is_array()) => None,
-        _ => Some("`conditions` is an object of field = value, up to 20, with plain values"),
-    }
-}
-
 async fn create(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -180,67 +158,33 @@ async fn create(
         Ok(admin) => admin,
         Err(response) => return response,
     };
-    let name = body.name.trim();
-    if name.is_empty() || name.chars().count() > 80 {
-        return failure(StatusCode::UNPROCESSABLE_ENTITY, "name the webhook, in at most 80 characters");
-    }
-    if let Some(problem) = webhooks::url_problem(&body.url, allow_http(state.databases(), &admin).await) {
-        return failure(StatusCode::UNPROCESSABLE_ENTITY, problem);
-    }
-    if let Some(problem) = conditions_problem(&body.conditions) {
-        return failure(StatusCode::UNPROCESSABLE_ENTITY, problem);
-    }
     match events_problem(&admin, &body.events).await {
         Ok(None) => {}
         Ok(Some(problem)) => return failure(StatusCode::UNPROCESSABLE_ENTITY, problem),
         Err(response) => return response,
     }
-    let mut counted = match admin
-        .db
-        .query("SELECT count() AS count FROM webhook_subscriptions GROUP ALL;")
-        .await
-        .and_then(|r| r.check())
-    {
-        Ok(response) => response,
+    let secrets = match state.secrets() {
+        Ok(secrets) => secrets,
         Err(error) => return internal(error),
     };
-    let existing: Vec<Value> = counted.take(0).unwrap_or_default();
-    if existing.first().and_then(|r| r.get("count")).and_then(Value::as_u64).unwrap_or(0) >= MAX_SUBSCRIPTIONS as u64 {
-        return failure(StatusCode::UNPROCESSABLE_ENTITY, format!("at most {MAX_SUBSCRIPTIONS} webhooks"));
-    }
-    let secret = webhooks::generate_secret();
-    let stored = match state.secrets() {
-        Ok(secrets) => secrets.encrypt(&secret),
-        Err(error) => return internal(error),
+    let new = webhooks::NewSubscription {
+        name: &body.name,
+        url: &body.url,
+        events: &body.events,
+        conditions: body.conditions.as_ref(),
+        created_by: &admin.user,
+        plugin: None,
     };
-    let mut events = body.events.clone();
-    events.sort();
-    events.dedup();
-    let made = admin
-        .db
-        .query(
-            "CREATE webhook_subscriptions SET name = $name, url = $url, events = $events, conditions = $conditions, \
-             secret = $secret, created_by = $user RETURN <string> record::id(id) AS id;",
-        )
-        .bind(("name", name.to_string()))
-        .bind(("url", body.url.clone()))
-        .bind(("events", events))
-        .bind(("conditions", body.conditions.clone().filter(|c| !c.is_null())))
-        .bind(("secret", stored))
-        .bind(("user", admin.user.clone()))
-        .await
-        .and_then(|r| r.check());
-    match made {
-        Ok(mut response) => {
-            let rows: Vec<Value> = response.take(0).unwrap_or_default();
-            let id = rows.first().and_then(|r| r.get("id")).cloned().unwrap_or(Value::Null);
-            log::info!("{} webhook `{name}` made by {}", admin.identity.org_db, admin.user);
+    match webhooks::create_subscription(&admin.db, secrets, allow_http(state.databases(), &admin).await, new).await {
+        Ok((id, secret)) => {
+            log::info!("{} webhook `{}` made by {}", admin.identity.org_db, body.name.trim(), admin.user);
             (
                 StatusCode::CREATED,
                 Json(json!({ "id": id, "secret": secret, "note": "This is the only time the secret is shown." })),
             )
                 .into_response()
         }
+        Err(webhooks::WebhookError::Invalid(problem)) => failure(StatusCode::UNPROCESSABLE_ENTITY, problem),
         Err(error) => internal(error),
     }
 }
@@ -300,7 +244,7 @@ async fn update(
         query_binds.push(("events", json!(events)));
     }
     if body.conditions.is_some() {
-        if let Some(problem) = conditions_problem(&body.conditions) {
+        if let Some(problem) = webhooks::conditions_problem(&body.conditions) {
             return failure(StatusCode::UNPROCESSABLE_ENTITY, problem);
         }
         sets.push("conditions = $conditions");
@@ -472,22 +416,8 @@ async fn deliveries(
         Ok(admin) => admin,
         Err(response) => return response,
     };
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    let result = admin
-        .db
-        .query(
-            "SELECT ulid, event, status, attempts, http_status, error, response_head, duration_ms, replay_of, created_at, last_attempt_at \
-             FROM webhook_deliveries WHERE subscription = $id ORDER BY created_at DESC LIMIT $limit;",
-        )
-        .bind(("id", id))
-        .bind(("limit", limit))
-        .await
-        .and_then(|r| r.check());
-    match result {
-        Ok(mut response) => match response.take::<Vec<Value>>(0) {
-            Ok(rows) => Json(json!({ "deliveries": rows })).into_response(),
-            Err(error) => internal(error),
-        },
+    match webhooks::delivery_log(&admin.db, &id, query.limit.unwrap_or(50)).await {
+        Ok(rows) => Json(json!({ "deliveries": rows })).into_response(),
         Err(error) => internal(error),
     }
 }

@@ -1027,7 +1027,7 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
 
 /// The id (`users:abc`) of the account called `login` (a username or an email), looked up in the
 /// core database.
-async fn core_user_id(databases: &Databases, login: &str) -> Result<String, RoleError> {
+pub async fn core_user_id(databases: &Databases, login: &str) -> Result<String, RoleError> {
     let core = databases.platform().await?;
     let mut response = core
         .query("SELECT VALUE <string> id FROM users WHERE username = $login OR email = $login LIMIT 1;")

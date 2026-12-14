@@ -246,6 +246,24 @@ listener was down; the live query reconnects if the stream ends.
 Same-process paths (`--serve --watch`, Desk catalog reload) still invalidate Mantle
 immediately; they also emit signals so other nodes stay coherent.
 
+### Known gap: a disconnected server can miss a signal
+
+With several servers on one database, every connected server receives a new signal, and whichever handles the row
+first deletes it (the writer too: it ignores its own signal but still deletes the row). A server whose live query is
+down at that moment does not find the row in its drain on reconnect. The drain only recovers signals that nobody has
+handled, so it is complete for a single server only.
+
+What the server that missed it can then serve stale, until the entry expires:
+
+| Signal missed | Stale | For at most |
+|---|---|---|
+| `table_write` | cached rows and queries of that table | 10 min (rows), 2 min (queries) |
+| `plugin_surface` | pages, components and i18n, when the same plugin version was loaded again | about 1 hour |
+| `installed` | nothing: the watcher on `installed_plugins` clears it on reconnect | |
+
+Found by reading the code on 2026-12-14; not reproduced. Not fixed. The smallest fix is probably for a listener that
+reconnects to clear the cached entries these signals cover, as the role watcher already does for its tables.
+
 ## Desk inspector
 
 Developers open **`/desk/mantle`** (desk nav, superuser only).

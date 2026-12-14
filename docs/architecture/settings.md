@@ -80,3 +80,7 @@ be shared between processes.
 Besides the groups above, *Communication* holds email, SMS and every provider (SMTP, Resend, Twilio,
 Termii, Africa's Talking), and *Scheduler* configures [background jobs](scheduler.md). They are seeded
 by `aether --seed` like the rest. Every setting's label and key must be unique across the whole catalog.
+
+[Automations](automation.md) have `automation.max_depth`, `automation.max_per_hour`, `automation.max_run_secs`,
+`automation.max_messages_per_hour`, `automation.max_records_per_run` and `automation.run_keep_days`; their schedules
+run in the time zone of `org.timezone`.

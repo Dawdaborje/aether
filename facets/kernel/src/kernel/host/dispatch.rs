@@ -49,6 +49,15 @@ pub async fn kernel_command(
         "db::count" => db::db_count(ctx, &payload).await,
         "db::aggregate" => db::db_aggregate(ctx, &payload).await,
         "report::query" => super::report::report_query(ctx, &payload).await,
+        "report::save" => super::report_saved::save(ctx, &payload).await,
+        "report::submit" => super::report_jobs::submit(ctx, &payload).await,
+        "report::subscribe" => super::report_jobs::subscribe(ctx, &payload).await,
+        "report::board" => super::report_jobs::board(ctx, &payload).await,
+        "report::list" => super::report_saved::list(ctx, &payload).await,
+        "report::delete" => super::report_saved::delete(ctx, &payload).await,
+        "report::run" => super::report_saved::run(ctx, &payload).await,
+        "report::snapshot" => super::report_saved::snapshot(ctx, &payload).await,
+        "report::snapshots" => super::report_saved::snapshots(ctx, &payload).await,
         "report::export" => super::report::report_export(ctx, &payload).await,
         "report::sources" => super::report::report_sources(ctx, &payload).await,
         "db::search" => db::db_search(ctx, &payload).await,
@@ -105,6 +114,7 @@ pub async fn kernel_command(
         "storage::list" => storage::storage_list(ctx, &payload).await,
         "communication::send" => communication::send(ctx, &payload).await,
         "settings::get" => super::settings_cmd::get(ctx, &payload).await,
+        "auth::require_recent_mfa" => super::auth_cmd::require_recent_mfa(ctx, &payload),
         "settings::set" => super::settings_cmd::set(ctx, &payload).await,
         "overlay::get" => super::overlay_cmd::get(ctx, &payload).await,
         "overlay::apply" => super::overlay_cmd::apply(ctx, &payload).await,
@@ -120,6 +130,10 @@ pub async fn kernel_command(
         "org::scoped_role" => super::org::scoped_role(ctx, &payload).await,
         "org::scope_database" => super::org::scope_database(ctx, &payload).await,
         "org::visit_scope" => super::org::visit_scope(ctx, &payload).await,
+        "webhooks::subscribe" => super::webhook_cmd::subscribe(ctx, &payload).await,
+        "webhooks::unsubscribe" => super::webhook_cmd::unsubscribe(ctx, &payload).await,
+        "webhooks::list" => super::webhook_cmd::list(ctx).await,
+        "webhooks::deliveries" => super::webhook_cmd::deliveries(ctx, &payload).await,
         "org::create_member" => super::org::create_member(ctx, &payload).await,
         "org::invite" => super::org::invite(ctx, &payload).await,
         "magic_link::create" => super::magic_link::create(ctx, &payload).await,
@@ -293,6 +307,8 @@ pub async fn kernel_command(
         "mail::thread" => super::mail::mail_thread(ctx, &payload).await,
         "mail::reply" => super::mail::mail_reply(ctx, &payload).await,
         "mail::unmatched" => super::mail::mail_unmatched(ctx, &payload).await,
+        "mail::routes" => super::mail::mail_routes(ctx).await,
+        "mail::assign" => super::mail::mail_assign(ctx, &payload).await,
         "history::list" => super::history::history_list(ctx, &payload).await,
         "history::diff" => super::history::history_diff(ctx, &payload).await,
         "history::redact" => super::history::history_redact(ctx, &payload).await,
@@ -321,6 +337,14 @@ pub async fn kernel_command(
         "scheduler::enqueue" => scheduling::enqueue(ctx, &payload).await,
         "scheduler::enqueue_many" => scheduling::enqueue_many(ctx, &payload).await,
         "scheduler::job" => scheduling::job(ctx, &payload).await,
+        "automation::list" => Box::pin(super::automation_cmd::list(ctx)).await,
+        "automation::runs" => Box::pin(super::automation_cmd::runs(ctx, &payload)).await,
+        "automation::enable" => Box::pin(super::automation_cmd::switch(ctx, &payload, true)).await,
+        "automation::disable" => Box::pin(super::automation_cmd::switch(ctx, &payload, false)).await,
+        "automation::retry" => Box::pin(super::automation_cmd::retry(ctx, &payload)).await,
+        "automation::save" => Box::pin(super::automation_cmd::save(ctx, &payload)).await,
+        "automation::delete" => Box::pin(super::automation_cmd::delete(ctx, &payload)).await,
+        "automation::run" | "automation::simulate" | "automation::sources" => Box::pin(super::automation_cmd::on_server(ctx, command, &payload)).await,
         "scheduler::cancel_job" => scheduling::cancel_job(ctx, &payload).await,
         "scheduler::register" => scheduling::register(ctx, &payload).await,
         "scheduler::cancel" => scheduling::cancel(ctx, &payload).await,
@@ -511,12 +535,16 @@ enum DryRun {
 fn in_dry_run(command: &str) -> DryRun {
     match command {
         "db::get" | "db::find" | "db::query" | "db::related" | "db::transitions" | "db::tree" | "db::count"
-        | "db::aggregate" | "db::search" | "report::query" | "report::sources" | "db::create" | "db::update"
+        | "db::aggregate" | "db::search" | "report::query" | "report::sources" | "report::list" | "report::run"
+        | "report::snapshots"
+        | "report::board" | "db::create" | "db::update"
         | "db::upsert" | "db::increment" | "db::transaction" | "cache::get" | "cache::get_row"
         | "cache::get_list" | "cache::get_meta" | "fs::read" | "fs::list" | "fs::stat" | "storage::read"
         | "storage::list" | "settings::get" | "overlay::get" | "hook::list" | "hook::get" | "org::members"
         | "org::plugins" | "org::scoped_role" | "media::read" | "context::get" | "organization::get"
-        | "plugins::call" | "plugins::available" | "history::list" | "history::diff" | "mail::thread" => DryRun::Run,
+        | "plugins::call" | "plugins::available" | "history::list" | "history::diff" | "mail::thread"
+        | "webhooks::list" | "webhooks::deliveries" | "auth::require_recent_mfa" | "automation::list"
+        | "automation::runs" | "automation::simulate" | "automation::sources" => DryRun::Run,
         "events::emit" | "notify::send" | "realtime::publish" | "cache::set" | "cache::set_row"
         | "cache::invalidate_row" | "cache::set_list" | "cache::set_meta" | "cache::set_agg"
         | "cache::invalidate" | "cache::clear" => DryRun::Skip,
@@ -649,6 +677,10 @@ mod tests {
             "org::visit_scope",
             "org::create_member",
             "org::invite",
+            "webhooks::subscribe",
+            "webhooks::unsubscribe",
+            "webhooks::list",
+            "webhooks::deliveries",
             "events::emit",
             "events::subscribe",
             "events::unsubscribe",
@@ -663,10 +695,13 @@ mod tests {
             "import::templates",
             "import::guess",
             "export::run",
+            "auth::require_recent_mfa",
             "export::status",
             "mail::thread",
             "mail::reply",
             "mail::unmatched",
+            "mail::routes",
+            "mail::assign",
             "history::list",
             "history::diff",
             "history::restore",
@@ -694,12 +729,31 @@ mod tests {
             "overlay::get",
             "overlay::apply",
             "overlay::revert",
+            "report::save",
+            "report::submit",
+            "report::subscribe",
+            "report::board",
+            "report::list",
+            "report::delete",
+            "report::run",
+            "report::snapshot",
+            "report::snapshots",
             "hook::list",
             "hook::get",
             "hook::preview",
             "hook::save",
             "hook::enable",
             "hook::disable",
+            "automation::list",
+            "automation::runs",
+            "automation::run",
+            "automation::simulate",
+            "automation::enable",
+            "automation::disable",
+            "automation::retry",
+            "automation::save",
+            "automation::delete",
+            "automation::sources",
         ];
         let ctx = dummy_ctx(&[]);
         for command in commands {

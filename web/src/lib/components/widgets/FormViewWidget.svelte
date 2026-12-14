@@ -286,6 +286,17 @@
 	}
 	const dirty = $derived(snapshot() !== baseline);
 
+	// The breadcrumb names the record as last loaded or saved, not as being typed.
+	$effect(() => {
+		if (!chrome || !claimed || !recordKey) return;
+		const record = JSON.parse(baseline) as Record<string, unknown>;
+		const name = record.display_name ?? record.name;
+		chrome.recordName = typeof name === 'string' && name ? name : null;
+		return () => {
+			chrome.recordName = null;
+		};
+	});
+
 	// Unsaved changes: a `*` by the page name, a question before leaving, and drafts kept on
 	// this device (localStorage) so an edit survives a reload or a decision to come back later.
 	// Drafts are per page; rows edited in a pop-up would share one, so they keep none.

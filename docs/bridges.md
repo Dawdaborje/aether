@@ -7,7 +7,7 @@ order: 60
 ---
 ## Aether Bridges
 
-Bridges are first-party integrations compiled into the kernel. A bridge's settings and credentials live in the database settings (global, with an organization override), secrets encrypted; nothing about a bridge is written in `aether.toml`. Implemented so far: the messaging bridges (SMTP, Resend, Twilio, Termii, Africa's Talking; see [Communication](architecture/communication.md)), **Paystack**, **OpenStreetMap**, **Jitsi Meet** (meeting links), **Collabora Online** (office editing) **JMAP** and **IMAP** (a person's own mailbox), which plugins call with `bridge::call`. The table below is the plan; the rest are still empty crates.
+Bridges are first-party integrations compiled into the kernel. A bridge's settings and credentials live in the database settings (global, with an organization override), secrets encrypted; nothing about a bridge is written in `aether.toml`. Implemented so far: the messaging bridges (SMTP, Resend, Twilio, Termii, Africa's Talking; see [Communication](architecture/communication.md)), **Paystack**, **OpenStreetMap**, **Jitsi Meet** (meeting links), **Collabora Online** (office editing) **JMAP** and **IMAP** (a person's own mailbox), which plugins call with `bridge::call`. **OpenID Connect** signs people in through any provider that speaks it, including Keycloak, Authentik, Auth0 and Microsoft; plugins do not call it (setup: [Auth hardening](architecture/auth_hardening.md#identity-providers)). The table below is the plan; the rest are still empty crates.
 
 | Bridge | Category |
 |---|---|
@@ -19,7 +19,7 @@ Bridges are first-party integrations compiled into the kernel. A bridge's settin
 | Brevo | Email / SMTP |
 | Mayan EDMS | Document management |
 | Nextcloud | File storage |
-| Keycloak | Identity provider |
+| OpenID Connect | Sign-in with any identity provider |
 | OpenSearch | Search and vector search; general purpose, also used by [deduplication](architecture/deduplication.md#opensearch-a-bridge-any-plugin-can-use) |
 | DHIS2 | Health data (Africa) |
 | OpenIMIS | Health insurance |

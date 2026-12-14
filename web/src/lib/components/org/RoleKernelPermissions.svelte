@@ -61,7 +61,6 @@
 </script>
 
 <section class="space-y-3">
-	<h2 class="text-base font-medium tracking-tight">Organization permissions</h2>
 	{#if items === null}
 		<Skeleton class="h-20 w-full rounded-md" />
 	{:else if failed}

@@ -30,8 +30,8 @@ pub const SCOPE_COLUMN: &str = "_scope";
 pub async fn roles(ctx: &PluginHostContext) -> Result<&Vec<String>, HostError> {
     ctx.roles_cache
         .get_or_try_init(|| async {
-            match ctx.audit.actor.id() {
-                Some(user) if ctx.audit.actor.kind() == "user" => {
+            match ctx.audit.actor.person() {
+                Some(user) => {
                     let mut names = if let Some(services) = ctx.services.as_ref() {
                         crate::roles::roles_of_cached(&services.cache, &ctx.database, &ctx.db, user)
                             .await
@@ -209,6 +209,16 @@ pub fn enter_scope(cache: &crate::access::RuleCache, spec: &str, key: &str, visi
     cache.set("scope.visited", visited);
 }
 
+/// [`enter_scope`] for a person, only if the provider lets them into `key`. False: it does not.
+pub async fn enter_if_allowed(ctx: &PluginHostContext, spec: &str, key: &str, visited: JsonValue) -> Result<bool, HostError> {
+    let allowed = scope_answer(ctx, spec, "allowed").await?;
+    let in_it = allowed.as_array().is_some_and(|keys| keys.iter().any(|one| one.as_str() == Some(key)));
+    if in_it {
+        enter_scope(&ctx.rule_cache, spec, key, visited);
+    }
+    Ok(in_it)
+}
+
 /// What the plugin that provides `scope` (`<plugin>.<name>`) answers for the caller: `allowed` or `current`.
 async fn scope_answer(ctx: &PluginHostContext, scope: &str, what: &str) -> Result<JsonValue, HostError> {
     let (plugin, name) = scope
@@ -363,13 +373,13 @@ async fn owned_scope(
             return Ok(Some(rules));
         }
     }
-    let crate::access::audit::Actor::User(user) = &ctx.audit.actor else {
+    let Some(user) = ctx.audit.actor.person() else {
         return Ok(None);
     };
     let bind = format!("{prefix}_owner");
     let own = format!("{} = ${bind}", crate::data_model::OWNER_COLUMN);
     rules.sql = if rules.sql.is_empty() { own } else { format!("({}) AND {own}", rules.sql) };
-    rules.binds.push((bind, JsonValue::String(user.clone())));
+    rules.binds.push((bind, JsonValue::String(user.to_string())));
     Ok(Some(rules))
 }
 

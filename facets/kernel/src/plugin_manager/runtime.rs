@@ -1334,6 +1334,8 @@ mod tests {
             event_listeners: None,
             roles: None,
             ai_tools: None,
+            automations: None,
+            automation_actions: None,
             workspace: None,
             kind: None,
             artifact_path: Some(format!("plugins/{name}/{version}/plugin.wasm")),

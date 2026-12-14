@@ -15,6 +15,7 @@
 //! an upgrade needs in an organization's database.
 
 pub mod apply;
+pub mod automations;
 pub mod compute;
 pub mod decimal;
 pub mod definition;

@@ -2,6 +2,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import * as Popover from '$lib/components/ui/popover';
 	import type { SearchPickerItem } from './types';
 
 	const DEFAULT_VISIBLE = 5;
@@ -47,7 +48,6 @@
 
 	let open = $state(false);
 	let query = $state('');
-	let rootEl = $state<HTMLDivElement | null>(null);
 
 	const selected = $derived(items.find((item) => item.id === value) ?? null);
 
@@ -101,123 +101,124 @@
 		open = false;
 		query = '';
 	}
-
-	function onWindowPointerDown(event: PointerEvent) {
-		if (!open || !rootEl) return;
-		if (rootEl.contains(event.target as Node)) return;
-		open = false;
-		query = '';
-	}
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} />
-
-<div class="relative w-full {className}" bind:this={rootEl} data-part="ui.search-picker">
+<div class="w-full {className}" data-part="ui.search-picker">
 	{#if label}
 		<span class="mb-1 block text-xs text-muted-foreground">{label}</span>
 	{/if}
-	<Button
-		type="button"
-		variant="ghost"
-		class="h-10 w-full justify-between gap-2 border-0 border-b border-border-strong bg-field px-4 font-normal hover:bg-field-hover"
-		aria-expanded={open}
-		aria-haspopup="listbox"
-		onclick={() => (open = !open)}
+	<!-- A popover, so the list is drawn over a dialog or a scrolling panel instead of being cut off by it. -->
+	<Popover.Root
+		bind:open
+		onOpenChange={(next) => {
+			if (!next) query = '';
+		}}
 	>
-		<span class="flex min-w-0 items-center gap-2">
-			{#if icon}
-				<AppIcon name={icon} class="size-3.5 shrink-0 text-muted-foreground" />
-			{/if}
-			<span class="truncate">
-				{#if selected}
-					{selected.label}
-				{:else}
-					{placeholder}
-				{/if}
-			</span>
-		</span>
-		<AppIcon name="chevrons-up-down" class="size-4 shrink-0" />
-	</Button>
-
-	{#if open}
-		<div
-			class="absolute top-full right-0 left-0 z-50 overflow-hidden bg-popover text-popover-foreground shadow-md"
-			role="listbox"
-			aria-label={label || entityLabel}
+		<Popover.Trigger>
+			{#snippet child({ props })}
+				<Button
+					{...props}
+					type="button"
+					variant="ghost"
+					class="h-10 w-full justify-between gap-2 border-0 border-b border-border-strong bg-field px-4 font-normal hover:bg-field-hover"
+					aria-haspopup="listbox"
+				>
+					<span class="flex min-w-0 items-center gap-2">
+						{#if icon}
+							<AppIcon name={icon} class="size-3.5 shrink-0 text-muted-foreground" />
+						{/if}
+						<span class="truncate">
+							{#if selected}
+								{selected.label}
+							{:else}
+								{placeholder}
+							{/if}
+						</span>
+					</span>
+					<AppIcon name="chevrons-up-down" class="size-4 shrink-0" />
+				</Button>
+			{/snippet}
+		</Popover.Trigger>
+		<Popover.Content
+			align="start"
+			sideOffset={0}
+			class="max-h-(--bits-popover-content-available-height) w-(--bits-popover-anchor-width) gap-0 overflow-hidden p-0"
 		>
-			<div class="relative border-b border-border p-2">
-				<AppIcon
-					name="search"
-					class="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground"
-				/>
-				<Input class="h-8 pl-8" placeholder={searchPlaceholder} bind:value={query} autofocus />
-			</div>
-			<ul class="max-h-64 overflow-y-auto">
-				{#if clearable && value}
-					<li>
-						<button
-							type="button"
-							class="mb-1 flex min-h-10 w-full items-center px-4 py-2 text-left text-sm text-muted-foreground transition hover:bg-accent"
-							onclick={clear}
-						>
-							Clear selection
-						</button>
-					</li>
-				{/if}
-				{#if shown.length === 0 && !canCreate}
-					<li class="px-2 py-3 text-center text-sm text-muted-foreground">
-						No {entityLabel} match.
-					</li>
-				{:else}
-					{#each shown as item (item.id)}
+			<div class="flex min-h-0 flex-col" role="listbox" aria-label={label || entityLabel}>
+				<div class="relative border-b border-border p-2">
+					<AppIcon
+						name="search"
+						class="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground"
+					/>
+					<Input class="h-8 pl-8" placeholder={searchPlaceholder} bind:value={query} autofocus />
+				</div>
+				<ul class="max-h-64 min-h-0 overflow-y-auto">
+					{#if clearable && value}
 						<li>
 							<button
 								type="button"
-								role="option"
-								aria-selected={item.id === value}
-								class="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm transition hover:bg-accent"
-								onclick={() => pick(item.id)}
+								class="mb-1 flex min-h-10 w-full items-center px-4 py-2 text-left text-sm text-muted-foreground transition hover:bg-accent"
+								onclick={clear}
 							>
-								<span class="flex min-w-0 flex-1 flex-col">
-									<span class="truncate font-medium">{item.label}</span>
-									{#if item.sublabel}
-										<span class="truncate font-mono text-xs text-muted-foreground">
-											{item.sublabel}
-										</span>
-									{/if}
-								</span>
-								{#if item.id === value}
-									<AppIcon name="check" class="size-3.5 shrink-0 text-primary" />
-								{/if}
+								Clear selection
 							</button>
 						</li>
-					{/each}
+					{/if}
+					{#if shown.length === 0 && !canCreate}
+						<li class="px-2 py-3 text-center text-sm text-muted-foreground">
+							No {entityLabel} match.
+						</li>
+					{:else}
+						{#each shown as item (item.id)}
+							<li>
+								<button
+									type="button"
+									role="option"
+									aria-selected={item.id === value}
+									class="flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm transition hover:bg-accent"
+									onclick={() => pick(item.id)}
+								>
+									<span class="flex min-w-0 flex-1 flex-col">
+										<span class="truncate font-medium">{item.label}</span>
+										{#if item.sublabel}
+											<span class="truncate font-mono text-xs text-muted-foreground">
+												{item.sublabel}
+											</span>
+										{/if}
+									</span>
+									{#if item.id === value}
+										<AppIcon name="check" class="size-3.5 shrink-0 text-primary" />
+									{/if}
+								</button>
+							</li>
+						{/each}
+					{/if}
+					{#if canCreate}
+						<li>
+							<button
+								type="button"
+								class="mt-0.5 flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm transition hover:bg-accent disabled:opacity-60"
+								disabled={creating}
+								onclick={() => void createFromQuery()}
+							>
+								<AppIcon name="plus" class="size-3.5 shrink-0 text-muted-foreground" />
+								<span class="truncate">
+									{creating ? 'Creating…' : `Create “${createQuery}”`}
+								</span>
+							</button>
+						</li>
+					{/if}
+				</ul>
+				{#if !query.trim() && items.length > DEFAULT_VISIBLE}
+					<p class="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+						Showing {DEFAULT_VISIBLE} of {items.length}. Type to search.
+					</p>
+				{:else if query.trim() && hiddenCount > 0}
+					<p class="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+						{hiddenCount} more match — refine your search.
+					</p>
 				{/if}
-				{#if canCreate}
-					<li>
-						<button
-							type="button"
-							class="mt-0.5 flex min-h-10 w-full items-center gap-2 px-4 py-2 text-left text-sm transition hover:bg-accent disabled:opacity-60"
-							disabled={creating}
-							onclick={() => void createFromQuery()}
-						>
-							<AppIcon name="plus" class="size-3.5 shrink-0 text-muted-foreground" />
-							<span class="truncate">
-								{creating ? 'Creating…' : `Create “${createQuery}”`}
-							</span>
-						</button>
-					</li>
-				{/if}
-			</ul>
-			{#if !query.trim() && items.length > DEFAULT_VISIBLE}
-				<p class="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-					Showing {DEFAULT_VISIBLE} of {items.length}. Type to search.
-				</p>
-			{:else if query.trim() && hiddenCount > 0}
-				<p class="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-					{hiddenCount} more match — refine your search.
-				</p>
-			{/if}
-		</div>
-	{/if}
+			</div>
+		</Popover.Content>
+	</Popover.Root>
 </div>

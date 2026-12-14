@@ -439,11 +439,13 @@ struct RestoreRequest {
 /// rules all apply, and a restore that would break one is refused with that error. Only what
 /// differs is written. Fields the caller cannot read are left as they are, as are the fields the
 /// kernel calculates or numbers. A deleted record is not brought back.
+/// Putting a record back to an earlier state asks for a recent factor; `undo` of one's own last change does not.
 pub async fn history_restore(
     ctx: &PluginHostContext,
     payload: &JsonValue,
 ) -> Result<JsonValue, HostError> {
     ctx.require_cap("history::restore")?;
+    ctx.require_recent_factor()?;
     let req: RestoreRequest = parse_req(payload)?;
     restore_to(ctx, &req.model, &req.id, req.seq).await
 }

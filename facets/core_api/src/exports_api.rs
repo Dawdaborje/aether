@@ -14,6 +14,7 @@ use axum::{
     routing::get,
 };
 
+use aether_core::access::recent_mfa::RecentFactor;
 use aether_core::export::job::{can_download, download_headers, find};
 use aether_core::state::AppState;
 use aether_storage::{MediaKey, StorageError};
@@ -27,6 +28,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn download(
+    _recent: RecentFactor,
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,

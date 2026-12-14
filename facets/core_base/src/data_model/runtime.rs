@@ -139,6 +139,8 @@ pub struct ModelSchema {
     pub title_column: Option<String>,
     /// The plugin function imported rows go through, and the columns it adds (see `ModelDef::import`).
     pub import: Option<super::definition::ImportHookDef>,
+    /// Whether lists offer Export (see `ModelDef::export`).
+    pub export: bool,
     columns: Vec<Column>,
     by_name: HashMap<String, usize>,
     /// The model's many2many fields.
@@ -534,6 +536,7 @@ impl ModelSchema {
             history,
             title_column,
             import: model.import.clone(),
+            export: model.export,
             columns,
             by_name,
             relations,
@@ -1018,7 +1021,7 @@ fn limit_text(limit: &Value) -> String {
     }
 }
 
-fn check_type(field: &FieldDef, value: &Value, link_table: Option<&str>) -> Result<(), String> {
+pub(super) fn check_type(field: &FieldDef, value: &Value, link_table: Option<&str>) -> Result<(), String> {
     let text = value.as_str();
     match field.kind {
         FieldType::String | FieldType::Text => {

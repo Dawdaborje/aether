@@ -6,4 +6,5 @@ pub mod models;
 pub mod routes;
 pub mod session_cookie;
 pub mod sign_in;
+pub mod sso;
 pub mod throttle;

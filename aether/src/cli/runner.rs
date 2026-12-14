@@ -31,14 +31,40 @@ use super::{
     seed::seed_system,
 };
 
+/// `aether setup-mcp`, `aether import` and `aether export` read better than flags; the flags stay the one real interface.
+/// The word counts first, or after the options every command takes (config, log level, environment).
+fn with_command_flags(mut argv: Vec<String>) -> Vec<String> {
+    let mut at = 1;
+    loop {
+        match argv.get(at).map(String::as_str) {
+            Some("-c" | "--config-file" | "-l" | "--log" | "-e" | "--env") => at += 2,
+            Some("-v" | "--verbose") => at += 1,
+            _ => break,
+        }
+    }
+    if let Some(command @ ("setup-mcp" | "import" | "export")) = argv.get(at).map(String::as_str) {
+        argv[at] = format!("--{command}");
+    }
+    argv
+}
+
+#[cfg(test)]
+mod command_word_tests {
+    #[test]
+    fn a_command_word_becomes_its_flag_and_values_are_left_alone() {
+        let line = |text: &str| super::with_command_flags(text.split(' ').map(str::to_string).collect()).join(" ");
+        assert_eq!(line("aether import --org acme"), "aether --import --org acme");
+        assert_eq!(line("aether -c a.toml import --org acme"), "aether -c a.toml --import --org acme");
+        assert_eq!(line("aether -c a.toml -l warn -v import"), "aether -c a.toml -l warn -v --import");
+        assert_eq!(line("aether export --org acme"), "aether --export --org acme");
+        assert_eq!(line("aether setup-mcp"), "aether --setup-mcp");
+        assert_eq!(line("aether --org import"), "aether --org import");
+    }
+}
+
 /// Parse CLI args, configure logging, and dispatch commands.
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // `aether setup-mcp` reads better than a flag; the flags stay the one real interface.
-    let mut argv: Vec<String> = env::args().collect();
-    if argv.get(1).map(String::as_str) == Some("setup-mcp") {
-        argv[1] = "--setup-mcp".into();
-    }
-    let mut args = Args::parse_from(argv);
+    let mut args = Args::parse_from(with_command_flags(env::args().collect()));
     // An MCP client shows the server's stderr to its user; the default `debug` would bury it.
     if args.mcp && args.log == "debug" {
         args.log = "warn".to_string();
@@ -220,6 +246,26 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let ctx = get_db_context(&args).await;
         activate_theme(&ctx.databases, org, theme).await?;
         println!("Theme '{theme}' is now the active theme for organization '{org}'.");
+    }
+
+    if args.import {
+        let ctx = get_db_context(&args).await;
+        match crate::cli::import::run(ctx, &args).await {
+            Ok(true) => {}
+            Ok(false) => std::process::exit(1),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.export {
+        let ctx = get_db_context(&args).await;
+        if let Err(message) = crate::cli::export::run(ctx, &args).await {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
     }
 
     if args.list_commands || args.command.is_some() {

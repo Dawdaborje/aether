@@ -31,22 +31,59 @@ pub enum Actor {
     Anonymous,
     /// The kernel itself, running a background job or a scheduled task (`system:scheduler`).
     System(String),
+    /// An automation acting under its declared role: never an administrator, and never the person
+    /// whose change triggered it.
+    Automation(AutomationActor),
+}
+
+/// Who an automation run is, and where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutomationActor {
+    /// `<plugin>.<name>@<version>`.
+    pub id: String,
+    /// The person (or automation) whose change or button started the run; none for a schedule.
+    pub on_behalf_of: Option<String>,
+    /// How many automations in a row led here; 1 for one a person's change started.
+    pub depth: u32,
+    /// What already ran in this chain, to stop a repeat.
+    pub chain: Vec<String>,
+    /// For an automation a person saved: the run has that person's rights, no more.
+    pub creator: Option<String>,
 }
 
 impl Actor {
+    /// Whose roles and own records decide what this actor may do: a signed-in person, or the
+    /// creator of a saved automation.
+    pub fn person(&self) -> Option<&str> {
+        match self {
+            Actor::User(user) => Some(user),
+            Actor::Automation(run) => run.creator.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::User(_) => "user",
             Self::Visitor(_) => "visitor",
             Self::Anonymous => "anonymous",
             Self::System(_) => "system",
+            Self::Automation(_) => "automation",
         }
     }
 
     pub fn id(&self) -> Option<&str> {
         match self {
             Self::User(id) | Self::Visitor(id) | Self::System(id) => Some(id),
+            Self::Automation(run) => Some(&run.id),
             Self::Anonymous => None,
+        }
+    }
+
+    pub fn on_behalf_of(&self) -> Option<&str> {
+        match self {
+            Self::Automation(run) => run.on_behalf_of.as_deref(),
+            _ => None,
         }
     }
 }

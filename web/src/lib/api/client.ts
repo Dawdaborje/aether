@@ -60,7 +60,17 @@ export async function apiFetch(
 	) {
 		location.assign('/web/setup');
 	}
-	if (response.status === 403 && typeof location !== 'undefined') void signInAgainIfAsked(response);
+	if (response.status === 403 && typeof location !== 'undefined') {
+		void signInAgainIfAsked(response);
+		const need = await stepUpNeeded(response);
+		if (need) {
+			const { requestStepUp } = await import('$lib/auth/stepUp.svelte');
+			if (!(await requestStepUp(need))) return plainRefusal(response);
+			// Once only: a second refusal is the caller's to show.
+			const again = await send();
+			return (await stepUpNeeded(again)) ? plainRefusal(again) : again;
+		}
+	}
 	if (!csrf || (await csrfReason(response)) !== 'token') return response;
 
 	// A stale or missing token (the page sat open past the cookie's lifetime, or cookies were
@@ -69,6 +79,23 @@ export async function apiFetch(
 	if (!fresh || fresh === headers.get(CSRF_HEADER)) return response;
 	headers.set(CSRF_HEADER, fresh);
 	return send();
+}
+
+/** `403 { error: { mfa } }`: the action asks for a second factor given just now. */
+async function stepUpNeeded(response: Response) {
+	if (response.status !== 403) return null;
+	const body = await response
+		.clone()
+		.json()
+		.catch(() => null);
+	const need = body?.error?.mfa;
+	return need === 'step_up' || need === 'enroll' ? need : null;
+}
+
+/** The refusal as every other error reads (`error` is text), for the caller to show. */
+async function plainRefusal(response: Response): Promise<Response> {
+	const { error } = await response.json();
+	return Response.json({ error: error.message, mfa: error.mfa }, { status: 403 });
 }
 
 let signingInAgain = false;
@@ -93,7 +120,8 @@ async function signInAgainIfAsked(response: Response): Promise<void> {
 	try {
 		await authSession.signOut().catch(() => {});
 		const path = location.pathname;
-		await gotoLogin(path.startsWith(base) ? path.slice(base.length) || '/' : path);
+		const page = path.startsWith(base) ? path.slice(base.length) || '/' : path;
+		await gotoLogin(page + location.search);
 	} finally {
 		signingInAgain = false;
 	}
