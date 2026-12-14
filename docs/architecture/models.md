@@ -235,6 +235,8 @@ A `link` whose `target` is `plugin.model` points at a model of another plugin:
   needs no lookup, and a model keeps its id for ever, so the link survives renames.
 * **Checked when the plugin is loaded:** the other plugin is in `dependencies`; the catalog has a model of that
   name with that `target_id` (a typo or a stale id is reported with what to do).
+* **The key alone is accepted:** a link value without `table:` (what a page address such as `/orders/{id}` carries)
+  is completed with the linked model's table, in filters and in writes, for links inside a plugin too.
 * **Checked on every write:** the value must be a record id into that model's table, as for a link inside the
   plugin, and the record must exist: the check runs in the same transaction as the write and refuses it
   otherwise (for hierarchy links the parent check already did this). A record deleted later can still leave

@@ -26,7 +26,7 @@
 		type KanbanColumn
 	} from '$lib/pages/kanban';
 	import { getPageChrome } from '$lib/pages/pageChrome.svelte';
-	import { getPageState, interpolate, keyOf, rowsOf, text } from '$lib/pages/pageContext.svelte';
+	import { getPageState, interpolate, argOf, keyOf, rowsOf, text } from '$lib/pages/pageContext.svelte';
 	import { useLiveTopic } from '$lib/pages/liveTopic.svelte';
 
 	let { node }: { node: PageNode } = $props();
@@ -207,7 +207,7 @@
 		const fn = text(action.function);
 		if (!fn || !page) return;
 		busy = true;
-		const result = await page.call(fn, { ...page.params, id: keyOf(row.id) });
+		const result = await page.call(fn, { ...page.params, id: argOf(row.id) });
 		busy = false;
 		pending = null;
 		if (result.ok) {

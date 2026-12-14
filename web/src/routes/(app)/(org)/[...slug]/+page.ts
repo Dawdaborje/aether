@@ -17,6 +17,8 @@ export interface PluginPage {
 	layout: string | null;
 	/** Values captured by `{param}` segments of the route. */
 	params: Record<string, string>;
+	/** On a record page, the whole id of the record whose key the address carries. */
+	record?: string | null;
 	page: unknown;
 }
 

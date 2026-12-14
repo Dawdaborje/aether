@@ -24,7 +24,7 @@
 		getFormState,
 		getPageState,
 		interpolate,
-		keyOf,
+		argOf, keyOf,
 		setFormState,
 		text
 	} from '$lib/pages/pageContext.svelte';
@@ -127,7 +127,7 @@
 	 */
 	const editing = $derived.by(() => {
 		const row = modal?.editing;
-		const key = row ? keyOf(row.id) : '';
+		const key = row ? argOf(row.id) : '';
 		return key && (text(node.edit_function) || text(node.edit_source)) ? key : '';
 	});
 	/// `source`: a function that returns the record to edit (called with the page's route values).

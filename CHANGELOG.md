@@ -8,6 +8,10 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- A record page's plugin calls now send the record's whole id (`table:key`), not the key from the address alone.
+  Before, filters and saves failed with "must be a record id like `table:key`", and checks comparing ids in a plugin
+  did not match. Filters and writes on a link field also accept the key alone, and row buttons on lists send the whole
+  id. A plugin that built its own keys from the bare id of a record page now gets the whole id there.
 - A plugin that reads a dependency's model no longer has to answer the dependency's rule variables. A bare `$name`
   in a rule is now asked of the plugin that owns the rule, so installing two apps together (Prism with Calendar,
   Mail, Planner or HR) no longer fails with "plugin export `rule_var_…` is missing".

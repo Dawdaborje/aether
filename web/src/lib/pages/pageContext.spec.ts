@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { interpolate, keyOf, rowsOf, text, totalOf } from './pageContext.svelte';
+import { argOf, interpolate, keyOf, rowsOf, text, totalOf, wholeIds } from './pageContext.svelte';
 
 describe('rowsOf', () => {
 	it('takes a list, or one held under rows, items or data', () => {
@@ -43,5 +43,18 @@ describe('text', () => {
 		expect(text('hi')).toBe('hi');
 		expect(text('  ')).toBeUndefined();
 		expect(text(true)).toBeUndefined();
+	});
+});
+
+describe('ids sent to plugin functions', () => {
+	it('sends the whole id of a record, and the key of a made-up row id', () => {
+		expect(argOf('mdl_a1:abc')).toBe('mdl_a1:abc');
+		expect(argOf('0:mdl_a1:abc')).toBe('mdl_a1:abc');
+		expect(argOf('user:abc')).toBe('abc');
+	});
+
+	it('completes the key the route captured, under whatever name', () => {
+		const out = wholeIds({ id: 'abc', employee: 'abc', other: 'xyz', n: 1 }, 'mdl_a1:abc');
+		expect(out).toEqual({ id: 'mdl_a1:abc', employee: 'mdl_a1:abc', other: 'xyz', n: 1 });
 	});
 });

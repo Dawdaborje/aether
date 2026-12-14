@@ -310,12 +310,14 @@ async fn serve_page_inner(
                 log::warn!("page field hints for `{}`: {error}", found.page.route);
             }
             let language = localize(&state, &identity, &headers, &mut found.page).await;
+            let record = page_record(&state, &found.page, found.params.get("id")).await;
             (
                 jar,
                 Json(json!({
                     "route": found.page.route,
                     "path": route,
                     "params": found.params,
+                    "record": record,
                     "locale": language.locale,
                     "dir": language.dir,
                     "title": found.page.title,
@@ -710,6 +712,28 @@ async fn add_field_hints(state: &AppState, page: &mut PageRow) -> Result<(), Str
     let models = field_hints::index_models(rows);
     field_hints::annotate_fields(&mut page.component_tree, &models);
     Ok(())
+}
+
+/// The full id of the record a record page (`/orders/{id}` with `model="order"`) shows. The address carries the key
+/// alone, and the web app hands plugin functions this in its place.
+async fn page_record(state: &AppState, page: &PageRow, key: Option<&String>) -> Option<String> {
+    let key = key?;
+    let core = state.core().await.ok()?;
+    let models = surface::models_cached(&state.cache, &core, &page.plugin_name, &page.plugin_version)
+        .await
+        .ok()?;
+    record_id(&page.route, &page.component_tree, key, &models)
+}
+
+/// Only a route that ends in `{id}` is sure to carry the key of the page's own model: `/orders/{id}/lines/new` may
+/// name the model of what it adds.
+fn record_id(route: &str, tree: &Value, key: &str, models: &[(String, Value)]) -> Option<String> {
+    if !route.ends_with("/{id}") || key.contains(':') {
+        return None;
+    }
+    let model = tree.get("model")?.as_str()?;
+    let table = models.iter().find(|(name, _)| name == model)?.1.get("model_id")?.as_str()?;
+    Some(format!("{table}:{key}"))
 }
 
 /// Resolve page `wrap=` and `<use>` nodes against the components of plugins
@@ -1311,5 +1335,16 @@ mod tests {
             "/chat/general/extra",
         );
         assert!(found.is_none());
+    }
+
+    #[test]
+    fn a_record_page_is_given_the_whole_id_of_its_record() {
+        let models = vec![("order".to_string(), json!({ "model_id": "mdl_o1" }))];
+        let page = json!({ "type": "page", "model": "order" });
+        assert_eq!(record_id("/orders/{id}", &page, "abc", &models).as_deref(), Some("mdl_o1:abc"));
+        assert_eq!(record_id("/orders/{id}/lines/new", &page, "abc", &models), None, "the model may be the line's");
+        assert_eq!(record_id("/orders/{id}", &page, "user:abc", &models), None, "already whole");
+        assert_eq!(record_id("/orders/{id}", &json!({ "type": "page" }), "abc", &models), None);
+        assert_eq!(record_id("/orders/{id}", &json!({ "model": "other" }), "abc", &models), None);
     }
 }

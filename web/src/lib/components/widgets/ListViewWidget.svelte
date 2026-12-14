@@ -35,7 +35,7 @@
 	import {
 		getPageState,
 		interpolate,
-		keyOf,
+		argOf, keyOf,
 		rowsOf,
 		text,
 		totalOf
@@ -646,7 +646,7 @@
 		const fn = text(action.function);
 		if (!fn || !page) return;
 		busy = true;
-		const result = await page.call(fn, { ...page.params, id: keyOf(row.id) });
+		const result = await page.call(fn, { ...page.params, id: argOf(row.id) });
 		busy = false;
 		pending = null;
 		if (result.ok) {
