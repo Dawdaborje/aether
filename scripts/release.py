@@ -142,7 +142,9 @@ def main():
             if not args.dry_run:
                 pack(args.plugins, edition, bundle)
         for target in targets:
-            run(cargo_command(target), {"AETHER_BUNDLE": str(bundle), "AETHER_EMBED_WEB": "1"})
+            # Never this machine's libcrypto: a download must start where there is none.
+            env = {"AETHER_BUNDLE": str(bundle), "AETHER_EMBED_WEB": "1", "AWS_LC_SYS_USE_SYSTEM": "0"}
+            run(cargo_command(target), env)
             suffix = ".exe" if target.startswith("windows") else ""
             out = dist / f"aether-{version}-{edition}-{target}{suffix}"
             if not args.dry_run:
