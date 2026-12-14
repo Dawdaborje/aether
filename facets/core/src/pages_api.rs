@@ -310,7 +310,7 @@ async fn serve_page_inner(
                 log::warn!("page field hints for `{}`: {error}", found.page.route);
             }
             let language = localize(&state, &identity, &headers, &mut found.page).await;
-            let record = page_record(&state, &found.page, found.params.get("id")).await;
+            let record = page_record(&state, &identity, &found.page, found.params.get("id")).await;
             (
                 jar,
                 Json(json!({
@@ -715,14 +715,29 @@ async fn add_field_hints(state: &AppState, page: &mut PageRow) -> Result<(), Str
 }
 
 /// The full id of the record a record page (`/orders/{id}` with `model="order"`) shows. The address carries the key
-/// alone, and the web app hands plugin functions this in its place.
-async fn page_record(state: &AppState, page: &PageRow, key: Option<&String>) -> Option<String> {
+/// alone, and the web app hands plugin functions this in its place. Nothing unless the page's model really holds that
+/// key: a list of an order's lines is `/orders/{id}` too, and names the line's model.
+async fn page_record(state: &AppState, identity: &Identity, page: &PageRow, key: Option<&String>) -> Option<String> {
     let key = key?;
     let core = state.core().await.ok()?;
     let models = surface::models_cached(&state.cache, &core, &page.plugin_name, &page.plugin_version)
         .await
         .ok()?;
-    record_id(&page.route, &page.component_tree, key, &models)
+    let id = record_id(&page.route, &page.component_tree, key, &models)?;
+    let model = page.component_tree.get("model")?.as_str()?;
+    let loaded = state.plugin_runtime.ensure_loaded(&core, &page.plugin_name, &page.plugin_version).await.ok()?;
+    let schema = loaded.schemas.get(model)?;
+    let org = state.org(&identity.org_db).await.ok()?;
+    let data = crate::chatter::api::data_database(state, identity, &org, schema.scope.as_deref()).await.ok()?;
+    let mut response = data
+        .query("SELECT VALUE id FROM type::record($table, $key);")
+        .bind(("table", schema.table.clone()))
+        .bind(("key", key.clone()))
+        .await
+        .and_then(|response| response.check())
+        .ok()?;
+    let found: Vec<surrealdb::types::RecordId> = response.take(0).ok()?;
+    (!found.is_empty()).then_some(id)
 }
 
 /// Only a route that ends in `{id}` is sure to carry the key of the page's own model: `/orders/{id}/lines/new` may
@@ -962,6 +977,28 @@ fn pick_page(
         })
 }
 
+/// Kernel screens that plugins can add tabs to with `extends`. The web app draws the screen; only the tabs are served.
+const EXTENSIBLE_SCREENS: &[&str] = &["/users/{id}"];
+
+/// An empty page standing for the screen at `path`, for contributions to hang on. It belongs to no plugin.
+fn screen_host(path: &str) -> Option<Found> {
+    EXTENSIBLE_SCREENS.iter().find_map(|route| {
+        let params = RoutePattern::parse(route).ok()?.matches(path)?;
+        let page = PageRow {
+            route: route.to_string(),
+            title: String::new(),
+            is_public: false,
+            layout: None,
+            wrap: None,
+            required_roles: None,
+            component_tree: json!({ "type": "page", "children": [] }),
+            plugin_name: String::new(),
+            plugin_version: String::new(),
+        };
+        Some(Found { page, params, contributions: Vec::new() })
+    })
+}
+
 /// Find the page and decide whether this caller may see it.
 async fn resolve(state: &AppState, identity: &mut Identity, route: &str) -> Result<Found, Refusal> {
     resolve_with(state, identity, route, true).await
@@ -1037,7 +1074,7 @@ pub(crate) async fn resolve_with(
     };
 
     let request_id = identity.audit.request_id.clone();
-    let found = pick_page(&installed, exact, patterns, route).map(|mut found| {
+    let found = pick_page(&installed, exact, patterns, route).or_else(|| screen_host(route)).map(|mut found| {
         if let Ok(host) = RoutePattern::parse(&found.page.route) {
             let shape = host.shape();
             found.contributions = contributions
@@ -1117,7 +1154,13 @@ pub(crate) async fn resolve_with(
     };
 
     // A page that names no roles needs a role of its own plugin (when the plugin offers any).
-    if !PageAccess::for_pages(state, identity).await?.may_open(&found.page) {
+    // A kernel screen goes by its own gate, not by a plugin's roles.
+    let screen = crate::system_screens::screen_for(route).filter(|_| found.page.plugin_name.is_empty());
+    let may_open = match screen {
+        Some(gate) => PageAccess::for_identity(state, identity).await?.may_open_screen(gate),
+        None => PageAccess::for_pages(state, identity).await?.may_open(&found.page),
+    };
+    if !may_open {
         let required = found.page.required_roles.as_deref().unwrap_or(&[]);
         log::info!(
             "{request_id} page `{route}` needs roles {required:?}; `{user_id}` lacks them -> 403"
@@ -1167,6 +1210,15 @@ mod tests {
             required_roles: roles.map(|r| r.iter().map(|n| n.to_string()).collect()),
             ..page("/x", plugin)
         }
+    }
+
+    #[test]
+    fn only_listed_screens_take_plugin_tabs() {
+        let host = screen_host("/users/abc").expect("the member screen");
+        assert_eq!(host.params.get("id").map(String::as_str), Some("abc"));
+        assert!(host.page.plugin_name.is_empty() && !host.page.is_public);
+        assert!(screen_host("/users").is_none());
+        assert!(screen_host("/roles/admin").is_none());
     }
 
     #[test]
