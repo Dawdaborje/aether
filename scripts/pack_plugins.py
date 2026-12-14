@@ -12,7 +12,9 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-# Workspaces per edition; None is every workspace there is.
+# Workspaces whose source is not public: no download carries them.
+PRIVATE = {"ae_themes"}
+# Workspaces per edition; None is every public workspace there is.
 EDITIONS = {"slim": [], "medium": ["base", "accounting"], "full": None}
 NOT_SHIPPED_DIRS = {"target", "node_modules", ".git", "tests", "app_dir", "__pycache__"}
 NOT_SHIPPED_FILES = re.compile(r"\.rs$|^Cargo\.(toml|lock)$|^\.gitignore$")
@@ -34,7 +36,7 @@ def select(root: Path, edition: str) -> tuple[dict, list[str]]:
     """The workspaces to pack (folder -> its plugins) and the plugins left out."""
     names = EDITIONS[edition]
     if names is None:
-        names = sorted(p.parent.name for p in root.glob("*/workspace.toml"))
+        names = sorted(p.parent.name for p in root.glob("*/workspace.toml") if p.parent.name not in PRIVATE)
     chosen = {root / name: plugins_of(root / name) for name in names}
     left_out = []
     while True:
