@@ -21,6 +21,7 @@ local_storage = { path = "../../bridges/storage_and_cdn/local_storage" }
 s3_storage = { path = "../../bridges/storage_and_cdn/s3_storage" }
 aether_communication = { path = "../communication" }
 aether_paystack_integration = { path = "../../bridges/payments/paystack" }
+aether_modem_pay_integration = { path = "../../bridges/payments/modem_pay" }
 open_street_map = { path = "../../bridges/maps_and_locations/open_street_map" }
 collabora = { path = "../../bridges/document_management/collabora" }
 jmap = { path = "../../bridges/mailboxes/jmap" }
