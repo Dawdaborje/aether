@@ -357,10 +357,12 @@ pub async fn uninstall_plugins(
             DELETE ui_theme_config WHERE active_theme.plugin_name = $name;
             DELETE ui_themes WHERE plugin_name = $name;
             DELETE scheduled_tasks WHERE plugin = $name;
+            UPDATE automation_definitions SET active = false WHERE plugin = $name;
             DELETE watches WHERE plugin = $name;
             DELETE watch_seen WHERE plugin = $name;
             DELETE event_subscriptions WHERE plugin = $name;
             DELETE inbound_hooks WHERE plugin = $name;
+            DELETE webhook_subscriptions WHERE plugin = $name;
             DELETE $record;
             COMMIT TRANSACTION;
             "#,

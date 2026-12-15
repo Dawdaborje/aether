@@ -51,8 +51,17 @@ pub enum Need {
     Enroll,
 }
 
+/// The policy as it applies to one person: `required_for_roles` is `required` for someone holding one of
+/// `required_roles`, `optional` for anyone else. Every other value passes through.
+pub fn effective_policy<'a>(policy: Option<&'a str>, required_roles: &[String], roles: &[String]) -> Option<&'a str> {
+    match policy {
+        Some("required_for_roles") if roles.iter().any(|role| required_roles.contains(role)) => Some("required"),
+        Some("required_for_roles") => Some("optional"),
+        other => other,
+    }
+}
+
 /// `off`: never asked. `optional` (the default): asked when they have set one up. `required`: they must have one.
-/// shortcut: `required_for_roles` of the proposal is not here; an organization either requires it of everyone or not.
 pub fn step_up(policy: Option<&str>, enrolled: bool) -> Need {
     match (policy.unwrap_or("optional"), enrolled) {
         ("off", _) => Need::Nothing,
@@ -205,6 +214,70 @@ pub async fn factor(core: &Surreal<Client>, user: &str) -> Result<Option<Factor>
     Ok(rows.first().map(factor_of))
 }
 
+/// Whether the person has a second factor: an authenticator app that was confirmed, or a passkey.
+pub async fn enrolled(core: &Surreal<Client>, user: &str) -> Result<bool, MfaError> {
+    Ok(factor(core, user).await?.is_some_and(|f| f.confirmed) || passkeys(core, user).await? > 0)
+}
+
+async fn passkeys(core: &Surreal<Client>, user: &str) -> Result<usize, MfaError> {
+    let rows: Vec<Value> = core
+        .query("SELECT id FROM passkeys WHERE user = $user;")
+        .bind(("user", user.to_string()))
+        .await?
+        .check()?
+        .take(0)?;
+    Ok(rows.len())
+}
+
+/// Recovery codes for a person whose only factor is a passkey, when they have none left; `None` otherwise.
+pub async fn recovery_for_passkey(core: &Surreal<Client>, user: &str) -> Result<Option<Vec<String>>, MfaError> {
+    if recovery_left(core, user).await? > 0 {
+        return Ok(None);
+    }
+    let codes = new_recovery_codes();
+    let rows: Vec<Value> = codes.iter().map(|c| json!({ "user": user, "hash": recovery_hash(c), "used": false })).collect();
+    core.query("DELETE mfa_recovery WHERE user = $user; INSERT INTO mfa_recovery $rows;")
+        .bind(("user", user.to_string()))
+        .bind(("rows", rows))
+        .await?
+        .check()?;
+    Ok(Some(codes))
+}
+
+/// How recently a factor must have been given for the actions that ask for one.
+pub const RECENT_MFA_SECS: i64 = 300;
+
+pub fn is_recent(mfa_at_unix: Option<i64>, max_age_secs: i64, now_unix: i64) -> bool {
+    mfa_at_unix.is_some_and(|at| now_unix - at <= max_age_secs)
+}
+
+/// How long "has a confirmed factor" is remembered. [`forget_factor`] drops it at once on a change; this bounds what a
+/// read racing that change can leave behind, and a cache another server process does not share.
+const CONFIRMED_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn confirmed_key(user: &str) -> String {
+    format!("mfa:confirmed:{user}")
+}
+
+/// Whether the person has a confirmed factor, for the check every request makes. Sign-in and step-up read the factor
+/// itself. A read that fails is an error, never "no factor".
+pub async fn has_confirmed_factor(cache: &crate::cache::Cache, core: &Surreal<Client>, user: &str) -> Result<bool, MfaError> {
+    let key = confirmed_key(user);
+    if let Ok(Some(value)) = cache.kernel_get(&key) {
+        return Ok(value.as_slice() == b"1");
+    }
+    let confirmed = enrolled(core, user).await?;
+    let _ = cache.kernel_set(&key, if confirmed { &b"1"[..] } else { &b"0"[..] }, Some(CONFIRMED_TTL));
+    Ok(confirmed)
+}
+
+/// Call after a factor is confirmed or removed.
+pub fn forget_factor(cache: &crate::cache::Cache, user: &str) {
+    if let Err(error) = cache.kernel_invalidate(&confirmed_key(user)) {
+        log::warn!("mfa: the cached factor state of `{user}` was not dropped: {error}");
+    }
+}
+
 /// Start setting up a factor: a new secret (kept encrypted), not yet in use. Replaces an unfinished setup.
 pub async fn begin(core: &Surreal<Client>, secrets: &SecretBox, user: &str, secret: &[u8]) -> Result<(), MfaError> {
     if factor(core, user).await?.is_some_and(|f| f.confirmed) {
@@ -242,8 +315,17 @@ pub async fn confirm(core: &Surreal<Client>, secrets: &SecretBox, user: &str, co
     Ok(codes)
 }
 
+/// Remove the authenticator app. The recovery codes stay while a passkey still needs them.
 pub async fn remove(core: &Surreal<Client>, user: &str) -> Result<(), MfaError> {
-    core.query("DELETE user_factors WHERE user = $user; DELETE mfa_recovery WHERE user = $user;").bind(("user", user.to_string())).await?.check()?;
+    core.query("DELETE user_factors WHERE user = $user;").bind(("user", user.to_string())).await?.check()?;
+    forget_unused_recovery(core, user).await
+}
+
+/// Call after a factor is removed: recovery codes with nothing left to recover are deleted.
+pub async fn forget_unused_recovery(core: &Surreal<Client>, user: &str) -> Result<(), MfaError> {
+    if !enrolled(core, user).await? {
+        core.query("DELETE mfa_recovery WHERE user = $user;").bind(("user", user.to_string())).await?.check()?;
+    }
     Ok(())
 }
 
@@ -268,7 +350,13 @@ async fn failed(core: &Surreal<Client>, user: &str, now: u64) -> Result<(), MfaE
 
 /// Check a code from the person's app, or one of their recovery codes. Each is good once.
 pub async fn verify(core: &Surreal<Client>, secrets: &SecretBox, user: &str, code: &str, now: u64) -> Result<Result<(), Refused>, MfaError> {
-    let Some(factor) = factor(core, user).await?.filter(|f| f.confirmed) else { return Ok(Err(Refused::NotEnrolled)) };
+    let Some(factor) = factor(core, user).await?.filter(|f| f.confirmed) else {
+        // A passkey-only person has no app, only recovery codes: 60 random bits, so no lock is needed against guessing.
+        if passkeys(core, user).await? == 0 {
+            return Ok(Err(Refused::NotEnrolled));
+        }
+        return Ok(if spend_recovery(core, user, code).await? { Ok(()) } else { Err(Refused::Wrong) });
+    };
     if factor.locked_until > now as i64 {
         return Ok(Err(Refused::Locked));
     }
@@ -288,20 +376,12 @@ pub async fn verify(core: &Surreal<Client>, secrets: &SecretBox, user: &str, cod
             }
             None => false,
         }
-    } else if normalize(code).len() == 12 {
-        let mut response = core
-            .query("UPDATE mfa_recovery SET used = true WHERE user = $user AND hash = $hash AND used = false RETURN AFTER;")
-            .bind(("user", user.to_string()))
-            .bind(("hash", recovery_hash(code)))
-            .await?
-            .check()?;
-        let rows: Vec<Value> = response.take(0)?;
-        if !rows.is_empty() {
+    } else {
+        let spent = spend_recovery(core, user, code).await?;
+        if spent {
             core.query("UPDATE user_factors SET failures = 0 WHERE user = $user;").bind(("user", user.to_string())).await?.check()?;
         }
-        !rows.is_empty()
-    } else {
-        false
+        spent
     };
     if accepted {
         return Ok(Ok(()));
@@ -310,9 +390,45 @@ pub async fn verify(core: &Surreal<Client>, secrets: &SecretBox, user: &str, cod
     Ok(Err(Refused::Wrong))
 }
 
+/// Use up one recovery code; `false` when it is not one of the person's unused ones.
+async fn spend_recovery(core: &Surreal<Client>, user: &str, code: &str) -> Result<bool, MfaError> {
+    if normalize(code).len() != 12 {
+        return Ok(false);
+    }
+    let mut response = core
+        .query("UPDATE mfa_recovery SET used = true WHERE user = $user AND hash = $hash AND used = false RETURN AFTER;")
+        .bind(("user", user.to_string()))
+        .bind(("hash", recovery_hash(code)))
+        .await?
+        .check()?;
+    let rows: Vec<Value> = response.take(0)?;
+    Ok(!rows.is_empty())
+}
+
+/// Undo [`verify`] spending a recovery code, when the sign-in it was spent on did not happen. A code from the app
+/// matches no stored hash, so this does nothing for it.
+pub async fn give_back_recovery(core: &Surreal<Client>, user: &str, code: &str) -> Result<(), MfaError> {
+    core.query("UPDATE mfa_recovery SET used = false WHERE user = $user AND hash = $hash;")
+        .bind(("user", user.to_string()))
+        .bind(("hash", recovery_hash(code)))
+        .await?
+        .check()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_for_roles_asks_only_the_listed_roles() {
+        let admin = ["org_admin".to_string()];
+        let policy = Some("required_for_roles");
+        assert_eq!(effective_policy(policy, &admin, &admin), Some("required"));
+        assert_eq!(effective_policy(policy, &admin, &["sales".to_string()]), Some("optional"));
+        assert_eq!(effective_policy(Some("off"), &admin, &admin), Some("off"));
+        assert_eq!(effective_policy(None, &admin, &admin), None);
+    }
 
     const RFC_SECRET: &[u8] = b"12345678901234567890";
 

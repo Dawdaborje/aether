@@ -164,6 +164,7 @@ pub async fn install_plugins(
         .await?
         .check()?;
         sync_schedules(&org, &record.name, record.schedules.as_deref()).await?;
+        sync_automations(&org, &record.name, record.automations.as_deref()).await?;
         crate::plugin_files::watch::sync_watches(&org, &record.name, record.watches.as_deref())
             .await?;
         crate::plugin_events::sync_listeners(&org, &record.name, record.event_listeners.as_deref())
@@ -332,6 +333,7 @@ pub async fn upgrade_plugins(
         .await?
         .check()?;
         sync_schedules(&org, &spec.name, target.schedules.as_deref()).await?;
+        sync_automations(&org, &spec.name, target.automations.as_deref()).await?;
         crate::plugin_files::watch::sync_watches(&org, &spec.name, target.watches.as_deref()).await?;
         crate::plugin_events::sync_listeners(&org, &spec.name, target.event_listeners.as_deref())
             .await?;

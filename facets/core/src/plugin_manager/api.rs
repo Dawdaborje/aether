@@ -333,8 +333,15 @@ async fn invoke(
         )
         .await
     };
+    // Something in the call was refused for want of a recent factor: the reply asks for one, whatever the script made
+    // of the refusal.
+    let step_up = match (&result, identity.rule_cache.get(crate::kernel::host::context::STEP_UP_WANTED)) {
+        (Err(_), Some(Value::Bool(enrolled))) => Some(enrolled),
+        _ => None,
+    };
     let status = match &result {
         Ok(_) => StatusCode::OK,
+        Err(_) if step_up.is_some() => StatusCode::FORBIDDEN,
         Err(error) => error.status,
     };
     log::info!(
@@ -372,6 +379,9 @@ async fn invoke(
     }
 
     let jar = with_visitor_cookie(&state, &identity, jar);
+    if let Some(enrolled) = step_up {
+        return (StatusCode::FORBIDDEN, jar, Json(crate::access::recent_mfa::step_up_body(enrolled))).into_response();
+    }
     match result {
         Ok(value) => (jar, Json(value)).into_response(),
         Err(error) => {
@@ -576,6 +586,16 @@ pub async fn prepare_call(
     let bypass_rules = matches!(identity.actor, Actor::System(_))
         || function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX)
         || function.starts_with(crate::kernel::host::guard::SCOPE_PREFIX);
+    // A person in a browser: what their session knows about their second factor, carried into nested calls too.
+    // Worked out before the context is built, which keeps this future (nested calls stack it) from growing.
+    let (mfa_at, has_factor) = match (&identity.actor, &identity.session) {
+        // A factor that cannot be read is taken to be there, so the person is asked rather than let by.
+        (Actor::User(user), Some(session)) => (
+            session.mfa_at_unix,
+            crate::access::mfa::has_confirmed_factor(&state.cache, &core, user).await.unwrap_or(true),
+        ),
+        _ => (None, false),
+    };
     let host = PluginHostContext::new(
         plugin_name,
         granted,
@@ -586,6 +606,7 @@ pub async fn prepare_call(
         CallInfo::new(identity.audit.clone(), function),
     )
     .with_event_depth(event_depth)
+    .with_factor(mfa_at, has_factor)
     .with_webhook_events(
         manifest
             .events
@@ -595,6 +616,7 @@ pub async fn prepare_call(
             .collect(),
     )
     .with_realtime_topics(manifest.realtime.clone())
+    .with_mail_routes(manifest.mail_routes.clone())
     .with_sfu_rooms(manifest.sfu.clone())
     .with_media_guard(manifest.media_guard.is_some())
     .with_rules(bypass_rules, identity.rule_cache.clone())
@@ -628,6 +650,7 @@ pub async fn prepare_call(
                 public_base: crate::member_mail::public_base_for(&state, &identity.org_db).await,
                 databases: Some(state.databases().clone()),
                 overlays: state.overlays.get().cloned(),
+                secrets: state.secrets().ok().cloned(),
             })
         }
         Err(error) => {
@@ -1051,7 +1074,30 @@ pub async fn host_for_user(
     function: &str,
     request_id: &str,
 ) -> Result<(std::sync::Arc<super::runtime::LoadedPlugin>, PluginHostContext), SystemCallError> {
-    let actor = Actor::User(user.to_string());
+    host_as(state, org_db, Actor::User(user.to_string()), plugin, function, request_id).await
+}
+
+/// The context of `plugin` as the kernel holds it, for its automations: `automation_context` then
+/// narrows it to one automation and its role.
+pub async fn host_for_automation(
+    state: &AppState,
+    org_db: &str,
+    plugin: &str,
+    function: &str,
+    request_id: &str,
+) -> Result<(std::sync::Arc<super::runtime::LoadedPlugin>, PluginHostContext), SystemCallError> {
+    let actor = Actor::System("automation".into());
+    host_as(state, org_db, actor, plugin, function, request_id).await
+}
+
+async fn host_as(
+    state: &AppState,
+    org_db: &str,
+    actor: Actor,
+    plugin: &str,
+    function: &str,
+    request_id: &str,
+) -> Result<(std::sync::Arc<super::runtime::LoadedPlugin>, PluginHostContext), SystemCallError> {
     let mut identity = Identity {
         org_db: org_db.to_string(),
         session: None,

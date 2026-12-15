@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use aether_core::access::api_token;
 use aether_core::access::audit::Actor;
 use aether_core::access::identity::identify;
+use aether_core::access::recent_mfa::RecentFactor;
 use aether_core::access::nexus_auth::{self as auth, AuthError};
 use aether_core::access::nexus_store::{self as store, NewDevice, NexusSession, Owner, RefreshProof, StoreError, unix_now};
 use aether_core::state::AppState;
@@ -791,6 +792,9 @@ struct AuthorizeBody {
 async fn second_factor(state: &AppState, rid: &RequestId, identity: &aether_core::access::identity::Identity, user: &str, code: Option<&str>) -> Option<Response> {
     match crate::mfa_api::require(state, identity, user, code).await {
         Ok(Ok(())) => None,
+        Ok(Err(crate::mfa_api::Refusal::Passkey)) => {
+            Some((StatusCode::FORBIDDEN, Json(aether_core::access::recent_mfa::step_up_body(true))).into_response())
+        }
         Ok(Err(refusal)) => {
             let status = if refusal == crate::mfa_api::Refusal::Locked { StatusCode::TOO_MANY_REQUESTS } else { StatusCode::FORBIDDEN };
             let code = if status == StatusCode::FORBIDDEN { "denied" } else { "rate_limited" };
@@ -1171,6 +1175,7 @@ async fn devices(State(state): State<AppState>, Extension(rid): Extension<Reques
 /// Remove one of the caller's own devices (this one included).
 async fn revoke_one(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     Extension(rid): Extension<RequestId>,
     Path(id): Path<String>,
     headers: HeaderMap,

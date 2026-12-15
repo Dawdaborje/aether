@@ -342,6 +342,42 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     report.set_native_fn("export", move |table: Map| {
         h.data("report::export", to_json(&Dynamic::from_map(table))?)
     });
+    let h = host.clone();
+    report.set_native_fn("save", move |payload: Map| {
+        h.data("report::save", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("delete", move |payload: Map| {
+        h.data("report::delete", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("list", move |payload: Map| {
+        h.data("report::list", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("run", move |payload: Map| {
+        h.data("report::run", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("snapshot", move |payload: Map| {
+        h.data("report::snapshot", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("snapshots", move |payload: Map| {
+        h.data("report::snapshots", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("submit", move |payload: Map| {
+        h.data("report::submit", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("subscribe", move |payload: Map| {
+        h.data("report::subscribe", to_json(&Dynamic::from_map(payload))?)
+    });
+    let h = host.clone();
+    report.set_native_fn("board", move |payload: Map| {
+        h.data("report::board", to_json(&Dynamic::from_map(payload))?)
+    });
     engine.register_static_module("report", report.into());
 
     // `import` and `export` are words of the language, so the modules are `imports` and `exports`.
@@ -363,7 +399,7 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     engine.register_static_module("exports", exports.into());
     let mut mail = Module::new();
     let h = host.clone();
-    for name in ["thread", "reply", "unmatched"] {
+    for name in ["thread", "reply", "unmatched", "routes", "assign"] {
         let h = h.clone();
         mail.set_native_fn(name, move |request: Map| {
             h.data(&format!("mail::{name}"), to_json(&Dynamic::from_map(request))?)
@@ -720,6 +756,15 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     });
     engine.register_static_module("settings", settings.into());
 
+    let mut auth = Module::new();
+    let h = host.clone();
+    auth.set_native_fn("require_recent_mfa", move || h.data("auth::require_recent_mfa", serde_json::json!({})));
+    let h = host.clone();
+    auth.set_native_fn("require_recent_mfa", move |max_age_secs: i64| {
+        h.data("auth::require_recent_mfa", serde_json::json!({ "max_age_secs": max_age_secs }))
+    });
+    engine.register_static_module("auth", auth.into());
+
     let mut magic_link = Module::new();
     let h = host.clone();
     magic_link.set_native_fn("create", move |request: Map| {
@@ -905,6 +950,49 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
         h.data("events::emit", payload)
     });
     engine.register_static_module("events", events.into());
+
+    // `webhooks::subscribe(#{ name, url, events, conditions })`, `webhooks::deliveries(id, limit)`
+    let mut webhooks = Module::new();
+    let h = host.clone();
+    webhooks.set_native_fn("subscribe", move |subscription: Map| {
+        let payload = to_json(&Dynamic::from_map(subscription))?;
+        h.data("webhooks::subscribe", payload)
+    });
+    let h = host.clone();
+    webhooks.set_native_fn("unsubscribe", move |id: &str| {
+        h.data("webhooks::unsubscribe", serde_json::json!({ "id": id }))
+    });
+    let h = host.clone();
+    webhooks.set_native_fn("list", move || h.data("webhooks::list", serde_json::json!({})));
+    let h = host.clone();
+    webhooks.set_native_fn("deliveries", move |id: &str| {
+        h.data("webhooks::deliveries", serde_json::json!({ "id": id }))
+    });
+    let h = host.clone();
+    webhooks.set_native_fn("deliveries", move |id: &str, limit: i64| {
+        h.data("webhooks::deliveries", serde_json::json!({ "id": id, "limit": limit }))
+    });
+    engine.register_static_module("webhooks", webhooks.into());
+
+    // `automation::list()`, `automation::run(#{ plugin, name, record })`, ...
+    let mut automation = Module::new();
+    let h = host.clone();
+    automation.set_native_fn("list", move || h.data("automation::list", serde_json::json!({})));
+    for (name, command) in [
+        ("runs", "automation::runs"),
+        ("run", "automation::run"),
+        ("simulate", "automation::simulate"),
+        ("enable", "automation::enable"),
+        ("disable", "automation::disable"),
+        ("retry", "automation::retry"),
+        ("save", "automation::save"),
+        ("delete", "automation::delete"),
+        ("sources", "automation::sources"),
+    ] {
+        let h = host.clone();
+        automation.set_native_fn(name, move |payload: Map| h.data(command, to_json(&Dynamic::from_map(payload))?));
+    }
+    engine.register_static_module("automation", automation.into());
 
     // `realtime::publish(#{ topic, event, payload })`, `realtime::drop(#{ topic, user })`,
     // `realtime::presence(#{ topic })`.

@@ -1,7 +1,7 @@
 //! Managing API tokens: a person makes, lists and revokes their own (see `access::api_token` and
 //! `docs/architecture/api_and_webhooks.md`).
 //!
-//! `POST   /api/ui/tokens { name, scopes, expires_days? }` → `{ id, token, ... }`; the token is in this
+//! `POST   /api/ui/tokens { name, scopes, expires_days?, allowed_ips? }` → `{ id, token, ... }`; the token is in this
 //! answer only and cannot be shown again.
 //! `GET    /api/ui/tokens` → the caller's tokens in this organization (never the token itself).
 //! `DELETE /api/ui/tokens/{id}` stops one from working.
@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use aether_core::access::api_token::{self, NewToken, Scopes, TokenError};
 use aether_core::access::audit::Actor;
 use aether_core::access::identity::{Identity, identify};
+use aether_core::access::recent_mfa::{self, RecentFactor};
 use aether_core::state::AppState;
 
 /// Days a token lasts when the person does not say.
@@ -118,6 +119,9 @@ struct CreateBody {
     /// Days until it stops working; 0 for never (only where the organization allows it).
     #[serde(default)]
     expires_days: Option<u32>,
+    /// Addresses or ranges it may be used from; empty for any.
+    #[serde(default)]
+    allowed_ips: Vec<String>,
 }
 
 async fn create(
@@ -131,6 +135,10 @@ async fn create(
         Ok(found) => found,
         Err(response) => return response,
     };
+    // A token outlives the session that made it: it takes a factor given just now, whatever the policy.
+    if let Err(response) = recent_mfa::check(&state, &headers, true).await {
+        return response;
+    }
     if setting(&state, &identity.org_db, "api.enabled").await == Some(Value::Bool(false)) {
         return failure(StatusCode::FORBIDDEN, "API access is switched off");
     }
@@ -174,6 +182,7 @@ async fn create(
             name: &body.name,
             scopes: &body.scopes,
             expires_days: days,
+            allowed_ips: &body.allowed_ips,
         },
     )
     .await
@@ -194,6 +203,7 @@ async fn create(
 
 async fn revoke(
     State(state): State<AppState>,
+    _recent: RecentFactor,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(id): Path<String>,
     headers: HeaderMap,

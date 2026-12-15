@@ -2,5 +2,6 @@
 //! administrator (see `docs/architecture/inbound_mail.md`).
 
 pub mod api;
-pub use aether_core_base::mail::{message, thread};
+pub use aether_core_base::mail::{handover, message, thread};
+pub mod mailbox;
 pub mod service;

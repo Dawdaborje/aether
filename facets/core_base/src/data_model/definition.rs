@@ -506,6 +506,10 @@ pub struct ModelDef {
     /// (a plugin may still run `import::start` itself).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<ImportHookDef>,
+    /// Whether lists of this model offer Export, and `aether export` takes it (default: no). People
+    /// get only what they may read; a plugin may still run `export::run` itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub export: bool,
     /// Lets other plugins add fields to this model with `extends` (default: no).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extensible: bool,

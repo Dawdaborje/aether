@@ -10,8 +10,11 @@ use std::time::Duration;
 
 use aether_communication::{Action, ActionBridge, ConfigError, Field, REQUEST_TIMEOUT_SECS, SendError, Spec, Values};
 use async_trait::async_trait;
+use base64::Engine as _;
 use serde_json::{Value, json};
 use tokio::{sync::Mutex, time::Instant};
+
+const TILE_URL: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 pub const SPEC: Spec = Spec {
     key: "open_street_map",
@@ -20,12 +23,14 @@ pub const SPEC: Spec = Spec {
     options: &[
         Field { name: "base_url", label: "Nominatim address", secret: false, required: false, default: Some("https://nominatim.openstreetmap.org") },
         Field { name: "contact", label: "Contact (an email or website, required by the usage policy)", secret: false, required: false, default: None },
+        Field { name: "tile_url", label: "Map tile address, with {z}, {x} and {y}", secret: false, required: false, default: Some(TILE_URL) },
     ],
 };
 
 pub const ACTIONS: &[Action] = &[
     Action { name: "geocode", help: "{ query, limit? (1 to 10, default 5), country_codes? (\"ng,gh\") } -> [{ display_name, lat, lon, kind, importance }]" },
     Action { name: "reverse", help: "{ lat, lon } -> { display_name, lat, lon, address } or null where there is nothing" },
+    Action { name: "tile", help: "{ z (0 to 19), x, y } -> { content_type, data (base64) }: one map picture" },
 ];
 
 /// The least time between two requests to the server.
@@ -34,6 +39,7 @@ const SPACING: Duration = Duration::from_secs(1);
 pub struct OpenStreetMap {
     base_url: String,
     user_agent: String,
+    tile_url: String,
     last_request: Mutex<Option<Instant>>,
     spacing: Duration,
 }
@@ -42,6 +48,7 @@ impl OpenStreetMap {
     pub fn new(values: &Values) -> Result<Self, ConfigError> {
         let contact = values.get("contact").map(|c| c.trim()).filter(|c| !c.is_empty());
         Ok(Self {
+            tile_url: values.get("tile_url").filter(|url| !url.is_empty()).map_or(TILE_URL, String::as_str).to_string(),
             base_url: values
                 .get("base_url")
                 .filter(|url| !url.is_empty())
@@ -86,6 +93,47 @@ impl OpenStreetMap {
             return Err(SendError::from_status(status.as_u16(), "the map server refused the request"));
         }
         response.json().await.map_err(|_| SendError::transient("the map server sent something that is not JSON"))
+    }
+
+    async fn tile(&self, params: &Value) -> Result<Value, SendError> {
+        let whole = |name: &str, high: u64| {
+            params[name]
+                .as_u64()
+                .filter(|n| *n <= high)
+                .ok_or_else(|| SendError::permanent(format!("`{name}` is required: a whole number from 0 to {high}")))
+        };
+        let z = whole("z", 19)?;
+        let last = (1u64 << z) - 1;
+        let url = self
+            .tile_url
+            .replace("{z}", &z.to_string())
+            .replace("{x}", &whole("x", last)?.to_string())
+            .replace("{y}", &whole("y", last)?.to_string());
+        let unreachable = |_| SendError::transient("the map tile server could not be reached");
+        let response = reqwest::Client::new()
+            .get(url)
+            .header("user-agent", &self.user_agent)
+            .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+            .send()
+            .await
+            .map_err(unreachable)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(SendError::from_status(status.as_u16(), "the map tile server refused the request"));
+        }
+        // Only pictures are passed on: the answer is served from the app's own origin.
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .filter(|kind| matches!(*kind, "image/png" | "image/jpeg" | "image/webp"))
+            .ok_or_else(|| SendError::permanent("the map tile server did not send a picture"))?
+            .to_string();
+        let bytes = response.bytes().await.map_err(unreachable)?;
+        if bytes.len() > 1_000_000 {
+            return Err(SendError::permanent("the map tile is too large"));
+        }
+        Ok(json!({ "content_type": content_type, "data": base64::engine::general_purpose::STANDARD.encode(&bytes) }))
     }
 }
 
@@ -151,6 +199,7 @@ impl ActionBridge for OpenStreetMap {
                     "address": found["address"],
                 }))
             }
+            "tile" => self.tile(params).await,
             other => Err(SendError::permanent(format!(
                 "open_street_map has no action `{other}`; it offers: {}",
                 ACTIONS.iter().map(|a| a.name).collect::<Vec<_>>().join(", ")
@@ -208,6 +257,19 @@ mod tests {
             let error = b.call(action, &params).await.err();
             assert!(error.as_ref().is_some_and(|e| e.permanent), "{action} {params}: {error:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_tile_off_the_map_is_refused_and_only_pictures_pass() {
+        for params in [json!({}), json!({ "z": 20, "x": 0, "y": 0 }), json!({ "z": 1, "x": 2, "y": 0 }), json!({ "z": 1, "x": 0, "y": -1 })] {
+            let error = bridge(1).call("tile", &params).await.err();
+            assert!(error.as_ref().is_some_and(|e| e.permanent), "{params}: {error:?}");
+        }
+        let (port, seen) = serve_once(200, "<html>").await;
+        let values: Values = [("tile_url".to_string(), format!("http://127.0.0.1:{port}/{{z}}/{{x}}/{{y}}.png"))].into_iter().collect();
+        let bridge = OpenStreetMap::new(&values).unwrap_or_else(|e| panic!("{e}"));
+        assert!(bridge.call("tile", &json!({ "z": 2, "x": 3, "y": 1 })).await.is_err());
+        assert!(seen.await.unwrap_or_default().starts_with("GET /2/3/1.png"));
     }
 
     #[tokio::test]

@@ -12,6 +12,7 @@ a web app draws their pages.
 
 - [Get started](./get_started.md): install, run the server, write a first plugin.
 - [Prerequisite](./prerequisite.md): what to install first.
+- [Passkeys and trusted browsers](./passkeys.md): signing in without typing a code.
 - [Writing plugins](./plugin/README.md): the manifest, models, pages, commands, and the
   [step-by-step tutorial](./plugin/tutorial/README.md).
 - [Bridges](./bridges.md): connecting outside services (mail, payments, storage, AI, sign-in).

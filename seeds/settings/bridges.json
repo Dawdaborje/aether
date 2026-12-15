@@ -75,6 +75,13 @@
           "s_key": "bridge.open_street_map.contact",
           "s_value": "",
           "description": "An email address or website that identifies you to the map server, as its usage policy asks."
+        },
+        {
+          "id": "bridge_open_street_map_tile_url",
+          "label": "Map tile address",
+          "s_key": "bridge.open_street_map.tile_url",
+          "s_value": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+          "description": "Where map views get their pictures, with {z}, {x} and {y}. The public server forbids heavy use; run your own for that."
         }
       ]
     },
@@ -376,6 +383,73 @@
           "s_key": "bridge.anthropic.default_model",
           "s_value": "",
           "description": "Used when no model is named here or in the AI settings."
+        }
+      ]
+    },
+    {
+      "id": "bridge_oidc",
+      "label": "Single sign-on (OpenID Connect)",
+      "color": "blue",
+      "icon": "key-round",
+      "icon_type": "lucide",
+      "items": [
+        {
+          "id": "bridge_oidc_issuer",
+          "label": "Issuer address",
+          "s_key": "bridge.oidc.issuer",
+          "s_value": "",
+          "description": "The provider's issuer URL, such as https://id.example.com/realms/staff."
+        },
+        {
+          "id": "bridge_oidc_client_id",
+          "label": "Client id",
+          "s_key": "bridge.oidc.client_id",
+          "s_value": "",
+          "description": "Of the application you register at the provider. Its redirect address is https://<this server>/api/auth/oauth/oidc/callback."
+        },
+        {
+          "id": "bridge_oidc_client_secret",
+          "label": "Client secret",
+          "s_key": "bridge.oidc.client_secret",
+          "s_value": "",
+          "description": "Stored encrypted; it is never shown again.",
+          "secret": true
+        },
+        {
+          "id": "bridge_oidc_scopes",
+          "label": "Scopes",
+          "s_key": "bridge.oidc.scopes",
+          "s_value": "email profile",
+          "description": "openid is always asked for. Add what your provider needs to send groups."
+        },
+        {
+          "id": "bridge_oidc_groups_claim",
+          "label": "Groups claim",
+          "s_key": "bridge.oidc.groups_claim",
+          "s_value": "groups",
+          "description": "The ID token field that lists the person's groups."
+        },
+        {
+          "id": "bridge_oidc_group_roles",
+          "label": "Group to role",
+          "s_key": "bridge.oidc.group_roles",
+          "s_value": "",
+          "description": "Pairs such as finance=accounting.accountant, admins=org_admin. Roles named here follow the provider."
+        },
+        {
+          "id": "bridge_oidc_default_role",
+          "label": "Role without a matching group",
+          "s_key": "bridge.oidc.default_role",
+          "s_value": "",
+          "description": "A role, member for no extra role, or blank to refuse the sign-in."
+        },
+        {
+          "id": "bridge_oidc_scim_token",
+          "label": "SCIM token",
+          "s_key": "bridge.oidc.scim_token",
+          "s_value": "",
+          "description": "A long random string (32 characters or more) you also give the provider, so it can create, disable and remove members. Its SCIM address is https://<this server>/api/auth/scim/<organization>/v2.",
+          "secret": true
         }
       ]
     }

@@ -7,7 +7,11 @@ order: 70
 ---
 # Automation: rules that act, assignment, repeats, notifications, approvals (proposal)
 
-**Status: proposal, nothing built.** The open choices were decided on 2026-12-08; see the last section.
+**Status: partly built.** Build steps 1 and 2 (triggers, `set`, `notify`, `call`, `assign`, schedules, the run log,
+dry run, saving at run time, per-company data) work; templates, approvals and repeat do not. To write automations,
+follow [the plugin guide](../plugin/automations.md): it describes what exists. The examples below are the design and
+use some parts that do not (`template`, `create`, `event` and `transition` triggers, `$record.team.lead`). The open
+choices were decided on 2026-12-08; see the last section.
 
 A business wants to say "when a deal is won, notify finance and create an invoice draft", "assign new tickets in turn
 to the support team", "repeat this invoice every month", "a purchase over 5 000 needs two approvals". Today each
@@ -179,6 +183,9 @@ the first proposal where that matters.
 | 4 | Can an approver approve their own record? | **No, enforced by the kernel (segregation of duties).** The requester, the record's creator and its last editor cannot approve it; delegation to oneself or in a circle is refused; administrators get no bypass. An organization may relax this only through an audited setting, and every approval made under it is flagged in the audit log. |
 | 5 | Visual designer in the first release | **No; JSON first**, with load-time checks, `simulate`, the run log, and a read-only diagram of each automation in the admin screen. An editor can come later as a Studio page over the same JSON. |
 | 6 | How does `call` reach plugin code? (2026-12-08, later) | **Through declared actions only.** Plugins list `[[automation_action]]` entries with an input schema, a capability and their effects; `call` may name one of the plugin's own or one of a dependency's. No loops, branches or variables between steps; complex logic stays inside one plugin function. |
+| 7 | Who builds automations? (2026-12-14) | **The kernel is a generic engine.** Plugins ship automation files or save definitions at run time; editing screens belong to plugins, not the kernel. |
+| 8 | What may a saved automation do? (2026-12-14) | **Never more than its creator.** It runs under the automation's identity with the creator's roles and rules as they are at each run, so a lost role is lost here too. This changes decision 1 for saved automations only. |
+| 9 | What does `call` require? (2026-12-14) | An action's `capability` is optional and names a kernel capability. Record rules bind what the called function writes. |
 
 Also decided:
 

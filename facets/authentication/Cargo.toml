@@ -1,6 +1,6 @@
 [package]
 name = "aether_authentication"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
@@ -8,11 +8,11 @@ aether_core = { path = "../core" }
 aether_orm = { path = "../orm" }
 aether_auth_bridge = { path = "../../bridges/auth_and_identity/auth_bridge" }
 keycloak = { path = "../../bridges/auth_and_identity/keycloak" }
+oidc = { path = "../../bridges/auth_and_identity/oidc" }
 auth0 = { path = "../../bridges/auth_and_identity/auth0" }
 authentik = { path = "../../bridges/auth_and_identity/authentik" }
 ldap = { path = "../../bridges/auth_and_identity/ldap" }
 microsoft_extra = { path = "../../bridges/auth_and_identity/microsoft_extra" }
-async-trait = "0.1"
 axum.workspace = true
 axum-extra.workspace = true
 time = "0.3"
@@ -22,9 +22,13 @@ surrealdb = "4.0.2"
 tokio = { version = "1.53.1", features = ["full"] }
 log = "0.4"
 rand = "0.10"
-sha2 = "0.11"
 url = "2"
+base64 = "0.22"
 
 [dev-dependencies]
+# The backend surrealdb already turns on: with two, jsonwebtoken cannot choose and panics.
+jsonwebtoken = { version = "10", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
+sha2 = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"

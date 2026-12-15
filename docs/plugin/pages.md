@@ -338,6 +338,9 @@ or enabled, the tab is simply absent. Text (`%key%`) and field types in a tab co
 contribute a tab with the same title. Declare the target's plugin in `dependencies` so it is
 installed first.
 
+**The user page.** `extends="/users/{id}"` adds a tab to a member's page (`/users/<id>`), which the app draws itself.
+Only people who may manage users get it; `{id}` is the member's account id.
+
 **Sharing a tab.** Contributions with the same `title` from different plugins become one tab, placed where the first
 of them sorts. Each plugin's part keeps its own functions and `params`, sits under its `section` heading, and follows the
 others in `sort` order. Several plugins can so gather related panels under one tab (Leave and Attendance under
@@ -560,6 +563,89 @@ kind, options, groupable, numeric, temporal}]}`), `values` (`field_values`, call
 `{value, label}`) and `workbooks` (`search_workbooks`). `redirect` names where a new chart goes after saving
 (`{id}` is the new chart); by default its own page. The view reads `workbook` from the page's query to preselect one.
 
+## Pivot and graph: `<view type="pivot">`, `<view type="graph">`
+
+```xml
+<view type="pivot" source="deal_report" drill="deal_records"
+      dimensions="region, stage, closed_at:Month closed" rows="region" columns="stage"
+      measures="amount:Value, count:Deals"/>
+```
+
+The person picks rows, columns and the measure (a graph also picks bar, stacked bar, line, area or pie,
+and has a table toggle). `source` is called with the page's values and `{ dimensions: [rows, columns?],
+measure }`, and answers what `report::query` answers (`{ rows, total }`): each row has the dimension
+fields and the measure by name. A pivot with columns calls it three times (cells, row totals, column
+totals), so averages total correctly. `drill` is as on a `board`, called with `segment`.
+
+| Attribute | Meaning |
+|---|---|
+| `dimensions` | The fields to pick from, `name` or `name:Label`, comma separated. |
+| `measures` | The measures to pick from, the same way (default `count`). |
+| `rows`, `columns`, `measure`, `kind` | What is picked at first. |
+| `source`, `drill`, `topic` | As above. |
+
+## Tree: `<view type="tree">`
+
+```xml
+<view type="tree" source="list_units" move="move_unit" open="/units/{id}">
+  <field name="name"/>
+  <field name="head"/>
+</view>
+```
+
+`source` answers rows with `id` and `parent` (another field with `parent="manager"`). To load a branch
+only when it is opened, answer the top rows with `has_children: true`; `source` is then called with
+`{ under: id }` (filter with `under` or by the parent). `move`, when given, lets a row be dragged onto a
+new parent (or picked up with M and dropped with Enter); it is called with `{ id, parent }`, `parent`
+null for the top level. The function must check that the move is allowed: the browser only refuses a
+move into the row's own branch among the rows it has loaded.
+
+## Gantt: `<view type="gantt">`
+
+```xml
+<view type="gantt" source="list_tasks" move="plan_task" open="/tasks/{id}" scale="week"/>
+```
+
+`source` answers `{ id, label, start, end, parent?, depends_on?: [id], progress? }` (`progress` 0 to 100).
+Dragging a bar moves it and dragging its right edge resizes it (arrow keys move, Shift resizes); `move`
+is called with `{ id, start, end }`, dates written as they came. `scale` is `day`, `week` or `month`.
+
+## Map: `<view type="map">`
+
+```xml
+<view type="map" source="list_sites" open="/sites/{id}"/>
+```
+
+`source` answers `{ id, label, lat, lon, group? }`. Places close together are clustered. Map pictures
+come from `/api/map/tiles/{z}/{x}/{y}`, which the kernel fetches with the organization's
+`open_street_map` bridge (setting `tile_url`, by default the public OpenStreetMap server, whose
+[usage policy](https://operations.osmfoundation.org/policies/tiles/) asks you to set a contact and not
+to use it heavily). The browser never talks to the tile server.
+
+## Report builder: `<view type="report_builder">`
+
+A person picks data, up to two groupings, a measure, conditions and a period, and saves the report.
+The view calls functions of the plugin, each a thin wrapper over a kernel command:
+
+| Attribute (default) | Called with | The function answers |
+|---|---|---|
+| `sources` (`report_sources`) | `{}` | `report::sources` |
+| `list` (`list_reports`) | `{}` | `report::list` |
+| `save` (`save_report`) | `{ id?, title, view, visibility, query }` | `report::save` |
+| `delete` (`delete_report`) | `{ id }` | `report::delete` |
+| `run` (`run_report`) | `{ query }` | `report::query` of that query |
+| `snapshot` (`snapshot_report`) | `{ saved }` | `report::snapshot` |
+| `snapshots` (`report_snapshots`) | `{ saved }` | `report::snapshots` |
+| `submit` (`submit_report`) | `{ saved }` | `report::submit` |
+| `subscribe` (`subscribe_report`) | `{ saved, every }` | `report::subscribe` |
+
+The plugin needs `report::query` and `report::save`. In Lua:
+
+```lua
+function run_report(input) return report.query(input.query) end
+function save_report(input) return report.save(input) end
+```
+
 ## Calendar: `<view type="calendar">`
 
 A month grid. `source` is called with the visible window (`start`, `end` as ISO datetimes)
@@ -761,6 +847,31 @@ comments or links off hides those actions. `view` may be `favourites` (and `link
 `open` is where a folder leads (`{id}` is filled in). The stored files are best guarded by the plugin, see
 [Media storage](../architecture/media.md#files-a-plugin-guards).
 
+## Steps on a canvas: `<flow>`
+
+`<flow source="editor_flow" save="save_flow" test="test_flow"/>` draws steps as a column on a canvas; picking one opens
+its form beside it (over it on a narrow screen). The widget does not know what the steps mean.
+
+`source` is called with the page's values, and after that also with `chain` (what is on screen) and, when a step is
+added, `add` (its `kind`). It answers:
+
+```json
+{ "title": "New flow", "read_only": false, "notice": "",
+  "palette": [ { "kind": "set", "label": "Set a field" } ],
+  "nodes": [ { "id": "t", "kind": "trigger", "label": "When", "summary": "a note is created", "rank": 0,
+               "fixed": true,
+               "fields": [ { "name": "model", "label": "Model", "type": "choice", "value": "note",
+                             "options": [ { "value": "note", "label": "Note" } ], "reload": true } ] } ] }
+```
+
+Nodes are drawn by `rank` and moved only among their own; a `fixed` one cannot be removed. A field's `type` is `text`,
+`longtext`, `number` (sent as typed), `choice`, `choices` or `boolean`; `reload: true` calls `source` again when it
+changes; `help` is a line under it. A `chain` is `{ "nodes": [ { "id", "kind", "values": { name: value } } ] }`.
+
+`save` and `test` are called with the page's values and `chain`, and answer any of `message`, `redirect`, `report`
+(lines to list) and `errors` (`[{ "node": "<id>" | null, "message" }]`, shown on that step). Without `save`, or with
+`read_only`, nothing can be changed.
+
 ## Moving around an app: `<rail>`
 
 ```xml
@@ -894,6 +1005,6 @@ the answer is awaited. It lets one page draw a channel as `<posts>` and a chat a
 ## Widget status
 
 `list` (with optional server `page_size`), `form`, `kanban`, `dashboard`, `calendar`, `group`,
-`notebook`, `stat`, `chart` and chatter work. `tree` and `pivot` currently render as a plain
-list, and `statusbar` and `buttonbox` are generic header and action containers with no state
-behaviour. `board` draws data-driven dashboards. `gantt`, `graph` and `map` views do not exist yet.
+`notebook`, `stat`, `chart`, `tree`, `pivot`, `graph`, `gantt`, `map`, `report_builder` and
+chatter work. `statusbar` and `buttonbox` are generic header and action containers with no state
+behaviour. `board` draws data-driven dashboards.

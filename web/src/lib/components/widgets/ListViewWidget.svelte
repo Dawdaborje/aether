@@ -11,7 +11,11 @@
 	import PageRenderer from './PageRenderer.svelte';
 	import ListViewActions from './ListViewActions.svelte';
 	import ImportDialog from './ImportDialog.svelte';
-	import { importable as modelImportable } from '$lib/records/imports';
+	import ExportDialog from './ExportDialog.svelte';
+	import {
+		importable as modelImportable,
+		exportable as modelExportable
+	} from '$lib/records/imports';
 	import RecordActions from './RecordActions.svelte';
 	import { recordTitles } from '$lib/records/titles';
 	import ListViewCell from './ListViewCell.svelte';
@@ -103,6 +107,22 @@
 		let current = true;
 		void modelImportable(plugin, model).then((yes) => {
 			if (current) importable = yes;
+		});
+		return () => {
+			current = false;
+		};
+	});
+	/** The same for Export; `export="false"` hides it. */
+	let exportable = $state(false);
+	let exporting = $state(false);
+	$effect(() => {
+		const plugin = page?.plugin;
+		const model = modelName;
+		exportable = false;
+		if (!plugin || !model || text(node.export) === 'false') return;
+		let current = true;
+		void modelExportable(plugin, model).then((yes) => {
+			if (current) exportable = yes;
 		});
 		return () => {
 			current = false;
@@ -803,6 +823,18 @@
 						Import
 					</Button>
 				{/if}
+				{#if exportable}
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						title="Export to a file"
+						onclick={() => (exporting = true)}
+					>
+						<AppIcon name="download" class="size-4" />
+						Export
+					</Button>
+				{/if}
 				{#if chrome && modelName && declared.length > 1}
 					<ColumnsMenu {chrome} model={modelName} />
 				{/if}
@@ -978,6 +1010,10 @@
 
 {#if importable && modelName && page}
 	<ImportDialog bind:open={importing} plugin={page.plugin} model={modelName} onDone={refreshList} />
+{/if}
+
+{#if exportable && modelName && page}
+	<ExportDialog bind:open={exporting} plugin={page.plugin} model={modelName} />
 {/if}
 
 <AlertDialog.Root open={pending !== null} onOpenChange={(open) => !open && (pending = null)}>

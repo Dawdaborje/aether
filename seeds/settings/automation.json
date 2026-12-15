@@ -1,0 +1,69 @@
+{
+  "groups": [
+    {
+      "id": "automation",
+      "label": "Automation",
+      "color": "slate",
+      "icon": "workflow",
+      "icon_type": "lucide",
+      "items": [
+        {
+          "id": "automation_max_depth",
+          "label": "How far automations may set each other off",
+          "s_key": "automation.max_depth",
+          "s_value": 4,
+          "description": "A change made by an automation may start another, up to this many steps. At most 4.",
+          "long_description": "Stops automations from running each other forever."
+        },
+        {
+          "id": "automation_max_per_hour",
+          "label": "Automation runs per hour",
+          "s_key": "automation.max_per_hour",
+          "s_value": 1000,
+          "description": "Runs above this in one hour are refused and written to the run log.",
+          "long_description": "Protects the server from a runaway automation or a very large import."
+        },
+        {
+          "id": "automation_max_run_secs",
+          "label": "Longest one run may take (seconds)",
+          "s_key": "automation.max_run_secs",
+          "s_value": 60,
+          "description": "A run that takes longer is stopped and tried again.",
+          "long_description": "After the last attempt the automation's owner is told."
+        },
+        {
+          "id": "automation_run_keep_days",
+          "label": "Keep the automation run log (days)",
+          "s_key": "automation.run_keep_days",
+          "s_value": 90,
+          "description": "Older runs are deleted.",
+          "long_description": "The audit trail of what automations changed is kept separately."
+        },
+        {
+          "id": "automation_max_messages_per_hour",
+          "label": "Messages automations may send per hour",
+          "s_key": "automation.max_messages_per_hour",
+          "s_value": 500,
+          "description": "Counted per recipient, and per call of an action that sends or spends. Above it the step is refused and the run goes on.",
+          "long_description": "Protects people, and the bill, from a runaway automation."
+        },
+        {
+          "id": "automation_max_records_per_run",
+          "label": "Records one scheduled run may take",
+          "s_key": "automation.max_records_per_run",
+          "s_value": 500,
+          "description": "When more records match, the rest wait for the next slot.",
+          "long_description": "Keeps one schedule from filling the queue."
+        },
+        {
+          "id": "org_timezone",
+          "label": "Time zone",
+          "s_key": "org.timezone",
+          "s_value": "UTC",
+          "description": "The zone scheduled automations follow, such as Europe/Stockholm.",
+          "long_description": "A time skipped by a clock change runs at the next valid time; a repeated one runs once."
+        }
+      ]
+    }
+  ]
+}

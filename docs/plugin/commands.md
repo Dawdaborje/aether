@@ -70,7 +70,7 @@ refusal is an error with a message (a script can `try`/`catch` it).
 | `org::invite` | `org::invite` | `org.invite` | done: email a link so a new person sets their own password (`auth.account_invite`, 7 days), or add an existing account. Same payload. Returns `{ status: "invited", expires_at, email_sent, url }` or `{ status: "joined", user_id, username, email_sent }`. The URL is returned once because mail may be unconfigured |
 | `org::plugins` | `org::plugins` | `org.plugins` | done: the plugins installed and enabled here, each `{ name, label, scope, dependencies }` (`scope` is the provided scope it keeps its data in, or null). For a plugin that decides which of them a scope has |
 | `org::visit_scope` | `org::visit_scope` | `org.visit_scope` | done: serve the rest of this request in one company: payload `{ key, company }`, where `company` is the `{ id, name, is_default }` that `context::get().company` then shows. For a caller with no company of their own (a visitor to a company's public pages, a job); a signed-in person is refused. Only the plugin that names a `working_scope` in `[plugin.meta]` may, and it alone decides which company a visitor may enter. Lasts for this request, including the plugins it calls |
-| `org::scope_database` | `org::scope_database` | `org.scope_database` | done: make the database of one company of this organization (`co_<key>`), or drop it with `remove: true` (final). Payload `{ key, remove? }`; `key` is 1 to 48 lowercase letters, digits or `_`. The company plugin calls it when it creates or deletes a company; only the plugin that names a `working_scope` in `[plugin.meta]` may, any other is refused; making one that exists changes nothing |
+| `org::scope_database` | `org::scope_database` | `org.scope_database` | done: make the database of one company of this organization (`co_<key>`), or drop it with `remove: true` (final). Payload `{ key, remove?, then? }`; with `then: "<function>"` the call answers `{ ok, queued }` at once, a job makes the database and then runs that function of the calling plugin with `{ key, ok, error? }`, even where the organization's background jobs are off (without it, or where no scheduler runs, the database is made before the call answers); `key` is 1 to 48 lowercase letters, digits or `_`. The company plugin calls it when it creates or deletes a company; only the plugin that names a `working_scope` in `[plugin.meta]` may, any other is refused; making one that exists changes nothing |
 | `org::scoped_role` | `org::scoped_role` | `org.scoped_role` | done: give a person one of the calling plugin's own roles for one key of a scope the plugin provides, or take it away. Payload `{ user, role: "<plugin>.<name>", scope: "<scope>", key, give? }`; the role counts only while the person works in that key. A plugin can touch only its own roles and its own scopes |
 | `fs::read`, `fs::stat` | `fs::read` | `fs::read/read_base64/stat` | done: the plugin's folder on disk, see [File watches](../architecture/watch.md) |
 | `fs::write`, `fs::rename` | `fs::write` | `fs::write/write_base64/rename` | done |
@@ -82,6 +82,7 @@ refusal is an error with a message (a script can `try`/`catch` it).
 | `scheduler::register`, `scheduler::cancel` | same name | `scheduler::register/cancel` | done: recurring tasks (also `[[schedule]]` in `plugin.toml`) |
 | `bridge::call` | `bridge::call` (+ `bridges`) | `bridge::invoke` | done: Paystack and OpenStreetMap, see [Bridges](../bridges.md) |
 | `events::subscribe`, `events::unsubscribe` | `events::subscribe` | `events::subscribe/unsubscribe` | done: see [Events](../architecture/events.md) |
+| `webhooks::subscribe`, `unsubscribe`, `list`, `deliveries` | `webhooks::manage` | `webhooks::*` | done: a plugin's own subscriptions to its own events, see [API and webhooks](../architecture/api_and_webhooks.md#commands) |
 
 A command that is not implemented checks its capability and then answers "not implemented".
 `call` is a reserved word in Rhai, which is why `plugins::call` is `plugins::invoke` in Rhai scripts (Lua has both `plugins.call` and `plugins.invoke`).
@@ -271,6 +272,16 @@ integration the administrator set up. Needs `bridge::call` and the bridge listed
 adds a listener while running (`<plugin>.<event>`, the emitter being a dependency), `events::unsubscribe
 { event }` removes it. Listeners run as background jobs. See [Events between plugins](../architecture/events.md).
 
+## auth::require_recent_mfa
+
+| Command | Capability | Rhai | Status |
+|---|---|---|---|
+| `auth::require_recent_mfa { max_age_secs? }` | `auth::step_up` | `auth::require_recent_mfa()` / `(max_age_secs)` | done: refuses unless the person gave their second factor in the last `max_age_secs` (1 to 3600, default 300) |
+
+Call it before doing something sensitive and let the refusal through: the call answers `403` and the web app asks for
+a code and repeats it. A job, an event handler and an API token are always refused. Note that the function runs again
+from the start, so ask first and change things after. See [Auth hardening](../architecture/auth_hardening.md).
+
 ## Not implemented yet
 
 | Command | What is missing |
@@ -297,8 +308,25 @@ Built. Run a file import with a dry run and undo, and write records to xlsx, CSV
 
 | Command | Capability | Rhai | Status |
 |---|---|---|---|
-| `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | `export::run` | `exports::run(#{ model })` | done: `format` is `auto`, `xlsx`, `csv` (default), `csv.gz` or `json`; more than `export.max_rows` is refused; `preview: true` answers the count, the first 50 rows and the totals; above `export.sync_max_rows` a signed-in person's export runs in the background and answers `{ job, status: "queued", ... }`; any other caller is refused above it |
+| `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` | `export::run` | `exports::run(#{ model })` | done: `format` is `auto`, `xlsx`, `csv` (default), `csv.gz` or `json`; more than `export.max_rows` is refused; `preview: true` answers the count, the first 50 rows and the totals; above `export.sync_max_rows` a signed-in person's export runs in the background and answers `{ job, status: "queued", ... }`; any other caller is refused above it |
 | `export::status { job }` | `export::run` | `exports::status(#{ job })` | done: `{ job, status, format, rows, bytes, storage_key, download, error }`; another person's, unknown or expired job: "no such export" |
+
+## automation::*
+
+[Automations](automations.md) from a plugin's side: an editing screen, a button, a run log. Every command acts for the
+signed-in person. An administrator sees and steers all of them; anyone else only the ones they saved.
+
+| Command | Capability | What it does |
+|---|---|---|
+| `automation::save { plugin, name, model, label?, on, when?, do, owner_role?, everywhere? }` | `automation::write` | saves a definition for a model of `plugin`; it runs with the caller's rights. A name a plugin ships is taken. On a model kept per company (scope) it belongs to the one the caller works in; `everywhere: true` (administrators) does not bind it |
+| `automation::delete { plugin, name }` | `automation::write` | removes a saved one; a plugin's own are switched off instead |
+| `automation::list` | `automation::read` | definitions, and whether each is switched on; bound ones only in their own scope, as with `runs` |
+| `automation::runs { plugin?, name?, outcome?, limit? }` | `automation::read` | the run log |
+| `automation::run { plugin, name, record }` | `automation::run` | presses a `manual` one on a record the caller can read; a saved one only by its creator or an administrator |
+| `automation::simulate { plugin, name, record? \| filter?, limit? }` or `{ draft, record?, … }` | `automation::read` | what it would do, doing nothing. `draft` is what `save` takes, checked the same and not written. One's own or a draft; a shipped or another person's needs an administrator |
+| `automation::sources {}` | `automation::read` | `{ admin, sources }`: every model of an installed plugin the caller reads, as `{ plugin, model, label, scoped, shared, can_change, fields: [{ name, label, type, options, settable }], roles: [{ name, label }], actions: [{ name, label, input }] }`, without the fields they may not see |
+| `automation::enable`, `disable { plugin, name }` | `automation::manage` | per organization |
+| `automation::retry { run }` | `automation::manage` | queues a dead run once more; administrators only |
 
 ## Proposed commands (not built)
 
@@ -306,15 +334,13 @@ Designed in [the gaps roadmap](../architecture/gaps_roadmap.md). None of these e
 
 | Command | Capability | Design |
 |---|---|---|
-| `webhooks::subscribe`, `unsubscribe`, `list`, `deliveries` | `webhooks::manage` | [API and webhooks](../architecture/api_and_webhooks.md) |
 | `mail::reply`, `mail::unmatched` | `mail::reply`, `mail::unmatched` | done: see [Inbound mail](../architecture/inbound_mail.md) |
-| `mail::routes`, `assign` | `mail::manage` | [Inbound mail](../architecture/inbound_mail.md) |
+| `mail::routes`, `mail::assign` | `mail::manage` | done: see [Inbound mail](../architecture/inbound_mail.md) |
 | `auth::require_recent_mfa`, `auth::mfa_state` | `auth::step_up`, `auth::read` | [Auth hardening](../architecture/auth_hardening.md) |
 | `encryption::status`, `rotate`, `destroy_key` | `encryption::read`, `encryption::manage` | [Field encryption](../architecture/field_encryption.md) |
 | `sharing::share`, `revoke`, `list`, `link` | `sharing::manage` | [Sharing](../architecture/sharing.md) |
-| `automation::list`, `runs`, `run`, `simulate`, `enable`, `disable`; `approval::pending`, `answer`, `delegate` | `automation::*`, `approval::answer` | [Automation](../architecture/automation.md) |
+| `approval::pending`, `answer`, `delegate` | `approval::answer` | [Automation](../architecture/automation.md) |
 | `verify::matrix` | `verify::read` | [Verification](../architecture/verification.md) |
 | `document::render` | `document::render` | [Document generation](../architecture/document_generation.md) |
 | `print::render`, `batch`, `templates` | `print::render`, `print::read` | [Print](../architecture/print.md) |
-| `report::save`, `delete`, `list`, `run`, `snapshot` | `report::save`, `report::query` | [Views and reports](../architecture/views_reports.md) |
 | `federation::links`, `send`, `inbox`, `answer` | `federation::*` | [Federation](../architecture/federation.md) |

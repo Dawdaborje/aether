@@ -7,7 +7,7 @@ order: 220
 ---
 # Inbound mail
 
-**Status: mostly built.** Built: the intake (`POST /api/mail/<org>/<provider>` with the generic and Postmark providers, the organization's secret, limits, duplicates, set-aside mail), `[[mail_routes]]` with plus-tags, reply tokens that put answers into a record's chatter, the administrator's unmatched queue, and `mail::thread`, `mail::reply` and `mail::unmatched` for plugins. Not built: `mail::routes`, `mail::assign` for plugins and a personal-mailbox bridge. `atrium_mail` uses what is built. Choices are marked *Decide* in the last section.
+**Status: built.** The intake (`POST /api/mail/<org>/<provider>` with the generic and Postmark providers, the organization's secret, limits, duplicates, set-aside mail), the organization mailbox the server reads over IMAP or JMAP, `[[mail_routes]]` with plus-tags, reply tokens that put answers into a record's chatter, the unmatched queue, and `mail::thread`, `mail::reply`, `mail::unmatched`, `mail::routes` and `mail::assign` for plugins. A person's own mailbox is the `jmap` and `imap` [bridges](../bridges.md). Choices are marked *Decide* in the last section.
 
 The kernel sends mail (`communication::send`, [Communication](communication.md)); it never receives it. Support
 tickets, leads and replies on a record all start as an email somewhere. This page turns mail into records and
@@ -15,20 +15,17 @@ chatter messages without adding any mail code to plugins.
 
 ## Two ways in
 
-1. **Provider webhook**: the mail provider posts each received message to `/api/inbound/{bridge}`. Fast, no polling,
-   needs a provider that supports it.
-2. **IMAP poll**: a scheduled job reads a mailbox with a stored login. Works with any mailbox, a minute or so late.
+1. **Provider webhook**: the mail provider posts each received message to `/api/mail/<org>/<provider>`. Fast, no
+   polling, needs a provider that supports it.
+2. **The organization's mailbox**: every minute the server looks for new mail in the inbox of one mailbox (such as
+   `support@`) over IMAP or JMAP. Works with any mailbox, a minute or so late.
 
-Both end in the same place: a normalized `InboundMessage` and a **routing** step. A bridge implements a new trait
-next to `EmailBridge` in `facets/communication/src/lib.rs`:
+Both end in the same place: one normalized message and the **routing** step.
 
-```rust
-pub trait InboundBridge { fn verify(&self, req: &Request) -> Result<Vec<InboundMessage>, SendError>; }
-// IMAP: fn poll(&self, since: Cursor) -> Result<(Vec<InboundMessage>, Cursor), SendError>
-```
-
-The webhook route is one of the few unauthenticated routes; the bridge's `verify` (signature, token) runs before any
-parsing, and nothing is stored from an unverified call.
+The server only reads the mailbox: nothing is marked, moved or deleted. Mail already there when a mailbox is first
+looked at is left alone; so it is again when the server, login or (IMAP) the inbox's numbering changes. A message
+over 25 MiB is delivered with its headers and a note. A login or connection that fails is tried again after 15
+minutes, and `GET /api/ui/mail` shows why under `mailboxes`.
 
 ## Routing
 
@@ -71,23 +68,33 @@ service role, which is declared in the plugin and visible to administrators.
 
 | Command | Capability | Does |
 |---|---|---|
-| `mail::routes` | `mail::manage` | list the aliases a plugin declares and their state |
+| `mail::routes` | `mail::manage` | the plugin's own aliases: `{ receiving, routes: [{ alias, function, model, address, last_received_at }] }` |
 | `mail::reply { model, record, to, subject, body, alias }` | `mail::reply` (built) | queue an email whose `Reply-To` is the record's address (`<alias>+<token>@<mail.inbound.domain>`), so the answer lands in its chatter; needs read access to the record and `mail.inbound.domain`; `{ sent }`. Thread headers other than `Reply-To` are not set |
 | `mail::unmatched { limit? }` | `mail::unmatched` (built) | the unmatched queue, newest first: `{ messages: [{ key, message_id, sender, subject, reason, received_at, preview }] }` |
-| `mail::assign` | `mail::manage` (not built) | a manual routing; today an administrator does it in the desk |
+| `mail::assign { key, alias }` | `mail::manage` | hand a message of the unmatched queue to one of the plugin's **own** aliases; `{ assigned }`. The plugin then receives the whole message, so grant `mail::manage` accordingly |
 
 Outbound replies reuse `communication::send`; this page only adds the thread headers.
 
 ## Settings
 
-`mail.inbound.provider`, `mail.inbound.domain`, `mail.imap.*` (host, port, user, secret password), `mail.max_bytes`,
-`mail.poll_secs`, `mail.unmatched_keep_days`. Credentials are secret settings as in
-[Communication](communication.md#secret-settings).
+`mail.inbound.domain`, `mail.max_per_sender_hour`, `mail.keep_days`, `mail.unmatched_keep_days`.
+
+The mailbox the server reads is set per organization (a global value is ignored):
+
+| Setting | |
+|---|---|
+| `mail.inbox.type` | `imap` or `jmap`; empty reads none |
+| `mail.inbox.username`, `mail.inbox.password` | the login; the password is a secret setting ([Communication](communication.md#secret-settings)) |
+| `mail.inbox.auth_server` | the name your mail server writes at the start of `Authentication-Results`. Only such headers are believed; without it SPF and DKIM are `none` |
+
+The server's address is the mailbox bridge's (`bridge.imap.host`, `port`, `security`, or `bridge.jmap.session_url`),
+so switch that bridge on first. Aliases are matched on the part before the `@`, so with `support@acme.example` and
+`mail.inbound.domain` = `acme.example`, the mail for a plugin's `support` alias arrives there.
 
 ## Tables
 
 `inbound_messages` (message id, route, status, error, record link, kept per `mail.keep_days`), `inbound_cursors`
-(IMAP position per mailbox).
+(how far each mailbox was read, and the last error).
 
 ## Not in scope
 
@@ -98,7 +105,7 @@ header checks (the provider's job).
 
 1. The trait, normalization and the webhook route with one provider bridge.
 2. Routing, alias declaration, unmatched queue, chatter append.
-3. IMAP polling bridge.
+3. Reading a mailbox over IMAP or JMAP.
 4. Loop and spoof protection, throttles.
 
 ## Decide

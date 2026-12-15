@@ -145,6 +145,7 @@ pub async fn run_server(
     let history_cleanup = aether_core_api::history_retention::spawn_cleanup(&state);
     let webhook_cleanup = aether_core::webhooks::spawn_cleanup(&state);
     let mail_cleanup = aether_core::mail::service::spawn_cleanup(&state);
+    let mailbox_reader = aether_core::mail::mailbox::spawn(&state);
     let audit_sealer = aether_core::access::chain_service::spawn_sealer(&state);
     let audit_verifier = aether_core::access::chain_service::spawn_verifier(&state);
     let notification_hub = state.notifications.clone();
@@ -325,6 +326,7 @@ pub async fn run_server(
     history_cleanup.abort();
     webhook_cleanup.abort();
     mail_cleanup.abort();
+    mailbox_reader.abort();
     if let Some(task) = audit_sealer {
         task.abort();
     }

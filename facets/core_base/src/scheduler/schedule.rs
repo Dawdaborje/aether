@@ -211,4 +211,19 @@ mod tests {
         assert_eq!(backoff_secs(30, 40), MAX_BACKOFF_SECS);
         assert_eq!(backoff_secs(0, 1), 1);
     }
+
+    /// Clocks in Stockholm jump 02:00 → 03:00 on 29 March 2026 and 03:00 → 02:00 on 25 October.
+    #[test]
+    fn a_daily_time_survives_the_clock_changes() {
+        let daily = Recurrence::parse(Some("30 2 * * *"), None, Some("Europe/Stockholm")).unwrap();
+        let at = |text: &str| text.parse::<DateTime<Utc>>().unwrap();
+        // The hour that is skipped: it runs at the first time there is.
+        let gap = daily.next_after(at("2026-03-28T12:00:00Z")).unwrap();
+        assert!(gap >= at("2026-03-29T01:00:00Z") && gap <= at("2026-03-29T01:30:00Z"), "{gap}");
+        assert_eq!(daily.next_after(gap).unwrap(), at("2026-03-30T00:30:00Z"));
+        // The hour that happens twice: once.
+        let first = daily.next_after(at("2026-10-24T12:00:00Z")).unwrap();
+        assert_eq!(first, at("2026-10-25T00:30:00Z"));
+        assert_eq!(daily.next_after(first).unwrap(), at("2026-10-26T01:30:00Z"));
+    }
 }

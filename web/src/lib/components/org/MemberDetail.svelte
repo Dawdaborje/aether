@@ -34,17 +34,23 @@
 	} from '$lib/org/api';
 	import MemberRoles from './MemberRoles.svelte';
 	import MemberScopedRoles from './MemberScopedRoles.svelte';
+	import { companyStore } from '$lib/company/companyStore.svelte';
+	import PluginTab from './PluginTab.svelte';
+	import { fetchPluginTabs } from './pluginTabs';
 	import MemberRolesCell from './MemberRolesCell.svelte';
 
 	let {
 		db,
 		userId,
-		listHref
+		listHref,
+		name = $bindable('')
 	}: {
 		db: string;
 		userId: string;
 		/** Where to return after remove, or when the member is missing. */
 		listHref: Pathname;
+		/** The person's name once loaded, for the page's breadcrumb. */
+		name?: string;
 	} = $props();
 
 	const client = useQueryClient();
@@ -64,6 +70,12 @@
 		queryKey: ['platform', 'users'],
 		queryFn: () => fetchPlatformUsers().catch(() => [] as PlatformUser[]),
 		enabled: browser && authSession.isDeveloper
+	}));
+	/** Tabs plugins add to this page. They call the plugins of the organization being worked in, so only for it. */
+	const pluginTabs = createQuery(() => ({
+		queryKey: ['org', db, 'member', userId, 'plugin-tabs'],
+		queryFn: () => fetchPluginTabs(`/users/${encodeURIComponent(userId)}`),
+		enabled: db === orgStore.current
 	}));
 	/** Writable: an action shows its result at once; the refetch that follows replaces it. */
 	let member = $derived<OrgMember | null>(
@@ -88,6 +100,7 @@
 		onSettled: () => client.invalidateQueries({ queryKey: ['org', db] })
 	}));
 	let tab = $state('overview');
+	let rolesTab = $state('organization');
 	let newPassword = $state('');
 	let working = $state(false);
 	let error = $state<string | null>(null);
@@ -109,6 +122,10 @@
 			member?.user_id ||
 			'User'
 	);
+
+	$effect(() => {
+		name = member ? title : '';
+	});
 
 	async function reload() {
 		error = null;
@@ -231,11 +248,35 @@
 				<p class="mb-4 text-sm text-muted-foreground" role="status">{notice}</p>
 			{/if}
 
+			{#snippet organizationRoles()}
+				<p class="text-sm text-muted-foreground">
+					Roles control what this person can do in {organization?.name || db}, grouped by the app
+					that defines them. Switch a role on or off to grant or revoke it.
+				</p>
+				<MemberRoles
+					catalog={roles}
+					assigned={member?.roles ?? []}
+					{canManageAdmin}
+					{working}
+					onGrant={(name) => grantRoles([name])}
+					onRevoke={(name) =>
+						run(async () => {
+							const target = member;
+							if (!target) return;
+							await revokeMemberRole(db, target.user_id, name);
+							member = { ...target, roles: (target.roles ?? []).filter((r) => r !== name) };
+						})}
+				/>
+			{/snippet}
+
 			<Tabs.Root bind:value={tab} class="flex w-full flex-col gap-5">
 				<Tabs.List>
 					<Tabs.Trigger value="overview">Overview</Tabs.Trigger>
 					<Tabs.Trigger value="roles">Roles</Tabs.Trigger>
 					<Tabs.Trigger value="password">Password</Tabs.Trigger>
+					{#each pluginTabs.data ?? [] as tab, i (`${tab.plugin}-${i}`)}
+						<Tabs.Trigger value={`plugin-${i}`}>{tab.title}</Tabs.Trigger>
+					{/each}
 				</Tabs.List>
 
 				<Tabs.Content value="overview" class="space-y-6">
@@ -448,26 +489,34 @@
 				</Tabs.Content>
 
 				<Tabs.Content value="roles" class="space-y-4">
-					<p class="text-sm text-muted-foreground">
-						Roles control what this person can do in {organization?.name || db}, grouped by the app
-						that defines them. Switch a role on or off to grant or revoke it.
-					</p>
-					<MemberRoles
-						catalog={roles}
-						assigned={member.roles ?? []}
-						{canManageAdmin}
-						{working}
-						onGrant={(name) => grantRoles([name])}
-						onRevoke={(name) =>
-							run(async () => {
-								const target = member;
-								if (!target) return;
-								await revokeMemberRole(db, target.user_id, name);
-								member = { ...target, roles: (target.roles ?? []).filter((r) => r !== name) };
-							})}
-					/>
-					<MemberScopedRoles {db} userId={member.user_id} catalog={roles} />
+					{#if companyStore.available}
+						<Tabs.Root bind:value={rolesTab} class="flex w-full flex-col gap-4">
+							<Tabs.List variant="line" aria-label="Where the roles apply">
+								<Tabs.Trigger value="organization">Organization</Tabs.Trigger>
+								<Tabs.Trigger value="company">Company</Tabs.Trigger>
+							</Tabs.List>
+							<Tabs.Content value="organization" class="space-y-4">
+								{@render organizationRoles()}
+							</Tabs.Content>
+							<Tabs.Content value="company">
+								<MemberScopedRoles
+									{db}
+									userId={member.user_id}
+									catalog={roles}
+									assigned={member.roles ?? []}
+								/>
+							</Tabs.Content>
+						</Tabs.Root>
+					{:else}
+						{@render organizationRoles()}
+					{/if}
 				</Tabs.Content>
+
+				{#each pluginTabs.data ?? [] as tab, i (`${tab.plugin}-${i}`)}
+					<Tabs.Content value={`plugin-${i}`}>
+						<PluginTab {tab} params={{ id: userId }} />
+					</Tabs.Content>
+				{/each}
 
 				<Tabs.Content value="password">
 					{#if !canKickOrPassword}

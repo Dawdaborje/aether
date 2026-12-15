@@ -40,6 +40,10 @@ pub enum HostError {
     /// The caller's role does not allow it (a record or field rule).
     #[error("not allowed: {0}")]
     Denied(String),
+
+    /// The action asks for a second factor given just now.
+    #[error("{}", if *enrolled { "confirm it is you: enter a code from your authenticator app" } else { "set up a second factor first" })]
+    StepUp { enrolled: bool },
 }
 
 impl From<crate::data_model::SchemaError> for HostError {
@@ -60,7 +64,7 @@ impl HostError {
     /// `invalid payload:` prefix a program would want.
     pub fn for_the_person(&self) -> Option<String> {
         match self {
-            Self::Denied(_) => Some(self.to_string()),
+            Self::Denied(_) | Self::StepUp { .. } => Some(self.to_string()),
             Self::Refused(reason) => Some(reason.clone()),
             _ => None,
         }
@@ -85,6 +89,7 @@ impl HostError {
                 Self::NotImplemented(_) => "not_implemented",
                 Self::Message(_) => "error",
                 Self::Denied(_) => "denied",
+                Self::StepUp { .. } => "step_up",
             }
         })
     }

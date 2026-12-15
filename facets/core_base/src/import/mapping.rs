@@ -38,6 +38,46 @@ pub struct Notation {
     pub date_order: DateOrder,
 }
 
+impl Notation {
+    /// The notation people of `locale` (`fr`, `en-GB`, `de_CH`) write, or `None` for one not listed here.
+    // shortcut: the common locales only; add a row when someone needs another.
+    pub fn for_locale(locale: &str) -> Option<Notation> {
+        let locale = locale.trim().to_ascii_lowercase().replace('_', "-");
+        let language = locale.split('-').next().unwrap_or_default();
+        let (decimal_comma, date_order) = match (locale.as_str(), language) {
+            ("en" | "en-us" | "es-us", _) => (false, DateOrder::Mdy),
+            ("es-mx" | "de-ch", _) => (false, DateOrder::Dmy),
+            (_, "en" | "hi" | "sw" | "ar" | "he" | "th" | "ms") => (false, DateOrder::Dmy),
+            (_, "fr" | "de" | "es" | "it" | "pt" | "nl" | "da" | "nb" | "no" | "nn" | "fi" | "pl" | "cs" | "sk" | "ro" | "ru" | "uk" | "tr" | "el" | "id" | "hr" | "sl" | "bg") => (true, DateOrder::Dmy),
+            (_, "sv" | "lt" | "hu") => (true, DateOrder::Ymd),
+            (_, "zh" | "ja" | "ko") => (false, DateOrder::Ymd),
+            _ => return None,
+        };
+        Some(Notation { decimal_comma, date_order })
+    }
+
+    /// A stored value of a `kind` field as this notation writes it: the reverse of [`coerce`], so an
+    /// exported file imports back. Anything that is not a number or a date is left as it is.
+    pub fn written(&self, value: &Value, kind: FieldType) -> Value {
+        let day = match self.date_order {
+            DateOrder::Dmy => "%d/%m/%Y",
+            DateOrder::Mdy => "%m/%d/%Y",
+            DateOrder::Ymd => "%Y/%m/%d",
+        };
+        let text = match (kind, value) {
+            (FieldType::Float | FieldType::Decimal, Value::Number(n)) if self.decimal_comma => Some(n.to_string().replace('.', ",")),
+            (FieldType::Decimal, Value::String(s)) if self.decimal_comma => Some(s.replace('.', ",")),
+            (FieldType::Date, Value::String(s)) => NaiveDate::parse_from_str(s, "%Y-%m-%d").ok().map(|d| d.format(day).to_string()),
+            // In UTC, as the import reads a time without a zone.
+            (FieldType::Datetime, Value::String(s)) => chrono::DateTime::parse_from_rfc3339(s)
+                .ok()
+                .map(|m| m.with_timezone(&chrono::Utc).format(&format!("{day} %H:%M:%S")).to_string()),
+            _ => None,
+        };
+        text.map_or_else(|| value.clone(), Value::String)
+    }
+}
+
 /// The meaning of a file's columns.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -364,6 +404,31 @@ pub fn coerce(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_a_notation_writes_is_read_back_as_the_same_value() {
+        use serde_json::json;
+        let german = Notation::for_locale("de_DE").unwrap();
+        assert_eq!(german, Notation { decimal_comma: true, date_order: DateOrder::Dmy });
+        assert_eq!(Notation::for_locale("en-US").unwrap().date_order, DateOrder::Mdy);
+        assert_eq!(Notation::for_locale("en-GB").unwrap().date_order, DateOrder::Dmy);
+        assert!(Notation::for_locale("tlh").is_none());
+
+        let field = |kind: &str| -> FieldDef { serde_json::from_value(json!({ "name": "f", "type": kind, "scale": 2 })).unwrap() };
+        for (kind, stored, written) in [
+            ("decimal", json!("1234.50"), "1234,50"),
+            ("float", json!(-0.25), "-0,25"),
+            ("date", json!("2026-03-01"), "01/03/2026"),
+            ("datetime", json!("2026-03-01T14:30:05Z"), "01/03/2026 14:30:05"),
+        ] {
+            let field = field(kind);
+            let text = german.written(&stored, field.kind);
+            assert_eq!(text, json!(written), "{kind}");
+            assert_eq!(coerce(&field, written, &german, None), Ok(Some(stored)), "{kind}");
+        }
+        // Text is never touched, whatever it looks like.
+        assert_eq!(german.written(&json!("2.5"), FieldType::String), json!("2.5"));
+    }
+
     use super::*;
     use serde_json::json;
 

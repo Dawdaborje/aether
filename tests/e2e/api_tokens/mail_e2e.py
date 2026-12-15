@@ -6,6 +6,8 @@ Exits 1 when a check fails."""
 import base64
 import json
 import os
+import socketserver
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -237,6 +239,78 @@ check("and then the address does not exist (404)", code == 404, code)
 admin.call("PATCH", "/api/ui/mail", {"enabled": True})
 code, _ = post_mail("generic", mail(f"support@{DOMAIN}", "back on"), secret=new_secret)
 check("and works again when switched on", code == 200, code)
+
+# --- the server reads a mailbox itself (a mail server of ten lines: LOGIN, STATUS, SEARCH, FETCH)
+INBOX = [b"From: old@client.test\r\nTo: support@mail.acme.test\r\nSubject: before\r\nMessage-ID: <old@client.test>\r\n\r\nalready there\r\n"]
+COMMANDS = []
+
+
+class Imap(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.wfile.write(b"* OK ready\r\n")
+        for line in self.rfile:
+            tag, _, command = line.decode(errors="replace").strip().partition(" ")
+            words = command.split()
+            COMMANDS.append(words[0].upper() if words else "")
+            if command.startswith("STATUS"):
+                self.wfile.write(f'* STATUS "INBOX" (UIDVALIDITY 7 UIDNEXT {len(INBOX) + 1})\r\n'.encode())
+            elif command.startswith("UID SEARCH"):
+                self.wfile.write(("* SEARCH " + " ".join(str(i + 1) for i in range(len(INBOX))) + "\r\n").encode())
+            elif command.startswith("UID FETCH"):
+                uid = int(words[2])
+                raw = INBOX[uid - 1]
+                if "BODY.PEEK[" in command:
+                    self.wfile.write(f"* {uid} FETCH (UID {uid} BODY[] {{{len(raw)}}}\r\n".encode() + raw + b")\r\n")
+                else:
+                    self.wfile.write(f'* {uid} FETCH (UID {uid} INTERNALDATE "13-Dec-2026 10:00:00 +0000" RFC822.SIZE {len(raw)})\r\n'.encode())
+            self.wfile.write(f"{tag} OK done\r\n".encode())
+
+
+socketserver.ThreadingTCPServer.daemon_threads = True
+mailserver = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Imap)
+threading.Thread(target=mailserver.serve_forever, daemon=True).start()
+
+
+def mailbox_state():
+    return admin.call("GET", "/api/ui/mail")[1].get("mailboxes") or []
+
+
+def wait_for(what, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if what():
+            return True
+        time.sleep(2)
+    return False
+
+
+# switching a bridge on is developer-only; `owner` is only an organization administrator
+developer = sign_in(os.environ.get("AETHER_DEVELOPER", "admin"), PASSWORD)
+code, body = developer.call("PATCH", "/api/ui/bridges/imap", {"enabled": True})
+check("the IMAP mailbox bridge is switched on (that makes its settings)", code == 200, (code, body))
+for key, value in [("bridge.imap.host", "127.0.0.1"), ("bridge.imap.port", str(mailserver.server_address[1])), ("bridge.imap.security", "none"),
+                   ("mail.inbox.username", "support"), ("mail.inbox.password", "imap-pass"), ("mail.inbox.type", "imap")]:
+    setting(admin, key, value)
+check("the server looks at the mailbox", wait_for(lambda: mailbox_state() and not mailbox_state()[0].get("error"), 150), mailbox_state())
+INBOX.append(f"From: Ann <ann@client.test>\r\nTo: support@{DOMAIN}\r\nSubject: By mailbox\r\nMessage-ID: <box1.{RUN}@client.test>\r\n\r\nread from the inbox\r\n".encode())
+INBOX.append(f"From: Ann <ann@client.test>\r\nTo: team@{DOMAIN}\r\nSubject: Box stray\r\nMessage-ID: <box2.{RUN}@client.test>\r\n\r\nfor nobody\r\n".encode())
+setting(admin, "mail.inbound.domain", DOMAIN)
+check("new mail there reaches the plugin", wait_for(lambda: any("mail:support:By mailbox" in m for m in memos(admin)), 90), memos(admin)[-2:])
+check("what was there before is left alone", not [m for m in memos(admin) if "already there" in m])
+check("the mailbox is only read", not {"SELECT", "STORE"} & set(COMMANDS), COMMANDS)
+
+# --- what a plugin may do about its addresses
+code, routes = admin.call("POST", P + "mail_routes", {})
+by_alias = {r["alias"]: r for r in routes.get("routes", [])} if code == 200 else {}
+check("mail.routes lists the plugin's aliases, their address and last mail", code == 200 and routes["receiving"] is True and by_alias["support"]["address"] == f"support@{DOMAIN}" and by_alias["support"]["last_received_at"], (code, routes))
+stray = []
+wait_for(lambda: stray.extend(m for m in admin.call("POST", P + "mail_unmatched", {})[1]["messages"] if m["subject"] == "Box stray") or stray, 30)
+check("the other message is in the unmatched queue", bool(stray))
+code, body = admin.call("POST", P + "mail_assign", {"key": stray[0]["key"], "alias": "support"})
+check("mail.assign hands it to the plugin's alias", code == 200 and body["assigned"] is True and wait_memo(admin, "mail:support:Box stray"), (code, body))
+code, body = admin.call("POST", P + "mail_assign", {"key": stray[0]["key"], "alias": "support"})
+check("only once", code != 200, (code, body))
+setting(admin, "mail.inbox.type", "")
 
 setting(admin, "mail.inbound.domain", "")
 finish()

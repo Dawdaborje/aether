@@ -13,12 +13,12 @@ pub use plugins::{
     PluginGraphError,
 };
 pub use sessions::{
-    create_session, find_session_by_token, hash_token, revoke_session_by_token,
+    create_session, find_session_by_token, hash_token, generate_session_token, set_session_mfa_at, revoke_session_by_token,
     revoke_sessions_for_user, set_session_mfa_now, set_session_org, LEFT_ORGANIZATION, CreatedSession, SessionError,
     SessionUserRow, ValidSession, SESSION_IDLE_HOURS, SESSION_MAX_DAYS,
 };
 pub use sign_in_challenges::{
-    create_challenge, fail_attempt, find_challenge, take_challenge, Challenge, NewChallenge,
+    create_challenge, fail_attempt, find_challenge, take_challenge, Attempt, Challenge, NewChallenge,
     CHALLENGE_ATTEMPTS, CHALLENGE_MINUTES,
 };
 pub use users::{

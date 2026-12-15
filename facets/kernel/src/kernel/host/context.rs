@@ -180,6 +180,16 @@ pub trait SchedulerHandle: Send + Sync {
     /// Why a message of this type cannot be sent in this organization (no provider chosen, or
     /// its settings incomplete), or `Ok` when it can.
     async fn check_messaging(&self, org: &str, kind: &str) -> Result<(), String>;
+    /// `automation::run` and `automation::simulate`, which need the plugin that owns the record.
+    async fn automation(
+        &self,
+        _org: &str,
+        _user: &str,
+        _command: &str,
+        _payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err("automations are not available here".into())
+    }
 }
 
 /// Calls a bridge on a plugin's behalf, with the organization's settings and credentials.
@@ -259,6 +269,8 @@ pub struct HostServices {
     pub databases: Option<crate::databases::Databases>,
     /// The organization's overlays, for `overlay::*`; absent where the HTTP layer is not running.
     pub overlays: Option<std::sync::Arc<dyn OverlayHandle>>,
+    /// Encrypts the secrets a command stores (webhook signing secrets); absent without a key.
+    pub secrets: Option<crate::secrets::SecretBox>,
 }
 
 /// Execution context for one plugin invocation.
@@ -296,6 +308,8 @@ pub struct PluginHostContext {
     pub has_media_guard: bool,
     /// The live topics this plugin declared (`[[realtime]]`); `realtime::` commands reach only these.
     pub realtime_topics: Vec<crate::plugin_manager::models::plugin_def::PluginRealtimeDef>,
+    /// The mail aliases this plugin declared (`[[mail_routes]]`); `mail::routes` and `mail::assign` reach only these.
+    pub mail_routes: Vec<crate::plugin_manager::models::plugin_def::PluginMailRouteDef>,
     /// The meeting rooms this plugin declared (`[[sfu]]`); `sfu::` commands reach only these.
     pub sfu_rooms: Vec<crate::plugin_manager::models::plugin_def::PluginSfuDef>,
     /// Every write is run as it would be and then taken back: it is checked by the database, its rules
@@ -309,11 +323,21 @@ pub struct PluginHostContext {
     pub bypass_rules: bool,
     /// The caller's roles, read once per call when a rule needs them.
     pub roles_cache: std::sync::Arc<tokio::sync::OnceCell<Vec<String>>>,
+    /// The tables installed automations watch, read once per call that writes.
+    pub automated: std::sync::Arc<tokio::sync::OnceCell<HashSet<String>>>,
     /// Record access an administrator gave the caller's custom roles, read once per call.
     pub role_grants_cache: std::sync::Arc<tokio::sync::OnceCell<Vec<crate::roles::RoleGrant>>>,
     /// Answers to rule variables for the whole request, shared by the plugins it calls.
     pub rule_cache: crate::access::RuleCache,
+    /// When the caller's browser session last gave its second factor; none for jobs, events and API tokens.
+    pub mfa_at_unix: Option<i64>,
+    /// The caller is a person in a browser who has a second factor to be asked for.
+    pub has_factor: bool,
 }
+
+/// Where a request notes that something in it was refused for want of a recent factor, so the reply can ask for one.
+/// The value says whether the person has a factor to give.
+pub const STEP_UP_WANTED: &str = "step_up.wanted";
 
 impl PluginHostContext {
     pub fn new(
@@ -343,15 +367,45 @@ impl PluginHostContext {
             event_depth: 0,
             webhook_events: std::collections::HashMap::new(),
             realtime_topics: Vec::new(),
+            mail_routes: Vec::new(),
             sfu_rooms: Vec::new(),
             has_media_guard: false,
             dry_run: false,
             bridge_names: Vec::new(),
             bypass_rules: false,
             roles_cache: std::sync::Arc::default(),
+            automated: std::sync::Arc::default(),
             role_grants_cache: std::sync::Arc::default(),
             rule_cache: Default::default(),
+            mfa_at_unix: None,
+            has_factor: false,
         }
+    }
+
+    /// What the caller's session knows about their second factor.
+    #[must_use]
+    pub fn with_factor(mut self, mfa_at_unix: Option<i64>, has_factor: bool) -> Self {
+        self.mfa_at_unix = mfa_at_unix;
+        self.has_factor = has_factor;
+        self
+    }
+
+    /// Refuse unless the caller gave their factor within `max_age_secs`. A job or a token never has.
+    pub fn require_recent_mfa(&self, max_age_secs: i64) -> Result<(), crate::kernel::HostError> {
+        use crate::access::{mfa, nexus_store::unix_now};
+        if mfa::is_recent(self.mfa_at_unix, max_age_secs, unix_now() as i64) {
+            return Ok(());
+        }
+        self.rule_cache.set(STEP_UP_WANTED, serde_json::Value::Bool(self.has_factor));
+        Err(crate::kernel::HostError::StepUp { enrolled: self.has_factor })
+    }
+
+    /// [`Self::require_recent_mfa`] for the kernel's own sensitive commands: asked only of a person who has a factor.
+    pub fn require_recent_factor(&self) -> Result<(), crate::kernel::HostError> {
+        if !self.has_factor {
+            return Ok(());
+        }
+        self.require_recent_mfa(crate::access::mfa::RECENT_MFA_SECS)
     }
 
     /// Say whether the rules apply to this call, and share the request's answers to rule variables.
@@ -406,6 +460,11 @@ impl PluginHostContext {
 
     /// The live topics the plugin declared.
     #[must_use]
+    pub fn with_mail_routes(mut self, routes: Vec<crate::plugin_manager::models::plugin_def::PluginMailRouteDef>) -> Self {
+        self.mail_routes = routes;
+        self
+    }
+
     pub fn with_realtime_topics(mut self, topics: Vec<crate::plugin_manager::models::plugin_def::PluginRealtimeDef>) -> Self {
         self.realtime_topics = topics;
         self

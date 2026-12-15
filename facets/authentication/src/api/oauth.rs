@@ -22,7 +22,10 @@ use crate::csrf::{
     set_oauth_state_cookie, tokens_equal,
 };
 use crate::session_cookie::{set_challenge_cookie, set_session_cookie};
+use crate::sso;
 use crate::sign_in::{SignIn, finish_sign_in};
+
+const OIDC: &str = "oidc";
 
 fn registry() -> &'static HashMap<&'static str, Arc<dyn AuthBridge>> {
     static REG: OnceLock<HashMap<&'static str, Arc<dyn AuthBridge>>> = OnceLock::new();
@@ -99,27 +102,20 @@ pub async fn oauth_start(
     jar: CookieJar,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<JsonValue>)> {
-    let org = org_from_headers(&state.config, &headers, None);
+    // The organization whose provider this is travels in the state, which the browser's cookie pins.
+    let org = if provider == OIDC {
+        sso::sign_in_org(&state, &headers)
+    } else {
+        org_from_headers(&state.config, &headers, None)
+    };
     ensure_method_enabled(&state, &provider, org.as_ref()).await?;
 
-    let core = state.core().await.map_err(|err| {
-        log::error!("oauth core database: {err}");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "database error" })),
-        )
-    })?;
-    let bridge = resolve_bridge(&core, registry(), &provider)
-        .await
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_IMPLEMENTED,
-                Json(json!({ "error": format!("provider `{provider}` is not configured") })),
-            )
-        })?;
-
     let redirect_uri = chosen_redirect(&state, &headers, &provider, query.redirect_uri)?;
-    let oauth_state = new_token();
+    let oauth_state = match &org {
+        Some(org) if provider == OIDC => format!("{}.{}", new_token(), org.db_name),
+        _ => new_token(),
+    };
+    let bridge = bridge_for(&state, &provider, org.as_ref(), &oauth_state).await?.0;
     let jar = set_oauth_state_cookie(jar, &oauth_state, cookies_secure(&state));
 
     match bridge.authorize_url(&oauth_state, &redirect_uri).await {
@@ -173,7 +169,13 @@ pub async fn oauth_callback(
         ));
     }
 
-    let org = org_from_headers(&state.config, &headers, None);
+    let org = if provider == OIDC {
+        Some(org_in_state(query_state).ok_or_else(|| {
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": "invalid oauth state" })))
+        })?)
+    } else {
+        org_from_headers(&state.config, &headers, None)
+    };
     ensure_method_enabled(&state, &provider, org.as_ref()).await?;
 
     let core = state.core().await.map_err(|err| {
@@ -183,16 +185,8 @@ pub async fn oauth_callback(
             Json(json!({ "error": "database error" })),
         )
     })?;
-    let bridge = resolve_bridge(&core, registry(), &provider)
-        .await
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_IMPLEMENTED,
-                Json(json!({ "error": format!("provider `{provider}` is not configured") })),
-            )
-        })?;
-
     let redirect_uri = chosen_redirect(&state, &headers, &provider, query.redirect_uri)?;
+    let (bridge, sso_rules) = bridge_for(&state, &provider, org.as_ref(), query_state).await?;
 
     let identity = bridge
         .exchange_code(&code, &redirect_uri)
@@ -208,6 +202,58 @@ pub async fn oauth_callback(
             ),
         })?;
 
+    let user_id = match (&sso_rules, &org) {
+        (Some((own, rules)), Some(org)) => match sso::admit(&state, org, *own, rules, &identity).await {
+            Ok(user_id) => user_id,
+            Err(refused) => {
+                log::warn!("sso sign-in refused: {refused:?}");
+                let to = format!("/web/login?sso={}", refused.code());
+                return Ok((clear_oauth_state_cookie(jar, secure), Redirect::to(&to)).into_response());
+            }
+        },
+        _ => provider_account(&state, &identity).await?,
+    };
+
+    let org_db = org.as_ref().map(|o| o.db_name.clone());
+    let signed_in = finish_sign_in(
+        &state,
+        &core,
+        user_id,
+        org_db,
+        &provider,
+        identity.raw_claims.as_ref(),
+        &headers,
+    )
+    .await
+    .map_err(|err| {
+        log::error!("oauth session: {err}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "failed to create session" })),
+        )
+    })?;
+    let jar = clear_oauth_state_cookie(jar, secure);
+    let session = match signed_in {
+        SignIn::Session(session) => session,
+        SignIn::Challenge { raw_token, .. } => {
+            let jar = set_challenge_cookie(jar, &raw_token, secure);
+            return Ok((jar, Redirect::to("/web/login/verify")).into_response());
+        }
+    };
+    let _ = aether_core::session_cache::session_from_token(&state.cache, &core, &session.raw_token)
+        .await;
+
+    let jar = set_session_cookie(jar, &session.raw_token, secure);
+    let jar = rotate_csrf_cookie(jar, secure);
+
+    Ok((jar, Redirect::to("/web/")).into_response())
+}
+
+/// The account for a provider other than the organization's OpenID Connect one.
+async fn provider_account(
+    state: &AppState,
+    identity: &aether_auth_bridge::ExternalIdentity,
+) -> Result<RecordId, (StatusCode, Json<JsonValue>)> {
     let (user_id, created) = upsert_oauth_user(
         state.databases(),
         &identity.provider,
@@ -236,46 +282,46 @@ pub async fn oauth_callback(
         }
     }
 
-    let org_db = org.as_ref().map(|o| o.db_name.clone());
-    let signed_in = finish_sign_in(
-        &state,
-        &core,
-        user_id,
-        org_db,
-        &provider,
-        identity.raw_claims.as_ref(),
-        &headers,
-    )
-    .await
-    .map_err(|err| {
-        log::error!("oauth session: {err}");
+    Ok(user_id)
+}
+
+type SsoRules = Option<(bool, sso::Rules)>;
+
+/// The bridge for this sign-in, and for the organization's OpenID Connect provider its rules.
+async fn bridge_for(
+    state: &AppState,
+    provider: &str,
+    org: Option<&aether_core::tenancy::OrgRef>,
+    flow: &str,
+) -> Result<(Arc<dyn AuthBridge>, SsoRules), (StatusCode, Json<JsonValue>)> {
+    let not_configured = || {
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "failed to create session" })),
+            StatusCode::NOT_IMPLEMENTED,
+            Json(json!({ "error": format!("provider `{provider}` is not configured") })),
         )
-    })?;
-    let jar = clear_oauth_state_cookie(jar, secure);
-    let session = match signed_in {
-        SignIn::Session(session) => session,
-        SignIn::Challenge { raw_token, .. } => {
-            let jar = set_challenge_cookie(jar, &raw_token, secure);
-            return Ok((jar, Redirect::to("/login/verify")).into_response());
-        }
     };
-    let _ = aether_core::session_cache::session_from_token(&state.cache, &core, &session.raw_token)
-        .await;
+    let failed = |err: String| {
+        log::error!("oauth provider: {err}");
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "database error" })))
+    };
+    if provider == OIDC {
+        let org = org.ok_or_else(not_configured)?;
+        let found = sso::load(state, org, flow).await.map_err(|e| failed(e.to_string()))?;
+        return Ok((Arc::new(found.bridge), Some((found.own, found.rules))));
+    }
+    let core = state.core().await.map_err(|e| failed(e.to_string()))?;
+    let bridge = resolve_bridge(&core, registry(), provider).await.ok_or_else(not_configured)?;
+    Ok((bridge, None))
+}
 
-    let jar = set_session_cookie(jar, &session.raw_token, secure);
-    let jar = rotate_csrf_cookie(jar, secure);
-
-    Ok((
-        jar,
-        Json(json!({
-            "ok": true,
-            "provider": provider,
-        })),
-    )
-        .into_response())
+/// The organization written at the end of an OpenID Connect `state`.
+fn org_in_state(oauth_state: &str) -> Option<aether_core::tenancy::OrgRef> {
+    let (_, name) = oauth_state.split_once('.')?;
+    let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    plain.then(|| aether_core::tenancy::OrgRef {
+        slug: name.trim_start_matches("org_").to_string(),
+        db_name: name.to_string(),
+    })
 }
 
 async fn ensure_method_enabled(

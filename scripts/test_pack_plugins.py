@@ -33,6 +33,18 @@ class Pack(unittest.TestCase):
                 )
                 self.assertNotIn("gl_erp", archive.read("accounting/workspace.toml").decode())
 
+    def test_a_private_workspace_is_not_in_the_full_edition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for ws in ("base", "ae_themes"):
+                write(root / ws / "workspace.toml", f'[workspace.plugins]\n{ws}_p = {{ path = "./p" }}\n')
+                write(root / ws / "p" / "plugin.toml", f'[plugin]\nname = "{ws}_p"\n')
+
+            pack(root, "full", root / "out.zip")
+
+            with zipfile.ZipFile(root / "out.zip") as archive:
+                self.assertEqual(sorted(archive.namelist()), ["base/p/plugin.toml", "base/workspace.toml"])
+
 
 if __name__ == "__main__":
     unittest.main()

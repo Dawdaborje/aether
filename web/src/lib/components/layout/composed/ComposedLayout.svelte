@@ -6,6 +6,7 @@
 	import ScreenSearchPalette from '$lib/search/ScreenSearchPalette.svelte';
 	import type { LayoutDef } from '$lib/theme/types';
 	import { ensureManual } from '$lib/manuals/ensureManual';
+	import BreadcrumbsBlock from './blocks/BreadcrumbsBlock.svelte';
 	import Region from './Region.svelte';
 	import { ShellState, setShellState, type NavSource } from './shellContext.svelte';
 
@@ -57,6 +58,8 @@
 	});
 
 	const regions = $derived(def.regions ?? {});
+	/** The layout draws its own trail, so the shell adds none. */
+	const ownTrail = $derived(JSON.stringify(regions).includes('"type":"breadcrumbs"'));
 	const sideLeft = $derived(
 		regions.sidebar && regions.sidebar.position !== 'right' ? regions.sidebar : null
 	);
@@ -89,6 +92,12 @@
 			class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto outline-none"
 			data-part="shell.content"
 		>
+			<!-- Every signed-in page says where it is; visitors on public pages get no trail. -->
+			{#if !ownTrail && authSession.isUser}
+				<div class="tone-muted shrink-0 px-4 pt-2 md:px-6">
+					<BreadcrumbsBlock block={{ type: 'breadcrumbs' }} />
+				</div>
+			{/if}
 			<!-- With a footer the page must grow with its content (no `min-h-0`), or the footer is drawn over it. -->
 			<div class="flex flex-1 flex-col {regions.footer ? '' : 'min-h-0'}">{@render children()}</div>
 			{#if regions.footer}<Region name="footer" region={regions.footer} />{/if}

@@ -1,17 +1,18 @@
 ---
-title: "Auth hardening: second factor, passkeys, SAML"
+title: "Auth hardening: second factor, passkeys, OIDC"
 description: "Sign-in today is a local password, a magic link, or an identity provider through an auth bridge (LDAP, Keycloak, Auth0, Authentik, Microsoft)."
 section: architecture
-status: proposal
+status: stable
 order: 60
 ---
-# Auth hardening: second factor, passkeys, SAML (proposal)
+# Auth hardening: second factor, passkeys, OIDC
 
-**Status: proposal; one slice is built.** Built: TOTP and recovery codes (`access/mfa.rs`, `/api/auth/mfa/*`, a card on the
+**Status: built.** Built: TOTP and recovery codes (`access/mfa.rs`, `/api/auth/mfa/*`, a card on the
 profile page), the policy `auth.mfa.policy` (`off`, `optional`, `required`, for the whole organization), and the step-up
 where the native app gets its login (the connect page and device-code approval), and slice 1 below: a second factor
-at every web sign-in (password, magic link, identity provider). Not built: passkeys, `required_for_roles`, trusted devices,
-step-up for other sensitive actions, SAML and SCIM. Choices are marked *Decide* in the last section.
+at every web sign-in (password, magic link, identity provider). Slice 2 is built too: the policy `required_for_roles`
+(`auth.mfa.required_roles`, `org_admin` by default) and [step-up](#step-up-slice-2-built) before sensitive actions.
+Trusted devices and grace days are built (see [Policy](#policy)). [Passkeys](#passkeys-built) and the [generic OIDC bridge and SCIM](#identity-providers) are built. Choices are marked *Decide* in the last section.
 
 Sign-in today is a local password, a [magic link](magic_links.md), or an identity provider through an auth bridge
 (LDAP, Keycloak, Auth0, Authentik, Microsoft). All three paths end in `create_session`
@@ -25,7 +26,7 @@ factor, so the setting protects only the native app. A large customer's security
 
 **Goal:** every web sign-in (password, magic link, identity provider) asks for the second factor when the policy says
 so, and a person who has not given it can reach nothing but the factor screens. **Non-goals for this slice:**
-`required_for_roles`, grace days, trusted devices, step-up before sensitive actions, passkeys, SAML, SCIM (later
+`required_for_roles`, grace days, trusted devices, step-up before sensitive actions, passkeys, generic OIDC, SCIM (later
 slices). **Anti-goal:** any path where a person who passed the password but not the factor holds a session.
 
 ### A challenge, not a pending session
@@ -147,32 +148,109 @@ sessions left alone at deploy; the `amr` values accepted; `mfa_at` added now so 
 A user enrolls factors on their profile page; removing the last factor needs a fresh sign-in with a factor.
 Enrollment, use, failure and removal each write an audit row.
 
+## Passkeys (built)
+
+A person adds passkeys on their profile page. A passkey is:
+
+- **a second factor**, in place of a code at sign-in and at step-up. A person counts as enrolled with an authenticator app
+  *or* a passkey. Someone with only passkeys gets recovery codes when they add the first one.
+- **a way in by itself** ("Sign in with a passkey"): the authenticator must report that it checked the person (PIN or
+  biometrics), and the session counts as having given a factor. Provider `passkey`.
+
+Checks (`core_base/src/access/passkey.rs`): challenges are random, single use, five minutes, bound to what they are for;
+the origin passes the same rule as CSRF; a passkey works only on the host it was made on; a counter that goes backwards
+is refused. No attestation is asked for. ES256 and RS256. Adding or removing a passkey (or an authenticator app, when
+the person already has a factor) needs a factor given in the last five minutes, and under `required` the last one stays.
+
+Endpoints: `/api/auth/mfa/passkeys` (list, add, `options`, `remove`, `assert-options`, `step-up`),
+`/api/auth/mfa/challenge/passkey/{options,verify}` and `/api/auth/passkey/{options,sign-in}`. Tables `passkeys` and
+`passkey_challenges`. A passkey cannot yet be enrolled from inside the sign-in challenge; a person who must set up a
+factor there sets up an authenticator app, and adds passkeys afterwards.
+
+## Step-up (slice 2, built)
+
+Some actions ask for the factor again, given in the last five minutes. `POST /api/auth/mfa/step-up { code }` takes a
+code from the authenticator app or a recovery code and stamps the browser session; a refused action answers
+`403 { "error": { "code": "step_up", "mfa": "step_up" | "enroll" } }`, and the web app asks and repeats the request once.
+
+| Action | Who is asked |
+|---|---|
+| Making an API token | Everyone: a person without a factor sets one up first |
+| Revoking a token or a device; changing, granting or removing roles; transferring ownership | People who have a factor |
+| Downloading an export; setting a member's password or sending a reset link | People who have a factor |
+| `export::run` (not its preview) and `history::restore` called by a plugin | People who have a factor |
+| `auth::require_recent_mfa { max_age_secs? }` (capability `auth::step_up`, 1 to 3600 s, default 300) | Everyone |
+
+Only a browser session can step up. Jobs, event handlers and API tokens have no factor to give: the kernel's own
+rules let them by, and `auth::require_recent_mfa` refuses them.
+
+Not covered: `history::undo`, and creating an account (which sets its first password).
+
 ## Policy
 
 Per organization (and a global default), settings the organization owner can set:
 
-- `auth.mfa.policy`: `off`, `optional`, `required_for_roles` (e.g. `org_admin`, a role list), `required`.
-- `auth.mfa.trust_provider_mfa`: accept the identity provider's own second factor (its `amr` claim) at sign-in.
-- `auth.mfa.grace_days`: how long a new member may postpone.
-- `auth.mfa.remember_days`: trusted-device cookie (hashed, bound to user agent), `0` disables.
-- **Step-up for sensitive actions**: a plugin or the kernel can ask for a *recent* factor (within N minutes) before
-  an action: changing a role, exporting data, restoring history, revoking keys. `ctx.require_recent_mfa(300)`.
+- `auth.mfa.policy` (built): `off`, `optional` (default), `required_for_roles`, `required`.
+- `auth.mfa.required_roles` (built): the roles `required_for_roles` asks, `["org_admin"]` by default. The organization
+  owner counts as `org_admin`.
+- `auth.mfa.trust_provider_mfa` (built): accept the identity provider's own second factor (its `amr` claim) at sign-in.
+- `auth.mfa.remember_days` (built): 0 (off, default) to 90. The code screen offers "Don't ask on this browser"; the
+  `aether_trusted` cookie holds a random token and the server only its hash, bound to the person and the user agent.
+  Trust ends when the days are over, when the password or the factor changes, or when the person forgets their browsers
+  on the profile page. A trusted sign-in records when the code was really given, so it never counts as a recent factor:
+  step-up still asks.
+- `auth.mfa.grace_days` (built): 0 (off, default) to 90. A member who must set a factor up and has none may postpone it
+  ("Set up later") for that many days after joining the organization. Actions that need a factor still need one. With
+  several organizations, the smallest value of each setting wins.
+- [Step-up for sensitive actions](#step-up-slice-2-built) (built).
 
 Brute force: attempts per user and per IP are limited (reusing the visitor rate limits of
 [Access](access.md#rate-limits)); repeated failure locks the factor, not the account, and notifies the owner.
 
 ## Identity providers
 
-- **SAML 2.0** is added as an auth bridge under `bridges/auth_and_identity/saml`, implementing the `AuthBridge`
-  trait like the existing ones. It supports SP-initiated sign-in, signed assertions, and attribute-to-role mapping.
-- **Per-organization provider config.** `resolve_bridge` in `facets/authentication/src/bridges.rs` currently ignores its
-  database argument, so providers are installation-wide. It will read the organization's `bridge.<name>.*` settings
-  (the all-or-nothing rule of [Bridges](../bridges.md) applies), so each company can bring its own identity provider.
-- **Group and role mapping**: provider groups map to organization roles by a rule table the owner edits; unmapped
-  users get a default role or are refused (a setting).
-- **Just-in-time accounts** and **SCIM provisioning** (create, disable, delete members from the provider) are
-  supported by the same mapping; disabling at the provider ends sessions at the next check.
-- When the provider already did a second factor (`amr` claim), the organization may accept it instead of asking again.
+**Generic OIDC (built):** `bridges/auth_and_identity/oidc` signs people in through any OpenID Connect provider. It reads
+the discovery document at the issuer address, uses the authorization code flow with PKCE and a nonce, and accepts an ID
+token only when its signature (RS, PS or ES), issuer, audience and expiry hold. The provider's addresses must be `https`
+(`http` only on this machine) and redirects are not followed. SAML is not built: a customer whose provider only speaks
+SAML puts Keycloak or Authentik in front of it. The `keycloak`, `auth0`, `authentik`, `ldap` and `microsoft` bridges
+are still stubs that answer "not configured"; use this one for those providers.
+
+**Setting it up:** enable the OpenID Connect bridge, add `oidc` to the organization's `auth.enabled_methods`, and set
+under Settings:
+
+| Setting `bridge.oidc.*` | Meaning |
+|---|---|
+| `issuer`, `client_id`, `client_secret` | the application registered at the provider; its redirect address is `https://<server>/api/auth/oauth/oidc/callback` |
+| `scopes` | `email profile` by default; `openid` is always asked for |
+| `groups_claim`, `group_roles` | the token field listing groups, and `group=role` pairs |
+| `default_role` | for someone no pair matches: a role, `member`, or blank to refuse |
+
+An organization that names an issuer uses all of its own provider settings, else all of the installation's, so a secret
+is never sent to another's address.
+
+**Who may sign in** (`facets/authentication/src/sso.rs`):
+
+- A new person gets an account and joins the organization on first sign-in (just-in-time).
+- An existing account is linked by email only when the provider says the address is verified, and the account is a plain
+  member of this organization and no other (not its owner, not a developer).
+- A provider the organization set up itself signs in only accounts that belong to this organization and no other.
+- Someone removed from the organization is not put back.
+- Roles named in `group_roles` follow the provider at every sign-in; other roles are left alone.
+
+**SCIM provisioning (built).** The provider creates, disables and removes the organization's members. Give it the
+address `https://<server>/api/auth/scim/<organization database name>/v2` and set the same random string, 32 characters
+or more, there and in `bridge.oidc.scim_token`. SCIM 2.0 `Users` (create, read, `userName eq` filter, `PUT`, `PATCH`,
+`DELETE`) and `ServiceProviderConfig` are served (`facets/authentication/src/api/scim.rs`).
+
+- Creating a user with an address that already has an account adds that account to the organization; login details are
+  never changed. A new account gets `default_role`, and may then sign in through the provider even when the provider
+  does not mark the address as verified.
+- Disabling or deleting ends the person's sessions, unless they also belong to another organization (they lose access
+  to this one at once either way). The owner cannot be disabled or removed.
+- Not served: `Groups` (roles come from the groups claim at sign-in), changes to `userName` or email, and `externalId`.
+
+When the provider already did a second factor (`amr` claim), the organization may accept it instead of asking again.
 
 ## API tokens and MFA
 
@@ -181,13 +259,15 @@ raising one requires a recent factor.
 
 ## Commands and endpoints
 
-Browser endpoints (`/api/auth/mfa/enroll`, `/verify`, `/recovery`, `/devices`). Plugin-visible: `auth::require_recent_mfa`
-(capability `auth::step_up`), `auth::mfa_state { user }` (capability `auth::read`).
+Built browser endpoints: `/api/auth/mfa/{status,enroll,confirm,remove,step-up}` for a signed-in person, and
+`/api/auth/mfa/challenge` (with `/verify`, `/enroll`, `/confirm`) during sign-in. Plugin-visible:
+`auth::require_recent_mfa` (capability `auth::step_up`). Also built: `/api/auth/mfa/challenge/skip` and `/api/auth/mfa/forget-devices`.
+Not built: `auth::mfa_state { user }`.
 
 ## Tables
 
 `user_factors` (type, encrypted secret or credential id and public key, label, last used), `recovery_codes`
-(hash, used_at), `trusted_devices`, session column `mfa_level` and `mfa_at`.
+(hash, used_at), `trusted_devices` (token, user agent and credential hashes, `mfa_at`), session column `mfa_level` and `mfa_at`.
 
 ## Not in scope
 
@@ -196,11 +276,11 @@ version (passkeys are an additional way in).
 
 ## Build order
 
-1. Sign-in challenge and `/mfa/challenge/*`, with TOTP and recovery codes (slice 1 above).
-2. Policy settings and step-up call.
-3. WebAuthn.
-4. Per-organization provider config, SAML, role mapping.
-5. SCIM.
+1. Sign-in challenge and `/mfa/challenge/*`, with TOTP and recovery codes (slice 1 above). **Built.**
+2. Policy settings and step-up call. **Built.**
+3. WebAuthn. **Built.**
+4. Per-organization provider config, generic OIDC, role mapping. **Built.**
+5. SCIM. **Built** (users, not groups).
 
 ## Decide
 
@@ -210,4 +290,4 @@ version (passkeys are an additional way in).
 | 2 | Default policy for new organizations | **`optional`**, with `required_for_roles: [org_admin]` pre-filled. |
 | 3 | Recommend SMS codes? | **No**, off by default. |
 | 4 | Provider config scope | **Per organization**, falling back to the global provider. |
-| 5 | SCIM in the first release? | **No**, after SAML. |
+| 5 | SCIM in the first release? | **No**, after the OIDC bridge and role mapping. |

@@ -84,7 +84,7 @@ class NavBadges {
 		this.asked.set(fn, now);
 		const dot = fn.indexOf('.');
 		if (dot <= 0) return;
-		const result = await callPlugin(fn.slice(0, dot), fn.slice(dot + 1));
+		const result = await callPlugin(fn.slice(0, dot), fn.slice(dot + 1), {}, { quiet: true });
 		this.values[fn] = result.ok ? badgeText(result.data) : null;
 		this.numbers[fn] = result.ok ? numberOf(result.data) : null;
 	}

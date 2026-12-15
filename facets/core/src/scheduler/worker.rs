@@ -18,7 +18,7 @@ use tokio::sync::{Semaphore, watch};
 use crate::{
     application::settings::{Scope, get_setting_plain_in},
     messaging,
-    plugin_manager::api::run_system_call,
+    plugin_manager::{api::run_system_call, mantle_signals::announce_scopes_changed},
     state::{AppState, Db},
     tenancy::OrgRef,
 };
@@ -31,6 +31,8 @@ use super::{
     tasks,
 };
 
+/// How long a job that makes a database is held: it takes longer than a plugin call.
+const DATABASE_LEASE_SECS: i64 = 900;
 /// How long to wait for running jobs when shutting down.
 const DRAIN_SECS: u64 = 30;
 /// How often old finished jobs are deleted.
@@ -219,9 +221,8 @@ async fn process_org(
         slug: org_db.to_string(),
         db_name: org_db.to_string(),
     };
-    if !bool_setting(state, &org, "scheduler.enabled", true).await {
-        return;
-    }
+    // Turning background jobs off stops the organization's own work, not the databases the kernel has to make.
+    let enabled = bool_setting(state, &org, "scheduler.enabled", true).await;
     let db = match state.org(org_db).await {
         Ok(db) => db,
         Err(error) => {
@@ -229,7 +230,7 @@ async fn process_org(
             return;
         }
     };
-    if sweep {
+    if sweep && enabled {
         let backoff = number_setting(state, &org, "scheduler.retry_backoff_secs", 30).await;
         match tasks::run_due(&db, Utc::now(), backoff).await {
             Ok(fired) => {
@@ -263,6 +264,15 @@ async fn process_org(
             let bad = number_setting(state, &org, "scheduler.failed_job_retention_days", 30)
                 .await
                 .max(1);
+            let days = number_setting(state, &org, "automation.run_keep_days", 90).await.max(1);
+            if let Err(error) = db
+                .query("DELETE automation_runs WHERE queued_at < time::now() - <duration> $keep RETURN NONE;")
+                .bind(("keep", format!("{days}d")))
+                .await
+                .and_then(|response| response.check())
+            {
+                log::warn!("{org_db}: old automation runs could not be deleted: {error}");
+            }
             match queue::purge(&db, ok, bad).await {
                 Ok(0) => {}
                 Ok(count) => log::info!("{org_db}: deleted {count} old finished job(s)"),
@@ -270,20 +280,33 @@ async fn process_org(
             }
         }
     }
+    if sweep
+        && enabled
+        && let Err(error) = crate::automation::schedule(state, org_db, Utc::now()).await
+    {
+        log::warn!("{org_db}: scheduled automations could not be checked: {error}");
+    }
+    if enabled
+        && let Err(error) = crate::automation::drain(state, org_db, 100).await
+    {
+        log::warn!("{org_db}: automation triggers could not be handled: {error}");
+    }
+    // Database jobs first, whatever queues this worker serves, held for longer.
+    let mut databases_only = true;
     loop {
         let free = semaphore.available_permits();
         if free == 0 {
             break;
         }
-        let jobs = match queue::claim(
-            &db,
-            &options.node_id,
-            &options.queues,
-            i64::try_from(free).unwrap_or(i64::MAX),
-            options.lease_secs,
-        )
-        .await
-        {
+        let free = i64::try_from(free).unwrap_or(i64::MAX);
+        let kind = crate::kernel::host::org::DATABASE_JOB;
+        let lease_secs = if databases_only { DATABASE_LEASE_SECS } else { options.lease_secs };
+        let claimed = if databases_only {
+            queue::claim_filtered(&db, &options.node_id, &[], free, lease_secs, kind, "").await
+        } else {
+            queue::claim_filtered(&db, &options.node_id, &options.queues, free, lease_secs, "", kind).await
+        };
+        let jobs = match claimed {
             Ok(jobs) => jobs,
             Err(error) => {
                 log::warn!("{org_db}: jobs could not be claimed: {error}");
@@ -291,6 +314,10 @@ async fn process_org(
             }
         };
         if jobs.is_empty() {
+            if databases_only && enabled {
+                databases_only = false;
+                continue;
+            }
             break;
         }
         for job in jobs {
@@ -305,7 +332,7 @@ async fn process_org(
             );
             // Leave a margin so the job is closed before its lease could run out.
             let time_limit =
-                Duration::from_secs(u64::try_from(options.lease_secs - 5).unwrap_or(5).max(5));
+                Duration::from_secs(u64::try_from(lease_secs - 5).unwrap_or(5).max(5));
             tokio::spawn(async move {
                 let _permit = permit;
                 run_job(&state, &db, &node, &org_db, job, time_limit).await;
@@ -314,6 +341,24 @@ async fn process_org(
             });
         }
     }
+}
+
+/// Run a database job's `then` function with `{ key, ok, error? }`, and have open browsers read the scope's keys again.
+/// Called directly, not queued, so it arrives where background jobs are off.
+async fn answer_database_job(state: &AppState, org_db: &str, job: &Job, error: Option<&str>) -> Result<(), String> {
+    let (Some(plugin), Some(function)) = (&job.plugin, &job.function) else {
+        return Err("the job names no plugin function".into());
+    };
+    let key = job.payload.as_ref().and_then(|payload| payload.get("key")).cloned().unwrap_or_default();
+    let mut answer = serde_json::json!({ "key": key, "ok": error.is_none() });
+    if let Some(error) = error {
+        answer["error"] = error.into();
+    }
+    run_system_call(state, org_db, plugin, function, answer, &format!("job-{}", job.key))
+        .await
+        .map_err(|error| format!("{plugin}.{function}: {}", error.message))?;
+    announce_scopes_changed(&state.notifications, org_db);
+    Ok(())
 }
 
 /// Why a job's attempt failed.
@@ -350,6 +395,9 @@ async fn execute(state: &AppState, org_db: &str, job: &Job) -> Result<(), JobFai
                     permanent: error.permanent,
                 })
         }
+        crate::automation::KIND => crate::automation::run(state, org_db, job)
+            .await
+            .map_err(|(message, permanent)| JobFailure { message, permanent }),
         crate::ai_jobs::KIND => crate::ai_jobs::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),
@@ -359,12 +407,22 @@ async fn execute(state: &AppState, org_db: &str, job: &Job) -> Result<(), JobFai
         crate::export::job::KIND => crate::export::job::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),
+        crate::report_job::KIND => crate::report_job::run(state, org_db, job)
+            .await
+            .map_err(|(message, permanent)| JobFailure { message, permanent }),
         crate::webhooks::KIND => crate::webhooks::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),
         crate::ocr_jobs::KIND => crate::ocr_jobs::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),
+        crate::kernel::host::org::DATABASE_JOB => {
+            let failed = |message: String| JobFailure { message, permanent: false };
+            let core = state.core().await.map_err(|error| failed(error.to_string()))?;
+            let db = state.org(org_db).await.map_err(|error| failed(error.to_string()))?;
+            crate::kernel::host::org::run_database_job(state.databases(), &core, &db, org_db, job).await.map_err(failed)?;
+            answer_database_job(state, org_db, job, None).await.map_err(failed)
+        }
         "communication" => messaging::deliver(state, org_db, &payload)
             .await
             .map_err(|error| JobFailure {
@@ -478,11 +536,15 @@ pub async fn run_job(
                     job.max_attempts,
                     failure.message
                 ),
-                Ok(Some(Outcome::Failed)) => log::error!(
-                    "{org_db}: job {} ({label}) failed for good: {}",
-                    job.key,
-                    failure.message
-                ),
+                Ok(Some(Outcome::Failed)) => {
+                    log::error!("{org_db}: job {} ({label}) failed for good: {}", job.key, failure.message);
+                    // Told from outside the job, so a cut-off attempt is reported too.
+                    if job.kind == crate::kernel::host::org::DATABASE_JOB
+                        && let Err(error) = answer_database_job(state, org_db, &job, Some(&failure.message)).await
+                    {
+                        log::error!("{org_db}: job {}: the plugin could not be told: {error}", job.key);
+                    }
+                }
                 Err(error) => log::error!(
                     "{org_db}: job {} ({label}) failed and could not be recorded: {error}",
                     job.key

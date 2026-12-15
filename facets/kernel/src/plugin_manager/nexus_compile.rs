@@ -72,8 +72,9 @@ fn humanize(name: &str) -> String {
 }
 
 /// A node may carry only these attributes; anything else is something the native page would silently drop.
+/// The first by name is reported: key order depends on whether the build enables `preserve_order`.
 fn only(node: &Value, allowed: &[&str], what: &str) -> Result<(), String> {
-    match node.as_object().and_then(|o| o.keys().find(|k| !allowed.contains(&k.as_str()))) {
+    match node.as_object().and_then(|o| o.keys().filter(|k| !allowed.contains(&k.as_str())).min()) {
         Some(extra) => Err(format!("{what} uses `{extra}`, which the native page cannot show yet")),
         None => Ok(()),
     }

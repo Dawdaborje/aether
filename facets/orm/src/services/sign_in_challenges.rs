@@ -75,21 +75,31 @@ pub async fn find_challenge(db: &Surreal<Client>, raw: &str) -> Result<Option<Ch
     Ok(rows.into_iter().next())
 }
 
-/// Count an attempt. Returns whether this attempt may be checked; past the limit the challenge is deleted.
-pub async fn fail_attempt(db: &Surreal<Client>, id: &RecordId) -> Result<bool, SessionError> {
+/// What counting an attempt found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attempt {
+    /// This is attempt number `.0`; its code may be checked.
+    Allowed(i64),
+    /// The attempts ran out: the challenge is deleted.
+    Exhausted,
+    /// Already taken, swept or locked out by a parallel request.
+    Gone,
+}
+
+/// Count an attempt, before its code is looked at.
+pub async fn fail_attempt(db: &Surreal<Client>, id: &RecordId) -> Result<Attempt, SessionError> {
     let mut response = db
         .query("SELECT VALUE attempts FROM (UPDATE $target SET attempts += 1 RETURN AFTER);")
         .bind(("target", id.clone()))
         .await?
         .check()?;
     let attempts: Vec<i64> = response.take(0)?;
-    // Already gone (taken, expired-and-swept, or locked out by a parallel request).
-    let Some(&attempts) = attempts.first() else { return Ok(false) };
+    let Some(&attempts) = attempts.first() else { return Ok(Attempt::Gone) };
     if attempts > CHALLENGE_ATTEMPTS {
         db.query("DELETE $target;").bind(("target", id.clone())).await?.check()?;
-        return Ok(false);
+        return Ok(Attempt::Exhausted);
     }
-    Ok(true)
+    Ok(Attempt::Allowed(attempts))
 }
 
 /// Consume a live challenge. `true` only for the one caller that actually deleted it; an expired one is never taken.

@@ -10,7 +10,7 @@ use rand::RngExt;
 use serde_json::{Value, json};
 
 use super::message::{Inbound, RawAttachment};
-use super::thread;
+use super::{handover, thread};
 use crate::chatter::store::{self, Kind, NewMessage};
 use crate::data_model::media::{self, MAX_MEDIA_BYTES};
 use crate::plugin_manager::models::plugin_def::PluginMailRouteDef;
@@ -137,21 +137,8 @@ async fn store_attachments(media: &crate::state::Media, org: &str, attachments: 
     stored
 }
 
-/// The person in this organization whose account has `address`, if any.
 async fn member_with_email(state: &Databases, db: &Db, address: &str) -> Option<String> {
-    let core = state.platform().await.ok()?;
-    let mut found = core
-        .query("SELECT VALUE <string> id FROM users WHERE email = $e LIMIT 1;")
-        .bind(("e", address.to_string()))
-        .await
-        .ok()?;
-    let id: String = found.take::<Vec<String>>(0).ok()?.into_iter().next()?;
-    let mut member = db
-        .query("SELECT VALUE core_user_id FROM org_users WHERE core_user_id = $u AND is_active = true AND deleted_at = NONE LIMIT 1;")
-        .bind(("u", id.clone()))
-        .await
-        .ok()?;
-    member.take::<Vec<String>>(0).ok()?.into_iter().next().map(|_| id)
+    handover::member_with_email(state.platform().await.ok().as_ref(), db, address).await
 }
 
 struct Row<'a> {
@@ -368,45 +355,13 @@ async fn enqueue_route(
 
 /// Hand an unmatched message to a plugin's route by hand (an administrator's decision).
 pub async fn assign(state: &AppState, org: &str, db: &Db, key: &str, plugin: &str, alias: &str) -> Result<(), String> {
-    let fail = |e: surrealdb::Error| format!("database error: {e}");
-    let mut found = db
-        .query("SELECT * FROM inbound_messages WHERE id = type::record('inbound_messages', $k) AND status = 'unmatched' LIMIT 1;")
-        .bind(("k", key.to_string()))
-        .await
-        .map_err(fail)?
-        .check()
-        .map_err(fail)?;
-    let rows: Vec<Value> = found.take(0).map_err(fail)?;
-    let Some(row) = rows.into_iter().next() else {
-        return Err("there is no unmatched message with that id".into());
-    };
     let declared = routes(state, org, db).await;
     let Some((_, route)) = declared.iter().find(|(p, r)| p == plugin && r.alias == alias) else {
         return Err("that plugin has no such alias".into());
     };
-    let message = row.get("message").cloned().unwrap_or(Value::Null);
-    let sender = message["from"]["address"].as_str().unwrap_or_default().to_string();
-    let sender_user = member_with_email(state.databases(), db, &sender).await;
-    let mut value = message.clone();
-    value["event"] = json!("mail.received");
-    value["route"] = json!({ "alias": alias, "model": route.model });
-    value["sender_user"] = json!(sender_user);
-    value["assigned_by_hand"] = json!(true);
-    let mut job = NewJob::new("plugin", "default");
-    job.plugin = Some(plugin.to_string());
-    job.function = Some(route.function.clone());
-    job.payload = Some(value);
-    job.enqueued_by = Some("system:mail".into());
-    queue::enqueue(db, job).await.map_err(|e| format!("could not queue the message: {e}"))?;
+    let to = handover::Route { plugin, alias, function: &route.function, model: route.model.as_deref() };
+    handover::hand_over(state.databases().platform().await.ok().as_ref(), db, key, to).await?;
     state.scheduler.wake(org);
-    db.query("UPDATE type::record('inbound_messages', $k) SET status = 'routed', plugin = $p, route_function = $f, reason = NONE, handled_at = time::now();")
-        .bind(("k", key.to_string()))
-        .bind(("p", plugin.to_string()))
-        .bind(("f", route.function.clone()))
-        .await
-        .map_err(fail)?
-        .check()
-        .map_err(fail)?;
     Ok(())
 }
 

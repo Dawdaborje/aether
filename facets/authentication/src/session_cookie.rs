@@ -57,6 +57,19 @@ pub fn clear_challenge_cookie(jar: CookieJar, secure: bool) -> CookieJar {
     jar.add(challenge_cookie("", secure, Duration::seconds(0)))
 }
 
+/// The browser a person chose not to be asked for a code on; sent only to the sign-in endpoints.
+pub fn set_trusted_cookie(jar: CookieJar, raw: &str, secure: bool, days: i64) -> CookieJar {
+    let cookie = Cookie::build((aether_core::access::trusted_devices::COOKIE, raw.to_string()))
+        .http_only(true)
+        .secure(secure)
+        .path("/api/auth")
+        // Lax: the identity provider's redirect back is a cross-site arrival and must still carry it.
+        .same_site(SameSite::Lax)
+        .max_age(Duration::days(days))
+        .build();
+    jar.add(cookie)
+}
+
 pub fn read_challenge_token(jar: &CookieJar) -> Option<String> {
     jar.get(CHALLENGE_COOKIE)
         .map(|c| c.value().to_string())

@@ -2,25 +2,23 @@
 	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
 	import { companyStore } from '$lib/company/companyStore.svelte';
 	import { reportError } from '$lib/errors/report';
-	import {
-		fetchScopedRoles,
-		grantMemberRole,
-		revokeMemberRole,
-		type OrgRole
-	} from '$lib/org/api';
+	import { fetchScopedRoles, grantMemberRole, revokeMemberRole, type OrgRole } from '$lib/org/api';
+	import MemberRoles from './MemberRoles.svelte';
 
 	let {
 		db,
 		userId,
-		catalog
+		catalog,
+		assigned = []
 	}: {
 		db: string;
 		userId: string;
 		/** The organization's roles; the ones that only make sense organization-wide are left out. */
 		catalog: OrgRole[];
+		/** Role names held for the whole organization, so in every company. */
+		assigned?: string[];
 	} = $props();
 
 	const client = useQueryClient();
@@ -34,14 +32,29 @@
 	/** A company's scope: the scope the provider names (`company.company`) and the company's key. */
 	const scopeOf = (companyId: string) =>
 		`${companyStore.scope ?? 'company.company'}:${companyId.includes(':') ? companyId.slice(companyId.indexOf(':') + 1) : companyId}`;
-	const companyName = (scope: string) =>
-		companyStore.companies.find((company) => scopeOf(company.id) === scope)?.name ?? scope;
 	const roleLabel = (name: string) => catalog.find((role) => role.name === name)?.label ?? name;
-	const offered = $derived(catalog.filter((role) => role.name !== 'org_admin' && role.name !== 'user_manager'));
+	const offered = $derived(
+		catalog.filter((role) => role.name !== 'org_admin' && role.name !== 'user_manager')
+	);
 
-	let role = $state('');
-	let company = $state('');
+	const inherited = $derived(assigned.filter((name) => offered.some((role) => role.name === name)));
 	let failed = $state<string | null>(null);
+
+	/** The company shown: the one picked here, else the one the viewer is working in. */
+	let picked = $state('');
+	const company = $derived(
+		companyStore.companies.find((c) => c.id === (picked || companyStore.current?.id)) ??
+			companyStore.companies[0]
+	);
+	const grantsIn = (companyId: string) =>
+		(query.data ?? []).filter((grant) => grant.scope === scopeOf(companyId));
+	const here = $derived(company ? grantsIn(company.id).map((grant) => grant.role) : []);
+	/** Grants the picker cannot reach (a company the viewer is not in): listed so they can be removed. */
+	const elsewhere = $derived(
+		(query.data ?? []).filter(
+			(grant) => !companyStore.companies.some((c) => scopeOf(c.id) === grant.scope)
+		)
+	);
 
 	const change = createMutation(() => ({
 		mutationFn: (action: () => Promise<void>) => action(),
@@ -58,24 +71,52 @@
 	}
 </script>
 
-{#if companyStore.available && companyStore.companies.length > 0}
-	<section class="space-y-3 rounded-md border border-border bg-card p-4">
-		<div>
-			<h3 class="text-sm font-medium">Roles in one company</h3>
-			<p class="text-xs text-muted-foreground">
-				A role given here counts only while this person is working in that company. In another
-				company they do not hold it.
-			</p>
+{#if company}
+	<section class="space-y-4" aria-label="Company roles">
+		<p class="text-sm text-muted-foreground">
+			A role switched on here counts only while this person works in the chosen company.
+		</p>
+		<!-- One button per company, with how many roles were given for it. -->
+		<div class="flex max-h-32 flex-wrap gap-2 overflow-y-auto" role="group" aria-label="Company">
+			{#each companyStore.companies as option (option.id)}
+				{@const count = grantsIn(option.id).length}
+				<Button
+					size="sm"
+					variant={option.id === company.id ? 'default' : 'outline'}
+					aria-pressed={option.id === company.id}
+					onclick={() => (picked = option.id)}
+				>
+					{option.name}
+					{#if count > 0}
+						<Badge variant="secondary">{count}</Badge>
+					{/if}
+				</Button>
+			{/each}
 		</div>
-		{#if (query.data ?? []).length > 0}
-			<ul class="space-y-1.5">
-				{#each query.data ?? [] as grant (grant.role + grant.scope)}
-					<li class="flex flex-wrap items-center gap-2 text-sm">
+		{#if failed}
+			<p class="text-sm text-destructive" role="alert">{failed}</p>
+		{/if}
+		<h3 class="text-sm font-semibold">Roles in {company.name}</h3>
+		<MemberRoles
+			catalog={offered}
+			assigned={here}
+			{inherited}
+			working={change.isPending || query.isPending}
+			onGrant={(role) => run(() => grantMemberRole(db, userId, role, scopeOf(company.id)))}
+			onRevoke={(role) => run(() => revokeMemberRole(db, userId, role, scopeOf(company.id)))}
+		/>
+		{#if elsewhere.length > 0}
+			<h3 class="text-sm font-semibold">In companies you do not work in</h3>
+			<ul class="divide-y divide-border rounded-card bg-card">
+				{#each elsewhere as grant (grant.role + grant.scope)}
+					<li class="flex flex-wrap items-center gap-2 px-4 py-2 text-sm">
 						<Badge variant="secondary">{roleLabel(grant.role)}</Badge>
-						<span class="text-muted-foreground">in {companyName(grant.scope)}</span>
+						<span class="text-muted-foreground">in {grant.name ?? grant.scope}</span>
 						<Button
 							size="sm"
 							variant="ghost"
+							class="ml-auto"
+							aria-label={`Remove ${roleLabel(grant.role)}`}
 							disabled={change.isPending}
 							onclick={() => run(() => revokeMemberRole(db, userId, grant.role, grant.scope))}
 						>
@@ -84,43 +125,8 @@
 					</li>
 				{/each}
 			</ul>
-		{:else}
-			<p class="text-sm text-muted-foreground">No roles limited to a company.</p>
-		{/if}
-		<div class="flex flex-wrap items-end gap-2">
-			<label class="space-y-1 text-sm">
-				<span class="text-muted-foreground">Role</span>
-				<NativeSelect bind:value={role}>
-					<NativeSelectOption value="">Choose a role</NativeSelectOption>
-					{#each offered as option (option.name)}
-						<NativeSelectOption value={option.name}>{option.label}</NativeSelectOption>
-					{/each}
-				</NativeSelect>
-			</label>
-			<label class="space-y-1 text-sm">
-				<span class="text-muted-foreground">Company</span>
-				<NativeSelect bind:value={company}>
-					<NativeSelectOption value="">Choose a company</NativeSelectOption>
-					{#each companyStore.companies as option (option.id)}
-						<NativeSelectOption value={option.id}>{option.name}</NativeSelectOption>
-					{/each}
-				</NativeSelect>
-			</label>
-			<Button
-				size="sm"
-				disabled={!role || !company || change.isPending}
-				onclick={() =>
-					run(async () => {
-						await grantMemberRole(db, userId, role, scopeOf(company));
-						role = '';
-						company = '';
-					})}
-			>
-				Give role
-			</Button>
-		</div>
-		{#if failed}
-			<p class="text-sm text-destructive" role="alert">{failed}</p>
 		{/if}
 	</section>
+{:else}
+	<p class="text-sm text-muted-foreground">You do not work in any company yet.</p>
 {/if}

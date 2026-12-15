@@ -7,9 +7,12 @@
 //! |---|---|
 //! | `mail::reply { model, record, to, subject, body, alias }` | queue an email whose `Reply-To` is the record's address, so the answer lands in its chatter; `{ sent }` |
 //! | `mail::unmatched { limit? }` | the mail that matched no route, newest first |
+//! | `mail::routes` | the plugin's own aliases: `{ receiving, routes: [{ alias, function, model, address, last_received_at }] }` |
+//! | `mail::assign { key, alias }` | hand a message of the unmatched queue to one of the plugin's **own** aliases; `{ assigned }` |
 //! | `mail::thread { model, record, alias? }` | `{ token, reply_to? }`: the record's token, made on first use; `reply_to` when `alias` and the organization's `mail.inbound.domain` are set |
 //!
-//! Needs `mail::thread` in `capabilities`, and read access to the record (the same checks as `db::get`).
+//! Each needs its capability in `capabilities` (`routes` and `assign` share `mail::manage`); `thread` and `reply`
+//! also need read access to the record (the same checks as `db::get`).
 
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
@@ -17,7 +20,7 @@ use serde_json::{Value as JsonValue, json};
 use super::context::PluginHostContext;
 use super::db::{db_get, parse_req, require_model};
 use super::error::HostError;
-use crate::mail::thread;
+use crate::mail::{handover, thread};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +113,78 @@ pub async fn mail_unmatched(ctx: &PluginHostContext, payload: &JsonValue) -> Res
     Ok(json!({ "messages": rows }))
 }
 
+fn database(error: surrealdb::Error) -> HostError {
+    HostError::Message(error.to_string())
+}
+
+/// `mail::routes`: what the calling plugin's `[[mail_routes]]` amount to for this organization.
+pub async fn mail_routes(ctx: &PluginHostContext) -> Result<JsonValue, HostError> {
+    ctx.require_cap("mail::manage")?;
+    let settings = super::settings_read::effective_settings(ctx, &["mail.inbound.domain"]).await;
+    let domain = settings.get("mail.inbound.domain").and_then(JsonValue::as_str).map(str::trim).filter(|d| !d.is_empty()).map(str::to_ascii_lowercase);
+    // Mail arrives from a provider (the intake is on) or from the mailbox the server reads.
+    let mut found = ctx
+        .db
+        .query("SELECT VALUE enabled FROM mail_inbox WHERE secret != NONE LIMIT 1; SELECT VALUE s_value FROM settings_items WHERE s_key = 'mail.inbox.type' LIMIT 1;")
+        .await
+        .map_err(database)?
+        .check()
+        .map_err(database)?;
+    let intake: Vec<bool> = found.take(0).map_err(database)?;
+    let mailbox: Vec<JsonValue> = found.take(1).map_err(database)?;
+    let receiving = intake.first() == Some(&true) || mailbox.first().and_then(JsonValue::as_str).is_some_and(|kind| !kind.trim().is_empty());
+    let mut routes = Vec::new();
+    for route in &ctx.mail_routes {
+        let mut last = ctx
+            .db
+            .query("SELECT received_at FROM inbound_messages WHERE plugin = $p AND alias = $a ORDER BY received_at DESC LIMIT 1;")
+            .bind(("p", ctx.plugin_name.clone()))
+            .bind(("a", route.alias.clone()))
+            .await
+            .map_err(database)?
+            .check()
+            .map_err(database)?;
+        let rows: Vec<JsonValue> = last.take(0).map_err(database)?;
+        routes.push(json!({
+            "alias": route.alias,
+            "function": route.function,
+            "model": route.model,
+            "address": domain.as_ref().map(|domain| format!("{}@{domain}", route.alias)),
+            "last_received_at": rows.first().and_then(|row| row.get("received_at")),
+        }));
+    }
+    Ok(json!({ "receiving": receiving, "routes": routes }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignRequest {
+    key: String,
+    alias: String,
+}
+
+/// `mail::assign`: hand an unmatched message to one of the calling plugin's aliases.
+pub async fn mail_assign(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("mail::manage")?;
+    let req: AssignRequest = parse_req(payload)?;
+    if req.key.is_empty() || !req.key.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(HostError::InvalidPayload("`key` is a message's key from `mail::unmatched`".into()));
+    }
+    let Some(route) = ctx.mail_routes.iter().find(|route| route.alias == req.alias) else {
+        return Err(HostError::InvalidPayload(format!("this plugin declares no `{}` alias", req.alias)));
+    };
+    if ctx.dry_run {
+        return Ok(json!({ "assigned": true }));
+    }
+    let services = ctx.services.as_ref();
+    let to = handover::Route { plugin: &ctx.plugin_name, alias: &route.alias, function: &route.function, model: route.model.as_deref() };
+    handover::hand_over(services.and_then(|s| s.core.as_ref()), &ctx.db, &req.key, to).await.map_err(HostError::Message)?;
+    if let Some(scheduler) = services.and_then(|s| s.scheduler.as_ref()) {
+        scheduler.wake(&ctx.database);
+    }
+    Ok(json!({ "assigned": true }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::dummy_ctx;
@@ -126,5 +201,16 @@ mod tests {
             assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
         }
         assert!(mail_unmatched(&dummy_ctx(&[]), &json!({})).await.is_err(), "no capability");
+    }
+
+    #[tokio::test]
+    async fn routes_and_assign_need_mail_manage_and_an_alias_of_ones_own() {
+        let body = json!({ "key": "abc123", "alias": "support" });
+        assert!(mail_routes(&dummy_ctx(&[])).await.is_err(), "no capability");
+        assert!(mail_assign(&dummy_ctx(&[]), &body).await.is_err(), "no capability");
+        let error = mail_assign(&dummy_ctx(&["mail::manage"]), &body).await.unwrap_err();
+        assert!(matches!(error, HostError::InvalidPayload(_)), "another plugin's alias: {error}");
+        let error = mail_assign(&dummy_ctx(&["mail::manage"]), &json!({ "key": "a b", "alias": "support" })).await.unwrap_err();
+        assert!(matches!(error, HostError::InvalidPayload(_)), "{error}");
     }
 }

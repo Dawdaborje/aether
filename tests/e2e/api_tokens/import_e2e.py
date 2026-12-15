@@ -259,4 +259,17 @@ check("an unknown field is refused", code != 200, (code, body))
 code, body = fn(admin, "export_contacts", {"format": "pdf"})
 check("an unknown format is refused", code != 200, (code, body))
 
+# --- the Export button of a list, which needs no plugin code
+code, body = fn(bob, "kernel.export_ready", {"model": "contact"})
+check("a model that says export offers it", code == 200 and body.get("exportable") is True, (code, body))
+code, body = fn(bob, "kernel.export_ready", {"model": "memo"})
+check("one that does not, does not", code == 200 and body.get("exportable") is False, (code, body))
+code, body = fn(bob, "kernel.export_run", {"model": "memo"})
+check("and is refused", code != 200, (code, body))
+code, out = fn(bob, "kernel.export_run", {"model": "contact", "locale": "de", "on_done": "read_file"})
+check("a member exports from the list", code == 200 and out.get("download"), (code, out))
+with bob.opener.open(BASE + out["download"]) as response:
+    text = response.read().decode("utf-8-sig")
+check("and downloads only his own, written the German way", ";" in text.splitlines()[0] and len(text.strip().splitlines()) == out["rows"] + 1 and all(line.endswith(bob_id) or f";{bob_id}" in line for line in text.strip().splitlines()[1:]), text[:300])
+
 finish()

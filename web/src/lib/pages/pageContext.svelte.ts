@@ -142,11 +142,15 @@ export function getFormState(): FormState | undefined {
 	return getContext<FormState | undefined>(FORM);
 }
 
-/** `POST /api/plugins/<plugin>/<function>`. Never throws: a failure is in the result. */
+/**
+ * `POST /api/plugins/<plugin>/<function>`. Never throws: a failure is in the result. `quiet` is for
+ * calls nobody asked for (a count in the menu): their failures raise no page error.
+ */
 export async function callPlugin(
 	plugin: string,
 	fn: string,
-	payload: Record<string, unknown> = {}
+	payload: Record<string, unknown> = {},
+	{ quiet = false } = {}
 ): Promise<CallResult> {
 	if (!plugin)
 		return {
@@ -182,11 +186,11 @@ export async function callPlugin(
 			data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string'
 				? data.detail
 				: undefined;
-		pageError.current = { kind, status: res.status, message, plugin, fn, detail };
+		if (!quiet) pageError.current = { kind, status: res.status, message, plugin, fn, detail };
 		return { ok: false, status: res.status, data, error: message, kind };
 	} catch {
 		const message = 'The server could not be reached.';
-		pageError.current = { kind: 'network', status: 0, message, plugin, fn };
+		if (!quiet) pageError.current = { kind: 'network', status: 0, message, plugin, fn };
 		return { ok: false, status: 0, data: null, error: message, kind: 'network' };
 	}
 }

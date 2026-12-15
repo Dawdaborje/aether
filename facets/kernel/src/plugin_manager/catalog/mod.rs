@@ -57,6 +57,9 @@ pub enum CatalogError {
     #[error("the rules of plugin `{plugin}` are wrong: {problems}")]
     Rules { plugin: String, problems: String },
 
+    #[error("the automations of plugin `{plugin}` are wrong: {problems}")]
+    Automations { plugin: String, problems: String },
+
     #[error("{0}")]
     Settings(String),
 
@@ -471,6 +474,58 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[tokio::test]
+    async fn automations_are_checked_with_the_package() -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path();
+        let write = |path: &str, text: &str| {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap_or(dir))?;
+            std::fs::write(path, text)
+        };
+        let manifest = "[plugin]\nname = \"helpdesk\"\nversion = \"0.1.0\"\nscript = \"main.rhai\"\ndependencies = [\"billing\"]\n\
+             [[roles]]\nname = \"agent\"\nlabel = \"Agent\"\n\
+             [[automation_action]]\nname = \"escalate\"\nfunction = \"escalate\"\n\
+             input = \"schemas/escalate.json\"\ncapability = \"ticket::escalate\"\n";
+        write("plugin.toml", manifest)?;
+        write("main.rhai", "fn escalate(input) { input }\n")?;
+        write(
+            "models/ticket.json",
+            r#"{"name":"ticket","model_id":"mdl_7wth76plk6nho633gnyk",
+                "fields":[{"id":"fld_jhdfe33nr6ic63nx3aea","name":"subject","type":"string"}]}"#,
+        )?;
+        write(
+            "schemas/escalate.json",
+            r#"{"type":"object","properties":{"subject":{"type":"string"}},"required":["subject"]}"#,
+        )?;
+        let automation = |action: &str, with: &str| {
+            format!(
+                r#"{{"model":"ticket","automations":[{{"name":"triage","act_as":"agent",
+                    "on":{{"create":true}},"do":[{{"call":"{action}","with":{with}}}]}}]}}"#
+            )
+        };
+        let refusal = async || match check_plugin_offline(dir).await {
+            Err(CatalogError::Automations { problems, .. }) => Ok(problems),
+            other => Err(format!("want a refusal, got {:?}", other.map(|c| c.skipped))),
+        };
+
+        write("automations/ticket.json", &automation("helpdesk.escalate", r#"{"subject":"$record.subject"}"#))?;
+        check_plugin_offline(dir).await?;
+
+        // A dependency's action cannot be checked without the catalog: said, not refused.
+        write("automations/ticket.json", &automation("billing.draft", "{}"))?;
+        let checked = check_plugin_offline(dir).await?;
+        assert!(checked.skipped.iter().any(|s| s.contains("billing")), "{:?}", checked.skipped);
+
+        write("automations/ticket.json", &automation("helpdesk.escalate", "{}"))?;
+        assert!(refusal().await?.contains("`subject`"));
+
+        write("automations/ticket.json", &automation("helpdesk.escalate", r#"{"subject":"x"}"#))?;
+        std::fs::remove_file(dir.join("schemas/escalate.json"))?;
+        assert!(check_plugin_offline(dir).await.is_err(), "a missing schema file");
+        Ok(())
     }
 
     #[tokio::test]

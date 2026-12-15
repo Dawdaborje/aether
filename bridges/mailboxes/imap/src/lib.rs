@@ -7,6 +7,9 @@
 
 mod client;
 mod mime;
+mod poll;
+
+pub use poll::generic_message;
 
 use std::time::Duration;
 

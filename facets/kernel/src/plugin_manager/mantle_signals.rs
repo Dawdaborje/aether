@@ -316,6 +316,18 @@ pub fn announce_plugins_changed(hub: &NotificationHub, org: &str) {
     );
 }
 
+/// Tell an organization's browsers that the keys of a scope changed (a new database is ready, or could not be made).
+pub fn announce_scopes_changed(hub: &NotificationHub, org: &str) {
+    hub.publish(
+        org,
+        HubMessage::Event(std::sync::Arc::new(UiEvent {
+            plugin: "kernel".into(),
+            event: "scopes.changed".into(),
+            payload: serde_json::json!({}),
+        })),
+    );
+}
+
 /// The tables of an organization whose rows feed the role and permission caches, and what a
 /// write to each makes stale.
 const WATCHED: [&str; 3] = ["roles", "org_user_roles", "installed_plugins"];

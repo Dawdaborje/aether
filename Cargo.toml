@@ -8,6 +8,7 @@ members = [
     "bridges/auth_and_identity/keycloak",
     "bridges/auth_and_identity/ldap",
     "bridges/auth_and_identity/microsoft_extra",
+    "bridges/auth_and_identity/oidc",
     "bridges/communications/africas_talking",
     "bridges/communications/bravo",
     "bridges/communications/mailgun",
@@ -47,7 +48,6 @@ members = [
     "facets/ocr",
     "facets/docs",
     "facets/ai",
-    "facets/event_bus",
     "facets/localization",
     "facets/orm",
     "facets/report",
@@ -67,17 +67,19 @@ surrealdb = { version = "4.0.2", features = ["kv-surrealkv", "kv-mem"] }
 axum = { version = "0.8.9", features = ["tokio", "macros", "ws"] }
 axum-extra = { version = "0.12", features = ["cookie"] }
 sha2 = "0.11"
-quick-xml = "0.38"
-object_store = { version = "0.13", default-features = false }
+quick-xml = "0.41"
+object_store = { version = "0.14", default-features = false }
 async-trait = "0.1"
 bytes = "1"
 futures = "0.3"
 tempfile = "3"
 
-# Development builds. Dependencies keep only line tables (the full debug info of a dependency
-# tree this size made a 1.6 GB binary and slow links); our own crates keep full debug info.
+# Development builds keep only line tables (the full debug info of a dependency tree this size
+# made a 1.6 GB binary and slow links).
 [profile.dev]
 split-debuginfo = "unpacked"
+# Backtraces keep file and line; full debug info only slows the links. Set to "full" to inspect variables.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = "line-tables-only"

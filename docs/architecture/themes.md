@@ -702,6 +702,9 @@ that. A page that gives only its title gets the app menu groups above it (HR ›
 Employees › Ada Lovelace), and a page that gives nothing gets its place in the app menu. The
 last crumb is the current page and is not a link.
 
+A layout with no `breadcrumbs` block still gets one, above the page, for every signed-in
+person. Visitors and `bare` or embedded pages get none.
+
 * `style`: `chevron` (default), `slash` (`Team / App / Page`) or `arrows` (segments that point
   at the next one).
 * `scope`: `true` puts the organization first.

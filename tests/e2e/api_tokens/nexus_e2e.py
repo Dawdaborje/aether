@@ -174,7 +174,7 @@ check("a path-like page id finds nothing", code == 404, (code, body))
 
 # --- its data
 me = lambda b: (lambda m: m.get("id") or m.get("user", {}).get("id"))(b.call("GET", "/api/auth/me")[1] or {})
-code, body = bob_b.call("POST", "/api/ui/tokens", {"name": f"nexus bob {RUN}", "scopes": {"models": ["tokplug.lead:read,create"]}})
+code, body = create_token(bob_b, {"name": f"nexus bob {RUN}", "scopes": {"models": ["tokplug.lead:read,create"]}})
 check("(bob makes an API token to create his records)", code == 201, (code, body))
 api_tok = body.get("token")
 bob_id, owner_id = me(bob_b), me(owner_b)
@@ -183,7 +183,7 @@ for n in range(3):
     code, rec = machine("POST", "/api/v1/tokplug/lead", api_tok, {"title": f"Mine {n} {RUN}", "owner": bob_id, "amount": "1.50"})
     check(f"(bob's record {n} is made)", code == 201, (code, rec))
     mine.append(rec["data"]["id"])
-code, otok = owner_b.call("POST", "/api/ui/tokens", {"name": f"nexus owner {RUN}", "scopes": {"models": ["tokplug.lead:read,create"]}})
+code, otok = create_token(owner_b, {"name": f"nexus owner {RUN}", "scopes": {"models": ["tokplug.lead:read,create"]}})
 code, rec = machine("POST", "/api/v1/tokplug/lead", otok["token"], {"title": f"Not bob's {RUN}", "owner": owner_id})
 check("(a record of the owner is made)", code == 201, (code, rec))
 # A record of the owner's with a value in the field only `boss` may read. (The record rule "own" stops anyone making a
@@ -400,12 +400,6 @@ if bob_key is not None:
     check("a removed device cannot refresh either", code == 401, (code, body))
 
 # --- a second factor, and the device-code sign-in
-def totp(secret, step):
-    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
-    h = hmac.new(key, struct.pack(">Q", step), "sha1").digest()
-    o = h[19] & 15
-    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10**6)
-
 def authorize_with(browser, mfa_code=None):
     body = {"code_challenge": challenge_of("m" * 50), "redirect_uri": REDIRECT, "state": "s"}
     if mfa_code is not None:

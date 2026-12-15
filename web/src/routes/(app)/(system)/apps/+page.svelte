@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { titleCrumb } from '$lib/components/layout/pageTrail.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { Empty } from '$lib/components/ui/empty';
 	import AppTile from '$lib/components/apps/AppTile.svelte';
@@ -117,6 +118,8 @@
 		modalOpen = true;
 		query = '';
 	}
+
+	titleCrumb('Apps');
 </script>
 
 <svelte:window onkeydown={onKeydown} />
