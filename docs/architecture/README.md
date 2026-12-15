@@ -39,6 +39,9 @@ These pages document the kernel and the platform features plugins build on. What
 | [Customization](customization.md) | Theme edits and saved views (built), per-organization overlays and sandboxed hooks (partly built) |
 | [Federation](federation.md) | Signed, consented exchange between organizations (proposal) |
 | [SurrealDB features](surrealdb_features.md) | SurrealDB 3.x and 4.0 features worth adopting, and what SurrealDB Earth is (proposal) |
+| [Full-text search](fulltext_search.md) | Ranked word search on model fields: index and `search` filter (built); relevance order, list search, highlights (design, 0.6.0) |
+| [Vector search](vector_search.md) | An HNSW index per embedding model for `ai::search` (design, 0.6.0) |
+| [Count index](count_index.md) | Instant counts for unconditioned `count()` queries (design, 0.6.0) |
 | [Realtime](realtime.md) | WebSocket with topics, presence and typing for chat-like apps |
 | [Kernel improvements](kernel_improvements.md) | Review of the kernel and the work to do, in build order (partly built) |
 | [Custom pages](custom_pages.md) | Panes, live data and plugin layouts (partly built) |

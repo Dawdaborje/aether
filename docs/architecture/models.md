@@ -53,7 +53,7 @@ readable name as a `COMMENT`. So:
 can be renamed too), `link` (a record id of another model, its `target`: of the same plugin, or of another plugin, see below), `json`,
 `decimal` and `many2many`, described next.
 A field can be `required`, have a `default`, and be indexed (`"index": "plain"`, `"unique"` or `"fulltext"`).
-`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words, ranked; see [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
+`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words; ordering by relevance is planned, see [Full-text search](fulltext_search.md) and [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
 The tables are schemafull: the database enforces the types as well.
 
 ### Decimal: exact numbers

@@ -17,12 +17,12 @@ behaviour 4.0. `search::rrf()` is not on that page.
 
 | # | Feature | Today | Gain | Catch |
 |---|---|---|---|---|
-| 1 | Full-text index (`FULLTEXT ANALYZER … BM25`, 3.0+) | List filters run `string::contains(string::lowercase(…))` in the database (`data_model/query.rs`); record pickers lowercase and match in the API (`record_titles_api.rs`). Neither can use an index | Faster search on large tables, ranking, highlighting | Matches words, not any substring. Part-word search needs an n-gram analyzer. |
-| 2 | Vector index (`HNSW`; `DISKANN` from 3.1) | AI search scores every stored chunk (`kernel/host/ai.rs`) | Search by meaning stays fast as data grows | The vector size is fixed per index and providers differ. Results are approximate; test with the `plugin` filter. |
+| 1 | Full-text index (`FULLTEXT ANALYZER … BM25`, 3.0+) | Built in part: `"index": "fulltext"` and the `search` filter. List search (`q`) and record pickers still use substring matching, which no index serves. Rest: [Full-text search](fulltext_search.md) (0.6.0) | Faster search on large tables, ranking, highlighting | Matches words, not any substring. Part-word search needs an n-gram analyzer. |
+| 2 | Vector index (`HNSW`; `DISKANN` from 3.1) | AI search scores every stored chunk (`kernel/host/ai.rs`). Design: [Vector search](vector_search.md) (0.6.0) | Search by meaning stays fast as data grows | The vector size is fixed per index and providers differ. Results are approximate; test with the `plugin` filter. |
 | 3 | Hybrid ranking (`search::rrf()`, 3.0+) | None | One ranking from 1 and 2; may replace the OpenSearch phase of [Deduplication](deduplication.md) | Needs 1 and 2. |
-| 4 | Count index (`DEFINE INDEX … COUNT`, 3.0+) | Many `count() … GROUP ALL` queries | Instant counts for a whole table or a fixed condition | The query must match the index condition exactly, so counts filtered by rules or parameters gain little. |
+| 4 | Count index (`DEFINE INDEX … COUNT`, 3.0+) | Many `count() … GROUP ALL` queries. Design: [Count index](count_index.md) (0.6.0) | Instant counts for a whole table or a fixed condition | The query must match the index condition exactly, so counts filtered by rules or parameters gain little. |
 
-Start with 1: every list and record picker benefits.
+Start with 1: every list and record picker benefits. 1, 2 and 4 have their own design pages, planned for 0.6.0.
 
 ## Open questions for 1–3
 
