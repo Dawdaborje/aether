@@ -28,6 +28,7 @@ twilio = { path = "../../bridges/communications/twilio" }
 termii = { path = "../../bridges/communications/termii" }
 africas_talking = { path = "../../bridges/communications/africas_talking" }
 aether_paystack_integration = { path = "../../bridges/payments/paystack" }
+aether_modem_pay_integration = { path = "../../bridges/payments/modem_pay" }
 open_street_map = { path = "../../bridges/maps_and_locations/open_street_map" }
 collabora = { path = "../../bridges/document_management/collabora" }
 jmap = { path = "../../bridges/mailboxes/jmap" }

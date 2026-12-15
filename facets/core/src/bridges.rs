@@ -200,7 +200,7 @@ mod tests {
             }
         }
         assert!(build("stripe", &Values::new()).is_err());
-        assert!(find("paystack").is_some() && find("nope").is_none());
+        assert!(find("paystack").is_some() && find("modem_pay").is_some() && find("nope").is_none());
     }
 
     #[test]

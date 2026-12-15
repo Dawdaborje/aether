@@ -392,6 +392,7 @@ dependencies = [
  "aether_docs",
  "aether_event_bus",
  "aether_localization",
+ "aether_modem_pay_integration",
  "aether_ocr",
  "aether_orm",
  "aether_paystack_integration",
@@ -473,6 +474,13 @@ dependencies = [
 [[package]]
 name = "aether_modem_pay_integration"
 version = "0.4.0"
+dependencies = [
+ "aether_communication",
+ "async-trait",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "aether_ocr"

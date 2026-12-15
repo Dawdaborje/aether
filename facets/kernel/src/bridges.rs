@@ -4,12 +4,13 @@
 use aether_communication::{Action, ActionBridge, ConfigError, SendError, Spec, Values};
 
 /// The bridges plugins can call, with what each offers.
-pub fn all() -> [(&'static Spec, &'static [Action]); 6] {
+pub fn all() -> [(&'static Spec, &'static [Action]); 7] {
     [
         (
             &aether_paystack_integration::SPEC,
             aether_paystack_integration::ACTIONS,
         ),
+        (&aether_modem_pay_integration::SPEC, aether_modem_pay_integration::ACTIONS),
         (&open_street_map::SPEC, open_street_map::ACTIONS),
         (&jitsi::SPEC, jitsi::ACTIONS),
         (&collabora::SPEC, collabora::ACTIONS),
@@ -53,6 +54,7 @@ pub fn config(error: ConfigError) -> SendError {
 pub fn build(key: &str, values: &Values) -> Result<Box<dyn ActionBridge>, SendError> {
     Ok(match key {
         "paystack" => Box::new(aether_paystack_integration::Paystack::new(values).map_err(config)?),
+        "modem_pay" => Box::new(aether_modem_pay_integration::ModemPay::new(values).map_err(config)?),
         "open_street_map" => Box::new(open_street_map::OpenStreetMap::new(values).map_err(config)?),
         "jitsi" => Box::new(jitsi::Jitsi::new(values).map_err(config)?),
         "collabora" => Box::new(collabora::Collabora::new(values).map_err(config)?),
