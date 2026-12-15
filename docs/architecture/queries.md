@@ -18,10 +18,11 @@ spliced in.
   "not": { "manager": { "null": true } } }
 ```
 
-* `"field": value` is an equality; `"field": { op: value, … }` takes `eq ne gt gte lt lte in nin like nlike starts ends between null under`.
+* `"field": value` is an equality; `"field": { op: value, … }` takes `eq ne gt gte lt lte in nin like nlike starts ends between null under search`.
   `like` is a case-insensitive substring; `nlike` is its opposite, and `starts` / `ends` test the beginning or end of the text
   (also case-insensitive). `between: [low, high]` is `gte low` and `lte high`, both ends included, on numbers and dates. `null: true` means the field is empty, `false` that it has a value.
   `nin` is also true for a record where the field is empty.
+* `search` is a word search on a field with a `"index": "fulltext"`: `{ "title": { "search": "invoice march" } }` matches records whose title has those words (case-insensitive, accents ignored), not part words, which is what `like` is for. A field without the index is refused. Combine it with other terms as usual; it does not yet order the results by relevance.
 * `under` is for a link field that points at its own model (a `parent`, a `manager`): `{ "parent": { "under": "department:x" } }` matches records whose parent, or parent's parent, and so on up to 12 levels, is that record. A rule can name a whole team tree without a list of ids. It is strictly below: combine with `{ "id": "department:x" }` in an `or` to include the root.
 * `eq ne gt gte lt lte` also take `{ "field": "other" }` to compare with another field of the same record
   (`{ "end": { "gte": { "field": "start" } } }`). Both fields must be the same kind of number; for an ordering,
