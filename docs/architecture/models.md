@@ -46,6 +46,35 @@ readable name as a `COMMENT`. So:
 - **Removing** a field **hides** it: plugins stop seeing it, its column and data stay, and its id is
   never reused. Putting the same id back restores it.
 
+## How a list looks: layouts
+
+A list shows its records as a **table** unless the model says more. `view` takes three more keys:
+
+```json
+"view": {
+  "list": ["name", "price"],
+  "layout": "grid",
+  "layouts": ["table", "rows", "grid", "gallery"],
+  "card": { "image": "photo", "badge": "status", "subtitle": "sku", "fields": ["price", "stock"] }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `layout` | The layout the list opens in: `table` (default), `rows`, `grid` or `gallery`. |
+| `layouts` | The layouts a person can switch between, with a switcher in the list's toolbar. Left out, all of them; `grid` and `gallery` only when there is a `card`. `layout` must be one of them. |
+| `card` | What a card shows in `grid` and `gallery`: `title` (default: the first column, else the model's title), `subtitle`, `image` (an `image` or `file` field), `badge` (a `select` or `bool` field) and up to 4 more `fields`. Every name is a field of the model. |
+
+- `table` is the columns of the list; `rows` is the same table with tighter rows; `grid` is cards with a picture, a
+  title, a badge and a few fields; `gallery` is large pictures with the title beneath.
+- A person's own choice for the model wins over the model's `layout`; it is kept with their preferences, like the Columns
+  menu. A page can set its own with `layout="…"` and `layouts="…"` on its `<view type="list">` (see [Pages](../plugin/pages.md)).
+- Cards show the same rows as the table: the search, filters, order, paging and row buttons are the same. Cards have no
+  checkboxes (bulk actions), and grouping sorts the cards without headings: switch to a table for either.
+- A link field on a card shows the linked record's name only when the list also declares it as a column.
+- Layouts are checked when the plugin loads: a `card` field that is not a field, an `image` that is not an `image` or `file`
+  field, a `grid` with no `card`, or a `layout` that is not on offer is refused.
+
 ## Field types
 
 `string` (short text, optional `max_length`), `text`, `int`, `float`, `bool`, `date`

@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+### Added
+
+- List layouts. A list can be drawn as a table (as before), compact rows, a grid of cards or a gallery, and people
+  switch between them with a control in the list's toolbar; their choice is kept per model. A model sets the layout a
+  list opens in and the layouts on offer with `view.layout` and `view.layouts`, and what a card shows with `view.card`
+  (title, subtitle, picture, badge and up to four fields). A page can override them with `layout="…"` and
+  `layouts="…"` on its `<view type="list">`. Models are checked when a plugin loads: a `grid` without a `card`, or a
+  card field that is not a field, is refused. See [Models](docs/architecture/models.md#how-a-list-looks-layouts).
+
 ### Fixed
 
 - A plugin that reads a dependency's model no longer has to answer the dependency's rule variables. A bare `$name`

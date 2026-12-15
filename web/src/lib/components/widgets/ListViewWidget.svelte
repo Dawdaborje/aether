@@ -36,10 +36,21 @@
 	import ColumnsMenu from '$lib/search/ColumnsMenu.svelte';
 	import { applyColumnChoice, columnsPrefKey } from '$lib/search/columns';
 	import { uiPrefs } from '$lib/theme/uiPrefs.svelte';
+	import ListCards from './ListCards.svelte';
+	import LayoutSwitcher from './LayoutSwitcher.svelte';
+	import {
+		chooseLayout,
+		layoutPrefKey,
+		needsCard,
+		offeredLayouts,
+		type CardSpec,
+		type Layout
+	} from '$lib/search/layouts';
 	import {
 		getPageState,
 		interpolate,
-		argOf, keyOf,
+		argOf,
+		keyOf,
 		rowsOf,
 		text,
 		totalOf
@@ -708,6 +719,32 @@
 		});
 	});
 
+	// Layouts: the model (or the page's `layout="…"` / `layouts="…"`) says how the list opens and what
+	// can be switched to; a person's own choice for the model wins.
+	const card = $derived.by((): CardSpec | null => {
+		const raw = node.modelCard;
+		return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as CardSpec) : null;
+	});
+	const offered = $derived(
+		offeredLayouts({ page: node.layouts, model: node.modelLayouts, hasCard: card !== null })
+	);
+	let localLayout = $state<Layout | null>(null);
+	const layout = $derived(
+		chooseLayout({
+			offered,
+			pref:
+				(modelName ? uiPrefs.get<string | null>(layoutPrefKey(modelName), null) : null) ??
+				localLayout,
+			page: node.layout,
+			model: node.modelLayout
+		})
+	);
+	const cards = $derived(needsCard(layout) && card !== null);
+	function setLayout(next: Layout) {
+		if (modelName) uiPrefs.set(layoutPrefKey(modelName), next);
+		else localLayout = next;
+	}
+
 	const columnDefs = $derived.by((): ColumnDef<Record<string, unknown>>[] => {
 		const defs: ColumnDef<Record<string, unknown>>[] = [selectColumn<Record<string, unknown>>()];
 		for (const column of shownColumns) {
@@ -835,7 +872,8 @@
 						Export
 					</Button>
 				{/if}
-				{#if chrome && modelName && declared.length > 1}
+				<LayoutSwitcher {offered} value={layout} onChange={setLayout} />
+				{#if chrome && modelName && declared.length > 1 && !cards}
 					<ColumnsMenu {chrome} model={modelName} />
 				{/if}
 				<Button
@@ -923,19 +961,39 @@
 				</Button>
 			</div>
 		{:else}
-			<DataTableSelected count={selectedCount} onClear={() => (rowSelection = {})} />
-			<DataTable
-				{table}
-				onRowClick={clickable ? openRow : undefined}
-				rowClass={() => (clickable ? 'cursor-pointer' : undefined)}
-				groups={grouped
-					? {
-							fields: groupBy,
-							title: fieldTitle,
-							value: (row, field) => groupLabel(row as Record<string, unknown>, field)
-						}
-					: undefined}
-			/>
+			{#if cards && card && (layout === 'grid' || layout === 'gallery')}
+				<ListCards
+					rows={ordered}
+					{columns}
+					{card}
+					{layout}
+					{titles}
+					titlesReady={titledRows === rows}
+					{actions}
+					{clickable}
+					onOpen={openRow}
+					onRun={run}
+				/>
+			{:else}
+				<DataTableSelected count={selectedCount} onClear={() => (rowSelection = {})} />
+				<div
+					class={layout === 'rows' ? 'text-xs [&_td]:py-1 [&_th]:py-1' : undefined}
+					data-layout={layout}
+				>
+					<DataTable
+						{table}
+						onRowClick={clickable ? openRow : undefined}
+						rowClass={() => (clickable ? 'cursor-pointer' : undefined)}
+						groups={grouped
+							? {
+									fields: groupBy,
+									title: fieldTitle,
+									value: (row, field) => groupLabel(row as Record<string, unknown>, field)
+								}
+							: undefined}
+					/>
+				</div>
+			{/if}
 
 			{#if serverMode && !grouped && (canPrev || canNext || total !== undefined || effectivePageSize > 0)}
 				<div

@@ -334,6 +334,52 @@ pub struct ViewDef {
     pub form: Vec<FormSection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sort: Vec<SortKey>,
+    /// How the list opens: `table` when left out. A person's own choice (kept with their preferences) wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<ListLayout>,
+    /// The layouts a person can switch between; empty offers every one that can be drawn (`grid` and
+    /// `gallery` need a `card`). Must include `layout`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<ListLayout>,
+    /// What a card shows in the `grid` and `gallery` layouts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardDef>,
+}
+
+/// One way to draw a list of records.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListLayout {
+    /// Columns, one row per record (the default).
+    Table,
+    /// The same table, closer together.
+    Rows,
+    /// Cards in a grid: a picture, a title and a few fields.
+    Grid,
+    /// Large pictures with the title underneath.
+    Gallery,
+}
+
+/// What a card shows. Every name is a field of the model.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardDef {
+    /// The heading. Left out, the model's `title_field`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// An `image` or `file` field whose first picture heads the card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// A `select` or `bool` field shown as a badge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// Further fields, label and value, at most 4.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
 }
 
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -948,6 +994,7 @@ impl ModelDef {
                     ));
                 }
             }
+            self.layout_problems(view, &mut problems);
         }
         if let Some(hook) = &self.import {
             if hook.function.is_none() && (!hook.fields.is_empty() || !hook.fills.is_empty() || hook.undo.is_some()) {
@@ -974,6 +1021,56 @@ impl ModelDef {
         }
         self.extension_problems(&mut problems);
         problems
+    }
+
+    /// What the view's `layout`, `layouts` and `card` need: names that are fields, a card to draw cards
+    /// from, and a default that people can reach.
+    fn layout_problems(&self, view: &ViewDef, problems: &mut Vec<String>) {
+        let model = &self.name;
+        let field = |name: &str| self.live_fields().find(|field| field.name == name);
+        let wants_cards = |layout: &ListLayout| matches!(layout, ListLayout::Grid | ListLayout::Gallery);
+        let named: Vec<&ListLayout> = view.layout.iter().chain(view.layouts.iter()).collect();
+        if named.iter().any(|layout| wants_cards(layout)) && view.card.is_none() {
+            problems.push(format!("{model}: the view uses `grid` or `gallery` but has no `card` to draw"));
+        }
+        if let Some(layout) = &view.layout
+            && !view.layouts.is_empty()
+            && !view.layouts.contains(layout)
+        {
+            problems.push(format!("{model}: the view's `layout` is not one of its `layouts`"));
+        }
+        if let Some((i, _)) = view.layouts.iter().enumerate().find(|(i, layout)| view.layouts[..*i].contains(layout)) {
+            problems.push(format!("{model}: `layouts` lists the same layout twice (item {})", i + 1));
+        }
+        let Some(card) = &view.card else { return };
+        if card.fields.len() > 4 {
+            problems.push(format!("{model}: a `card` shows at most 4 `fields`"));
+        }
+        let own = [
+            ("title", card.title.as_ref(), None),
+            ("subtitle", card.subtitle.as_ref(), None),
+            ("image", card.image.as_ref(), Some(&[FieldType::Image, FieldType::File][..])),
+            ("badge", card.badge.as_ref(), Some(&[FieldType::Select, FieldType::Bool][..])),
+        ];
+        for (role, name, kinds) in own {
+            let Some(name) = name else { continue };
+            match (field(name), kinds) {
+                (None, _) => problems.push(format!("{model}: the card's `{role}` names `{name}`, which is not a field")),
+                (Some(found), Some(kinds)) if !kinds.contains(&found.kind) => problems.push(format!(
+                    "{model}: the card's `{role}` field `{name}` must be of type {}",
+                    kinds.iter().map(|kind| kind.as_str()).collect::<Vec<_>>().join(" or ")
+                )),
+                _ => {}
+            }
+        }
+        for name in &card.fields {
+            if field(name).is_none() {
+                problems.push(format!("{model}: the card's `fields` names `{name}`, which is not a field"));
+            }
+        }
+        if view.layout.is_none() && view.layouts.is_empty() {
+            problems.push(format!("{model}: the view has a `card` but no `layout` or `layouts` that draws it"));
+        }
     }
 
     /// What `extends` and `inherits` forbid. An extender's columns sit on another plugin's
@@ -2172,6 +2269,48 @@ mod tests {
                 .iter()
                 .any(|p| p.contains("cannot be indexed"))
         );
+    }
+
+    #[test]
+    fn list_layouts_and_cards_are_checked() {
+        let mut model: ModelDef = serde_json::from_value(serde_json::json!({
+            "name": "product", "title_field": "name", "fields": [
+                { "name": "name", "type": "string" }, { "name": "photo", "type": "image" },
+                { "name": "status", "type": "select", "options": [{ "value": "on" }] },
+                { "name": "price", "type": "decimal" }
+            ],
+            "view": { "list": ["name"], "layout": "grid", "layouts": ["table", "grid", "gallery"],
+                      "card": { "image": "photo", "badge": "status", "fields": ["price"] } }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        sync_ids(&mut model);
+        assert!(model.problems().is_empty(), "{:?}", model.problems());
+        let problems = |model: &ModelDef| model.problems().join("\n");
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().card = None;
+        assert!(problems(&bad).contains("no `card`"), "{}", problems(&bad));
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().layout = Some(ListLayout::Rows);
+        assert!(problems(&bad).contains("not one of its `layouts`"));
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().layouts.push(ListLayout::Grid);
+        assert!(problems(&bad).contains("twice"));
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().card.as_mut().unwrap().image = Some("price".into());
+        assert!(problems(&bad).contains("must be of type image or file"));
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().card.as_mut().unwrap().badge = Some("name".into());
+        assert!(problems(&bad).contains("must be of type select or bool"));
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().card.as_mut().unwrap().subtitle = Some("zzz".into());
+        assert!(problems(&bad).contains("not a field"));
+        let mut bad = model.clone();
+        bad.view.as_mut().unwrap().card.as_mut().unwrap().fields = vec!["price".into(); 5];
+        assert!(problems(&bad).contains("at most 4"));
+        let mut bad = model;
+        let view = bad.view.as_mut().unwrap();
+        (view.layout, view.layouts) = (None, vec![]);
+        assert!(problems(&bad).contains("no `layout` or `layouts`"));
     }
 
     #[test]

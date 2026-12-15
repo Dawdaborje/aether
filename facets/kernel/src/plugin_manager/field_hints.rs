@@ -94,6 +94,20 @@ fn walk(node: &mut Value, inherited: Option<&str>, models: &ModelDefs) {
             .or_insert(Value::Bool(true));
     }
 
+    // A list of a model that draws cards is told how: its default layout, the layouts on offer and the
+    // card. A `layout="…"` the page wrote still wins (the web app reads it first).
+    if object.get("type").and_then(Value::as_str) == Some("view")
+        && let Some(view) = current
+            .and_then(|name| models.get(name))
+            .and_then(|model| model.get("view"))
+    {
+        for (from, to) in [("layout", "modelLayout"), ("layouts", "modelLayouts"), ("card", "modelCard")] {
+            if let Some(value) = view.get(from) {
+                object.entry(to.to_string()).or_insert(value.clone());
+            }
+        }
+    }
+
     let current = current.map(str::to_string);
     if let Some(Value::Array(children)) = object.get_mut("children") {
         for child in children {
@@ -304,6 +318,27 @@ mod tests {
                 { "type": "field", "name": "paid" } ] } ] });
         annotate_fields(&mut tree, &models());
         assert_eq!(tree["children"][0]["children"][0]["modelType"], "bool");
+    }
+
+    #[test]
+    fn a_list_is_told_its_models_layouts_and_card_but_the_page_wins() {
+        let models = index_models(vec![(
+            "product".into(),
+            json!({ "name": "product", "fields": [{ "name": "name", "type": "string" }],
+                    "view": { "layout": "grid", "layouts": ["table", "grid"], "card": { "title": "name" } } }),
+        )]);
+        let mut tree = json!({ "type": "page", "children": [
+            { "type": "view", "model": "product" },
+            { "type": "view", "model": "product", "modelLayout": "rows" },
+            { "type": "view", "model": "other" }
+        ] });
+        annotate_fields(&mut tree, &models);
+        let views = &tree["children"];
+        assert_eq!(views[0]["modelLayout"], "grid");
+        assert_eq!(views[0]["modelLayouts"], json!(["table", "grid"]));
+        assert_eq!(views[0]["modelCard"]["title"], "name");
+        assert_eq!(views[1]["modelLayout"], "rows");
+        assert!(views[2].get("modelLayout").is_none());
     }
 
     #[test]
