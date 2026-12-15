@@ -8,19 +8,33 @@ order: 470
 # SurrealDB features worth using
 
 **Status: proposal. Nothing here is built.** Aether uses the `surrealdb` 4.0.2 crate. This page was written on
-2026-12-14 from the code and SurrealDB's published pages. Nothing was benchmarked. The 4.0 release notes page
-returned an error, so 4.0 details come from the index documentation and search summaries.
+2026-12-14 from the code and SurrealDB's published pages; the code references were re-checked on 2026-12-15.
+Nothing was benchmarked. The 4.0 release notes page could not be fetched, so version tags come from the
+`DEFINE INDEX` reference (read in full on 2026-12-15): count index 3.0, DiskANN 3.1, spatial index 4.0, `OVERWRITE`
+behaviour 4.0. `search::rrf()` is not on that page.
 
 ## Worth adopting
 
 | # | Feature | Today | Gain | Catch |
 |---|---|---|---|---|
-| 1 | Full-text index (`FULLTEXT ANALYZER … BM25`, 3.0+) | List search and record pickers lowercase every row and look for a substring (`data_model/query.rs`, `record_titles_api.rs`) | Faster search on large tables, ranking, highlighting | Matches words, not any substring. Part-word search needs an n-gram analyzer. |
+| 1 | Full-text index (`FULLTEXT ANALYZER … BM25`, 3.0+) | List filters run `string::contains(string::lowercase(…))` in the database (`data_model/query.rs`); record pickers lowercase and match in the API (`record_titles_api.rs`). Neither can use an index | Faster search on large tables, ranking, highlighting | Matches words, not any substring. Part-word search needs an n-gram analyzer. |
 | 2 | Vector index (`HNSW`; `DISKANN` from 3.1) | AI search scores every stored chunk (`kernel/host/ai.rs`) | Search by meaning stays fast as data grows | The vector size is fixed per index and providers differ. Results are approximate; test with the `plugin` filter. |
 | 3 | Hybrid ranking (`search::rrf()`, 3.0+) | None | One ranking from 1 and 2; may replace the OpenSearch phase of [Deduplication](deduplication.md) | Needs 1 and 2. |
 | 4 | Count index (`DEFINE INDEX … COUNT`, 3.0+) | Many `count() … GROUP ALL` queries | Instant counts for a whole table or a fixed condition | The query must match the index condition exactly, so counts filtered by rules or parameters gain little. |
 
 Start with 1: every list and record picker benefits.
+
+## Open questions for 1–3
+
+- **Permissions.** Results from an index come back before the kernel's permission and rule filters. Ranking and
+  `LIMIT` would then count rows the user may not see, so pages can come back short. Fetch extra and filter, or
+  push the permission condition into the query; decide before building.
+- **Who declares the indexes.** Models come from plugin manifests, so a full-text index per searchable field has to
+  be declared there (or derived from a field flag) and created with the model, like other indexes.
+- **One index type per statement.** From 4.0 a `DEFINE INDEX` takes only one of `UNIQUE`, `COUNT`, `FULLTEXT`,
+  `HNSW`, `DISKANN`, `SPATIAL`; a field that needs two kinds needs two indexes.
+- **One vector index per embedding model.** The vector size is fixed per index, so changing provider means a new
+  index and re-embedding the chunks in `ai_chunk`.
 
 ## Worth it with the related feature
 
@@ -28,7 +42,7 @@ Start with 1: every list and record picker benefits.
 |---|---|
 | Change feeds | A possible source of write triggers for [Automation](automation.md). Compare with its outbox design first. |
 | Client-side transactions (3.0+) | Could replace some hand-built `BEGIN … COMMIT` strings. A cleanup, not a new ability. |
-| Spatial index (4.0) | With the `map` view in [Views and reports](views_reports.md). |
+| Spatial index (4.0; ordering by distance needs 4.1) | With the `map` view in [Views and reports](views_reports.md). |
 
 ## Not for Aether
 
@@ -62,6 +76,7 @@ and has no backups. Nobody has run Aether against it.
 ## Sources
 
 - [SurrealDB 3.0 release notes](https://surrealdb.com/releases/3.0)
+- [SurrealDB 3.1: DiskANN](https://surrealdb.com/blog/surrealdb-3-1-stability-diskann-and-a-new-release-process)
 - [`DEFINE INDEX`](https://surrealdb.com/docs/reference/query-language/statements/define/indexes)
 - [Hybrid search](https://surrealdb.com/docs/learn/data-models/vector-search/hybrid-search)
 - [SurrealDB Earth](https://surrealdb.com/docs/operate/instances/earth)

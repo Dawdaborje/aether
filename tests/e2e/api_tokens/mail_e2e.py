@@ -284,7 +284,9 @@ def wait_for(what, seconds):
     return False
 
 
-code, body = admin.call("PATCH", "/api/ui/bridges/imap", {"enabled": True})
+# switching a bridge on is developer-only; `owner` is only an organization administrator
+developer = sign_in(os.environ.get("AETHER_DEVELOPER", "admin"), PASSWORD)
+code, body = developer.call("PATCH", "/api/ui/bridges/imap", {"enabled": True})
 check("the IMAP mailbox bridge is switched on (that makes its settings)", code == 200, (code, body))
 for key, value in [("bridge.imap.host", "127.0.0.1"), ("bridge.imap.port", str(mailserver.server_address[1])), ("bridge.imap.security", "none"),
                    ("mail.inbox.username", "support"), ("mail.inbox.password", "imap-pass"), ("mail.inbox.type", "imap")]:
