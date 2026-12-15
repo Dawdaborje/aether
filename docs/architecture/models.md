@@ -52,7 +52,8 @@ readable name as a `COMMENT`. So:
 (`YYYY-MM-DD`), `datetime` (RFC 3339), `select` (one of `options`, each with its own id so an option
 can be renamed too), `link` (a record id of another model, its `target`: of the same plugin, or of another plugin, see below), `json`,
 `decimal` and `many2many`, described next.
-A field can be `required`, have a `default`, and be indexed (`"index": "plain"` or `"unique"`).
+A field can be `required`, have a `default`, and be indexed (`"index": "plain"`, `"unique"` or `"fulltext"`).
+`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words, ranked; see [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
 The tables are schemafull: the database enforces the types as well.
 
 ### Decimal: exact numbers

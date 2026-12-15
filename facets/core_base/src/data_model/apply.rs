@@ -116,6 +116,8 @@ pub enum Op {
         table: String,
         field: String,
         unique: bool,
+        /// A `FULLTEXT` (BM25) index over words instead of a plain one.
+        fulltext: bool,
     },
     RemoveIndex {
         table: String,
@@ -392,6 +394,7 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
                     table: table.clone(),
                     field: id.to_string(),
                     unique: kind == IndexKind::Unique,
+                    fulltext: kind == IndexKind::Fulltext,
                 });
             }
         }
@@ -577,7 +580,11 @@ fn statements(plan: &Plan) -> Vec<String> {
                     .unwrap_or_default();
                 format!("DEFINE FIELD OVERWRITE {field} ON TABLE {table} TYPE {surql_type}{migrate} COMMENT '{comment}'")
             }
-            Op::DefineIndex { table, field, unique } => format!(
+            Op::DefineIndex { table, field, fulltext: true, .. } => format!(
+                "DEFINE ANALYZER IF NOT EXISTS aether_text TOKENIZERS class FILTERS lowercase, ascii; \
+                 DEFINE INDEX OVERWRITE ix_{field} ON TABLE {table} FIELDS {field} FULLTEXT ANALYZER aether_text BM25"
+            ),
+            Op::DefineIndex { table, field, unique, .. } => format!(
                 "DEFINE INDEX OVERWRITE ix_{field} ON TABLE {table} FIELDS {field}{}",
                 if *unique { " UNIQUE" } else { "" }
             ),
@@ -1082,6 +1089,18 @@ mod tests {
                 .any(|op| matches!(op, Op::DefineIndex { unique: false, .. }))
         );
         assert!(ops.iter().any(|op| matches!(op, Op::RemoveIndex { .. })));
+    }
+
+    #[test]
+    fn a_fulltext_index_defines_its_analyzer_and_the_index() {
+        let before = first();
+        let applied = plan("notes", &before, None, 0).snapshot;
+        let mut after = before.clone();
+        after.fields[0].index = Some(IndexKind::Fulltext);
+        let plan = plan("notes", &after, Some(&applied), 1);
+        let statements = statements(&plan).join("\n");
+        assert!(statements.contains("DEFINE ANALYZER IF NOT EXISTS aether_text"));
+        assert!(statements.contains("FULLTEXT ANALYZER aether_text BM25"));
     }
 
     #[test]

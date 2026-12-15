@@ -688,6 +688,12 @@ impl ModelSchema {
             .ok_or_else(|| self.invalid(name, "is not a hierarchy link of this model"))
     }
 
+    /// Whether the field carries a fulltext index.
+    pub fn is_fulltext(&self, name: &str) -> bool {
+        self.column(name)
+            .is_ok_and(|column| column.def.index == Some(super::definition::IndexKind::Fulltext))
+    }
+
     /// Digits after the point of a decimal field; `None` for any other kind.
     pub fn scale_of(&self, name: &str) -> Result<Option<u32>, SchemaError> {
         Ok(self.column(name)?.scale)
