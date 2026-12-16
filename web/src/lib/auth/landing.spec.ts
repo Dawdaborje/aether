@@ -14,7 +14,18 @@ vi.mock('$lib/theme/themeStore.svelte', () => ({
 	}
 }));
 
-import { gotoLanding, gotoPluginPage } from './landing';
+import { gotoLanding, gotoPluginPage, nextSlug } from './landing';
+
+describe('nextSlug', () => {
+	it('keeps the query string of a path inside the app', () => {
+		expect(nextSlug('/crm/leads/?view=board&q=a?b')).toBe('crm/leads?view=board&q=a?b');
+	});
+
+	it('refuses anything that could leave the app', () => {
+		for (const next of ['//evil.test', '/\\evil.test', 'https://evil.test', '/\t/evil.test', null])
+			expect(nextSlug(next)).toBeNull();
+	});
+});
 
 describe('gotoLanding', () => {
 	beforeEach(() => {

@@ -131,6 +131,8 @@ impl FieldType {
 pub enum IndexKind {
     Plain,
     Unique,
+    /// Word search (`search` filter), ranked; text and string fields only. Not a substring match: see `like`.
+    Fulltext,
 }
 
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -504,6 +506,10 @@ pub struct ModelDef {
     /// (a plugin may still run `import::start` itself).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<ImportHookDef>,
+    /// Whether lists of this model offer Export, and `aether export` takes it (default: no). People
+    /// get only what they may read; a plugin may still run `export::run` itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub export: bool,
     /// Lets other plugins add fields to this model with `extends` (default: no).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extensible: bool,
@@ -1285,7 +1291,13 @@ fn field_problems(model: &str, field: &FieldDef, problems: &mut Vec<String>) {
     if field.max_length == Some(0) {
         problems.push(format!("{model}.{name}: `max_length` must be at least 1"));
     }
-    if field.index.is_some() && matches!(field.kind, FieldType::Json | FieldType::Text) {
+    if field.index == Some(IndexKind::Fulltext) {
+        if !matches!(field.kind, FieldType::String | FieldType::Text) {
+            problems.push(format!(
+                "{model}.{name}: a fulltext index needs a string or text field"
+            ));
+        }
+    } else if field.index.is_some() && matches!(field.kind, FieldType::Json | FieldType::Text) {
         problems.push(format!(
             "{model}.{name}: json and text fields cannot be indexed"
         ));

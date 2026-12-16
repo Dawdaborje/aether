@@ -4,13 +4,15 @@
 use aether_core::access::audit::{Actor, AuditContext, clip_user_agent, new_request_id, record_plugin_call};
 use aether_core::access::ip::client_ip;
 use aether_core::access::mfa::{self, Need};
-use aether_core::access::mfa_policy::{mfa_policy, trusts_provider_mfa};
+use aether_core::access::mfa_policy::{mfa_policy_for, trusts_provider_mfa};
+use aether_core::access::trusted_devices::{self, REMEMBER_DAYS};
 use aether_core::access::visitor::record_id_string;
 use aether_core::application::settings::SettingsError;
 use aether_core::request_log::REQUEST_ID_HEADER;
 use aether_core::state::AppState;
 use aether_orm::{CreatedSession, NewChallenge, SessionError, create_challenge, create_session};
 use axum::http::{HeaderMap, header::USER_AGENT};
+use axum_extra::extract::CookieJar;
 use serde_json::Value as JsonValue;
 use surrealdb::{Surreal, engine::any::Any as Client, types::RecordId};
 
@@ -34,6 +36,12 @@ impl std::error::Error for SignInError {}
 
 impl From<SessionError> for SignInError {
     fn from(error: SessionError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<surrealdb::Error> for SignInError {
+    fn from(error: surrealdb::Error) -> Self {
         Self(error.to_string())
     }
 }
@@ -64,9 +72,9 @@ pub async fn finish_sign_in(
     let user = record_id_string(&user_id);
     // One organization per installation: a sign-in that names none is for that one.
     let org = org_db.clone().unwrap_or_else(|| state.config.tenancy.single_org_db_name.clone());
-    let policy = mfa_policy(state, &org).await?;
+    let policy = mfa_policy_for(state, &org, &user).await?;
     let trusted = mfa::provider_did_mfa(provider_claims) && trusts_provider_mfa(state, &org).await;
-    let enrolled = mfa::factor(core, &user).await?.is_some_and(|f| f.confirmed);
+    let enrolled = mfa::enrolled(core, &user).await?;
 
     let need = match mfa::sign_in_need(policy.as_deref(), enrolled, trusted) {
         Need::Nothing => {
@@ -77,7 +85,19 @@ pub async fn finish_sign_in(
             }
             return Ok(SignIn::Session(session));
         }
-        Need::Code => "code",
+        Need::Code => {
+            let jar = CookieJar::from_headers(headers);
+            let raw = jar.get(trusted_devices::COOKIE).map(|cookie| cookie.value()).unwrap_or_default();
+            let days = trusted_devices::org_days(state, std::slice::from_ref(&org), REMEMBER_DAYS).await?;
+            let agent = headers.get(USER_AGENT).and_then(|value| value.to_str().ok());
+            if let Some(at) = trusted_devices::trusted_since(core, &user, raw, agent, days).await? {
+                let session = create_session(core, user_id, provider, org_db, aether_orm::SESSION_IDLE_HOURS, false).await?;
+                aether_orm::set_session_mfa_at(core, &session.record.id, at).await?;
+                audit(state, &org, &user, headers, "mfa:trusted_sign_in").await;
+                return Ok(SignIn::Session(session));
+            }
+            "code"
+        }
         Need::Enroll => "enroll",
     };
     let raw_token =
@@ -85,6 +105,11 @@ pub async fn finish_sign_in(
     log::info!("sign-in: `{user}` via {provider}: second factor asked ({need})");
     audit(state, &org, &user, headers, "mfa:challenge").await;
     Ok(SignIn::Challenge { raw_token, need })
+}
+
+/// A password-free sign-in, which names no organization.
+pub(crate) async fn audit_passkey(state: &AppState, user: &str, headers: &HeaderMap) {
+    audit(state, &state.config.tenancy.single_org_db_name, user, headers, "mfa:passkey_sign_in").await;
 }
 
 /// An audit row in the organization; a failure is logged and never stops the sign-in.

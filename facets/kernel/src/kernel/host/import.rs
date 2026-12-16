@@ -16,7 +16,7 @@
 //! | `import::undo { job }` | take back a finished real import |
 //! | `import::templates { model }` | a CSV header row for the model, and its fields |
 //! | `import::guess { model, headers }` | the mapping the kernel would guess |
-//! | `export::run { model, filter?, fields?, format?, include_id?, preview?, on_done?, ref? }` | write the records to an xlsx, csv, csv.gz or json file in the plugin's storage (in the background past `export.sync_max_rows`), or preview them |
+//! | `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` | write the records to an xlsx, csv, csv.gz or json file in the plugin's storage (in the background past `export.sync_max_rows`), or preview them |
 //! | `export::status { job }` | an export: state, rows, the file and its download link |
 
 use std::collections::HashMap;
@@ -34,7 +34,7 @@ use super::db::{parse_req, require_model};
 use super::error::HostError;
 use crate::data_model::{FieldDef, FieldType};
 use crate::import::job;
-use crate::import::mapping::{Mapping, guess, importable};
+use crate::import::mapping::{Mapping, Notation, guess, importable};
 
 const MAX_RESULT_ROWS: u32 = 500;
 const EXPORT_PAGE: u32 = 500;
@@ -341,6 +341,11 @@ struct ExportRequest {
     on_done: Option<String>,
     #[serde(default, rename = "ref")]
     reference: Option<String>,
+    /// How csv and csv.gz write numbers and dates, or `locale` to take that locale's.
+    #[serde(default)]
+    notation: Option<Notation>,
+    #[serde(default)]
+    locale: Option<String>,
 }
 
 /// What an export writes: the records of `model` matching `filter`, these columns, in this format.
@@ -349,6 +354,8 @@ pub struct ExportPlan {
     pub filter: Map<String, JsonValue>,
     pub columns: Vec<String>,
     pub choice: Choice,
+    /// `None` writes values as they are stored. Csv and csv.gz only.
+    pub notation: Option<Notation>,
 }
 
 /// A finished export file in the plugin's storage.
@@ -395,12 +402,26 @@ pub async fn write_export(reader: &PluginHostContext, plan: &ExportPlan) -> Resu
 /// [`write_export`], failing once more than `max` rows have been written.
 pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportPlan, max: u64) -> Result<WrittenExport, HostError> {
     let format = plan.choice.format;
-    let mut writer = RowWriter::new(format, plan.columns.clone()).map_err(|e| fail(e.to_string()))?;
+    let notation = plan.notation.as_ref().filter(|_| matches!(format, DataFormat::Csv | DataFormat::CsvGz));
+    let delimiter = if notation.is_some_and(|n| n.decimal_comma) { ';' } else { ',' };
+    let defs = if notation.is_some() { model_def_fields(reader, &plan.model)? } else { Vec::new() };
+    let mut writer = RowWriter::delimited(format, plan.columns.clone(), delimiter).map_err(|e| fail(e.to_string()))?;
     let max_mb = setting(&super::settings_read::effective_settings(reader, &["export.max_mb"]).await, "export.max_mb", DEFAULT_MAX_MB);
     let mut after: Option<String> = None;
     loop {
         let filter = page_filter(&plan.filter, after.as_deref());
-        let page = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": filter, "limit": EXPORT_PAGE, "order": "id" })).await?);
+        let mut page = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": filter, "limit": EXPORT_PAGE, "order": "id" })).await?);
+        // The last id is read before the values are rewritten below.
+        let last = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
+        if let Some(notation) = notation {
+            for row in page.iter_mut().filter_map(JsonValue::as_object_mut) {
+                for field in &defs {
+                    if let Some(value) = row.get_mut(&field.name) {
+                        *value = notation.written(value, field.kind);
+                    }
+                }
+            }
+        }
         writer.write(&page).map_err(|e| fail(e.to_string()))?;
         if writer.rows() > max {
             return Err(fail(format!("more than {max} records match; narrow the filter")));
@@ -409,7 +430,7 @@ pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportP
             return Err(fail(format!("the export is larger than {max_mb} MB; narrow the filter or choose fewer fields")));
         }
         let done = page.len() < EXPORT_PAGE as usize;
-        after = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
+        after = last;
         if done || after.is_none() {
             break;
         }
@@ -471,6 +492,13 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
     ctx.require_cap("export::run")?;
     let req: ExportRequest = parse_req(payload)?;
     let requested = DataFormat::parse(req.format.as_deref().unwrap_or("csv")).map_err(|e| HostError::InvalidPayload(e.to_string()))?;
+    let notation = match (req.notation, req.locale.as_deref()) {
+        (Some(_), Some(_)) => return Err(HostError::InvalidPayload("give `notation` or `locale`, not both".into())),
+        (notation, None) => notation,
+        (None, Some(locale)) => Some(Notation::for_locale(locale).ok_or_else(|| {
+            HostError::InvalidPayload(format!("there is no notation for the locale `{locale}`; give `notation` instead"))
+        })?),
+    };
     let defs = model_def_fields(ctx, &req.model)?;
     let names: Vec<String> = match &req.fields {
         Some(list) => {
@@ -516,10 +544,13 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
         choice: choose_format(requested, count, &tiers),
         model: req.model,
         filter: req.filter,
+        notation,
     };
     if req.preview {
         return export_preview(&reader, &plan, &defs, count).await;
     }
+    // Records leaving in a file ask a person who has a second factor to have given it just now.
+    ctx.require_recent_factor()?;
     // The background run reads as a person (their rules, from a job); others wait for the file.
     let person = match (&ctx.audit.actor, ctx.audit.actor.id()) {
         (crate::access::audit::Actor::User(_), Some(id)) => Some(id.to_string()),

@@ -64,7 +64,7 @@ fn viewer_of(identity: &Identity) -> Viewer {
             member: false,
         },
         // The kernel's own jobs never hold a stream open; treat one like a stranger if it did.
-        Actor::Anonymous | Actor::System(_) => Viewer {
+        Actor::Anonymous | Actor::System(_) | Actor::Automation(_) => Viewer {
             actor: None,
             member: false,
         },

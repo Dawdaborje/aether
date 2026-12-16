@@ -30,8 +30,8 @@ pub const SCOPE_COLUMN: &str = "_scope";
 pub async fn roles(ctx: &PluginHostContext) -> Result<&Vec<String>, HostError> {
     ctx.roles_cache
         .get_or_try_init(|| async {
-            match ctx.audit.actor.id() {
-                Some(user) if ctx.audit.actor.kind() == "user" => {
+            match ctx.audit.actor.person() {
+                Some(user) => {
                     let mut names = if let Some(services) = ctx.services.as_ref() {
                         crate::roles::roles_of_cached(&services.cache, &ctx.database, &ctx.db, user)
                             .await
@@ -144,8 +144,8 @@ pub(super) async fn exempt(ctx: &PluginHostContext) -> Result<bool, HostError> {
 }
 
 /// The value of a variable for the caller: `$user` is their account; `$<plugin>.<name>` is the
-/// answer of that plugin's `rule_var_<name>` function (a bare `$<name>` asks the plugin itself).
-async fn variable(ctx: &PluginHostContext, name: &str) -> Result<JsonValue, HostError> {
+/// answer of that plugin's `rule_var_<name>` function (a bare `$<name>` asks `owner`, the plugin whose rule names it).
+async fn variable(ctx: &PluginHostContext, owner: &str, name: &str) -> Result<JsonValue, HostError> {
     if name == "user" {
         return Ok(ctx
             .audit
@@ -155,9 +155,9 @@ async fn variable(ctx: &PluginHostContext, name: &str) -> Result<JsonValue, Host
     }
     let (plugin, short) = match name.split_once('.') {
         Some((plugin, short)) => (plugin.to_string(), short.to_string()),
-        None => (ctx.plugin_name.clone(), name.to_string()),
+        None => (owner.to_string(), name.to_string()),
     };
-    ask(ctx, &plugin, &format!("{VARIABLE_PREFIX}{short}"), &format!("{plugin}.{short}"), false).await
+    ask(ctx, &plugin, &format!("{VARIABLE_PREFIX}{short}"), &format!("{plugin}.{short}"), owner != ctx.plugin_name).await
 }
 
 /// The answer of `plugin`'s function `function` for the caller, worked out once per request under `key`. Unless
@@ -207,6 +207,16 @@ pub fn enter_scope(cache: &crate::access::RuleCache, spec: &str, key: &str, visi
     cache.set(&format!("scope.{spec}.current"), JsonValue::String(key.to_string()));
     cache.set(&format!("scope.{spec}.allowed"), serde_json::json!([key]));
     cache.set("scope.visited", visited);
+}
+
+/// [`enter_scope`] for a person, only if the provider lets them into `key`. False: it does not.
+pub async fn enter_if_allowed(ctx: &PluginHostContext, spec: &str, key: &str, visited: JsonValue) -> Result<bool, HostError> {
+    let allowed = scope_answer(ctx, spec, "allowed").await?;
+    let in_it = allowed.as_array().is_some_and(|keys| keys.iter().any(|one| one.as_str() == Some(key)));
+    if in_it {
+        enter_scope(&ctx.rule_cache, spec, key, visited);
+    }
+    Ok(in_it)
 }
 
 /// What the plugin that provides `scope` (`<plugin>.<name>`) answers for the caller: `allowed` or `current`.
@@ -294,7 +304,7 @@ pub async fn decide(
     let rules = &effective_rules(ctx, rules, owner, op).await?;
     let mut values = HashMap::new();
     for name in rules.variables_needed(owner, op, held) {
-        let value = variable(ctx, &name).await?;
+        let value = variable(ctx, owner, &name).await?;
         values.insert(name, value);
     }
     Ok(rules.decide(owner, op, held, &values)?)
@@ -363,13 +373,13 @@ async fn owned_scope(
             return Ok(Some(rules));
         }
     }
-    let crate::access::audit::Actor::User(user) = &ctx.audit.actor else {
+    let Some(user) = ctx.audit.actor.person() else {
         return Ok(None);
     };
     let bind = format!("{prefix}_owner");
     let own = format!("{} = ${bind}", crate::data_model::OWNER_COLUMN);
     rules.sql = if rules.sql.is_empty() { own } else { format!("({}) AND {own}", rules.sql) };
-    rules.binds.push((bind, JsonValue::String(user.clone())));
+    rules.binds.push((bind, JsonValue::String(user.to_string())));
     Ok(Some(rules))
 }
 
@@ -398,7 +408,7 @@ pub async fn workflow_scope(
     let held = &held_roles(ctx).await?;
     let mut values = HashMap::new();
     for name in rules.workflow_variables(&ctx.plugin_name, held) {
-        let value = variable(ctx, &name).await?;
+        let value = variable(ctx, grant.rule_owner(&ctx.plugin_name), &name).await?;
         values.insert(name, value);
     }
     match rules.move_to(&ctx.plugin_name, to, held, &values)? {
@@ -503,7 +513,7 @@ pub async fn workflow_moves(
     let held = &held_roles(ctx).await?;
     let mut values = HashMap::new();
     for name in rules.workflow_variables(&ctx.plugin_name, held) {
-        let value = variable(ctx, &name).await?;
+        let value = variable(ctx, grant.rule_owner(&ctx.plugin_name), &name).await?;
         values.insert(name, value);
     }
     for (index, (transition, filter)) in rules
@@ -627,3 +637,62 @@ mod trail_tests {
         assert_eq!(held, vec!["via:hr_onboarding", "via:self", "via:*"]);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::kernel::host::test_support::dummy_ctx;
+
+    /// Records which function it was asked for.
+    struct Recorder(Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl crate::kernel::PluginCaller for Recorder {
+        async fn call(&self, plugin: &str, function: &str, _: JsonValue, _: Vec<String>) -> Result<JsonValue, HostError> {
+            if let Ok(mut asked) = self.0.lock() {
+                asked.push(format!("{plugin}.{function}"));
+            }
+            Ok(JsonValue::String("x".into()))
+        }
+    }
+
+    /// What plugin `test`, which depends on nothing, asks in order to read `model` whose rule compares with `variable`.
+    async fn asked_to_read(model: &str, direct: bool, variable: &str) -> (Result<(), HostError>, Vec<String>) {
+        let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+        let ctx = dummy_ctx(&[]).with_plugin_calls(Default::default(), Vec::new(), recorder.clone());
+        let mut grant = ModelGrant::from_access(model, &["read".to_string()], None);
+        grant.direct = direct;
+        grant.rules = serde_json::from_value(serde_json::json!({
+            "model": "event", "restrict": [{ "name": "mine", "when": { "calendar": variable } }]
+        }))
+        .ok()
+        .map(Arc::new);
+        let outcome = decide(&ctx, &grant, Operation::Read).await.map(|_| ());
+        let asked = recorder.0.lock().map(|asked| asked.clone()).unwrap_or_default();
+        (outcome, asked)
+    }
+
+    #[tokio::test]
+    async fn a_variable_in_another_plugins_rule_is_answered_by_that_plugin() {
+        let (outcome, asked) = asked_to_read("calendar.event", true, "$mine").await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(asked, ["calendar.rule_var_mine"]);
+        // The owner's rule may name the owner's own dependency, which the reader need not depend on.
+        let (outcome, asked) = asked_to_read("calendar.event", true, "$people.team").await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(asked, ["people.rule_var_team"]);
+    }
+
+    #[tokio::test]
+    async fn a_plugins_own_rule_may_only_ask_itself_and_its_dependencies() {
+        let (outcome, asked) = asked_to_read("event", false, "$mine").await;
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(asked, ["test.rule_var_mine"]);
+        let (outcome, asked) = asked_to_read("event", false, "$people.team").await;
+        assert!(matches!(&outcome, Err(HostError::Message(m)) if m.contains("dependencies")), "{outcome:?}");
+        assert!(asked.is_empty());
+    }
+}
+

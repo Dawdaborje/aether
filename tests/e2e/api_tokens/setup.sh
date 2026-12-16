@@ -45,6 +45,7 @@ a --sync-models "$here/tokplug" >/dev/null
 a --load-plugins "$here/tokplug" >/dev/null
 a --install-plugin tokplug --org tok_org >/dev/null
 a --create-user --username bob --email bob@test.local --password Test-pass-123 --org-db-name tok_org >/dev/null
+a --grant-role org_admin --username owner --org tok_org >/dev/null
 a --grant-role tokplug.boss --username owner --org tok_org >/dev/null
 a --grant-role tokplug.staff --username owner --org tok_org >/dev/null
 a --grant-role tokplug.staff --username bob --org tok_org >/dev/null

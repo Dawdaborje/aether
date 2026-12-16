@@ -453,6 +453,15 @@ async fn create(
         let roots = aether_core_api::catalog_api::search_roots_for(state);
         load_plugins_into_catalog(&ctx, paths, &roots).await?;
     }
+    let base = super::bundle::base_plugins()?;
+    if !base.is_empty() {
+        crate::cli::plugin_manager::install_plugins(
+            context.state.databases(),
+            &context.config.tenancy.single_org_db_name,
+            &base,
+        )
+        .await?;
+    }
     let core = state.core().await?;
     state.plugin_runtime.load_catalog(&core).await?;
     Ok(())

@@ -1303,7 +1303,7 @@ impl PluginOverlays {
                 (id.clone(), false)
             }
             Actor::System(name) => (name.clone(), true),
-            Actor::Visitor(_) | Actor::Anonymous => {
+            Actor::Visitor(_) | Actor::Anonymous | Actor::Automation(_) => {
                 return Err("overlays are published by a member with ui.customize or by the kernel".into());
             }
         };

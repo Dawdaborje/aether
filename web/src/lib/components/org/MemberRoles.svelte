@@ -10,6 +10,7 @@
 	let {
 		catalog = [],
 		assigned = [],
+		inherited = [],
 		canManageAdmin = false,
 		working = false,
 		onGrant,
@@ -19,6 +20,8 @@
 		catalog?: OrgRole[];
 		/** Role names this member holds. */
 		assigned?: string[];
+		/** Role names they hold here because of a wider grant: shown as on, and changed where they were given. */
+		inherited?: string[];
 		canManageAdmin?: boolean;
 		working?: boolean;
 		onGrant: (name: string) => void | Promise<void>;
@@ -39,10 +42,13 @@
 	type Plugin = { key: string; label: string; roles: OrgRole[]; held: number };
 	type Group = { key: string; label: string; plugins: Plugin[]; held: number; total: number };
 
+	const holds = $derived([...new Set([...assigned, ...inherited])]);
+	const fromWider = (name: string) => inherited.includes(name) && !assigned.includes(name);
+
 	/** Held roles the catalog no longer lists (a removed plugin) still show, so they can be revoked. */
 	const all = $derived([
 		...catalog,
-		...assigned
+		...holds
 			.filter((name) => !catalog.some((role) => role.name === name))
 			.map((name): OrgRole => ({
 				name,
@@ -78,7 +84,7 @@
 			const g = groupOf(role);
 			const entry = found.get(g.key) ?? { ...g, held: 0, total: 0 };
 			entry.total += 1;
-			if (assigned.includes(role.name)) entry.held += 1;
+			if (holds.includes(role.name)) entry.held += 1;
 			found.set(g.key, entry);
 		}
 		return [...found.values()].sort((a, b) => {
@@ -91,7 +97,7 @@
 		const needle = query.trim();
 		const byGroup = new Map<string, { label: string; plugins: Map<string, Plugin> }>();
 		for (const role of all) {
-			const isHeld = assigned.includes(role.name);
+			const isHeld = holds.includes(role.name);
 			if (show === 'assigned' && !isHeld) continue;
 			if (show === 'unassigned' && isHeld) continue;
 			const g = groupOf(role);
@@ -142,56 +148,19 @@
 	const filtering = $derived(query.trim() !== '' || show !== 'all' || workspace !== 'all');
 
 	function locked(role: OrgRole): boolean {
-		return role.name === 'org_admin' && !canManageAdmin;
+		return fromWider(role.name) || (role.name === 'org_admin' && !canManageAdmin);
 	}
-
-	/** What the member holds, sorted by name, so it reads at a glance. */
-	const heldRoles = $derived(
-		all
-			.filter((role) => assigned.includes(role.name))
-			.sort((a, b) => a.label.localeCompare(b.label))
-	);
 </script>
 
 <div class="space-y-5">
-	<section class="space-y-2" aria-label="Assigned roles">
-		<h3 class="text-sm font-semibold">Assigned roles</h3>
-		{#if heldRoles.length === 0}
-			<p class="text-sm text-muted-foreground">No roles yet. Switch one on below to grant it.</p>
-		{:else}
-			<ul class="flex flex-wrap gap-2">
-				{#each heldRoles as role (role.name)}
-					<li
-						class="inline-flex items-center gap-1 rounded-chip bg-muted py-0.5 pr-1 pl-3 text-sm"
-						title={role.description || role.name}
-					>
-						{role.label}
-						<button
-							type="button"
-							class="inline-flex size-6 items-center justify-center rounded-chip text-muted-foreground hover:bg-layer-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-							aria-label={`Revoke ${role.label}`}
-							title={locked(role) ? 'Only an admin can change this role' : `Revoke ${role.label}`}
-							disabled={working || locked(role)}
-							onclick={() => void onRevoke(role.name)}
-						>
-							<span aria-hidden="true">×</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</section>
-
 	<div
-		class="gap-6 border-t border-border pt-5 {workspaceOptions.length > 1
-			? 'md:grid md:grid-cols-[14rem_minmax(0,1fr)]'
-			: ''}"
+		class="gap-6 {workspaceOptions.length > 1 ? 'md:grid md:grid-cols-[14rem_minmax(0,1fr)]' : ''}"
 	>
 		{#if workspaceOptions.length > 1}
 			<!-- One entry per workspace (workspace.toml); the select below stands in on small screens. -->
 			<nav aria-label="Workspaces" class="hidden self-start md:sticky md:top-0 md:block">
 				<ul class="space-y-px">
-					{#each [{ key: 'all', label: 'All workspaces', held: assigned.length, total: all.length }, ...workspaceOptions] as option (option.key)}
+					{#each [{ key: 'all', label: 'All workspaces', held: holds.length, total: all.length }, ...workspaceOptions] as option (option.key)}
 						<li>
 							<button
 								type="button"
@@ -247,7 +216,7 @@
 					{/each}
 				</div>
 				<p class="ml-auto text-sm text-muted-foreground" aria-live="polite">
-					{assigned.length} assigned{filtering ? ` · ${shown} shown` : ` of ${all.length}`}
+					{holds.length} assigned{filtering ? ` · ${shown} shown` : ` of ${all.length}`}
 				</p>
 			</div>
 
@@ -287,7 +256,7 @@
 								</summary>
 								<ul class="divide-y divide-border border-t border-border">
 									{#each plugin.roles as role (role.name)}
-										{@const held = assigned.includes(role.name)}
+										{@const held = holds.includes(role.name)}
 										<!-- The whole row is the switch's label, so clicking anywhere on it toggles. -->
 										<li>
 											<label
@@ -308,14 +277,15 @@
 													>
 													{#if locked(role)}
 														<span class="block text-xs text-muted-foreground">
-															Only an organization admin can change this role.
+															{fromWider(role.name)
+																? 'Given for the whole organization. Change it under Organization.'
+																: 'Only an organization admin can change this role.'}
 														</span>
 													{/if}
 												</span>
 												<Switch
 													size="sm"
 													aria-label={`${held ? 'Revoke' : 'Grant'} ${role.label}`}
-													title={locked(role) ? 'Only an admin can change this role' : undefined}
 													bind:checked={
 														() => held,
 														(checked) => void (checked ? onGrant(role.name) : onRevoke(role.name))

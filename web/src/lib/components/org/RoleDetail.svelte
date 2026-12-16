@@ -13,6 +13,9 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as Field from '$lib/components/ui/field/index.js';
 	import { Input } from '$lib/components/ui/input';
+	import * as Tabs from '$lib/components/ui/tabs/index.js';
+	import * as Table from '$lib/components/ui/table';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import { authSession } from '$lib/auth/session.svelte';
 	import { companyStore } from '$lib/company/companyStore.svelte';
 	import {
@@ -66,6 +69,7 @@
 		mutationFn: (action: () => Promise<void>) => action(),
 		onSettled: () => client.invalidateQueries({ queryKey: ['org', db] })
 	}));
+	let tab = $state('organization');
 	let working = $state(false);
 	let error = $state<string | null>(null);
 	let notice = $state<string | null>(null);
@@ -99,8 +103,10 @@
 
 	/** The company a scope (`<plugin>.<scope>:<key>`) names, by the key of its id. */
 	const companyName = (scope: string) =>
-		companyStore.companies.find(
-			(company) => scope.endsWith(`:${company.id.includes(':') ? company.id.slice(company.id.indexOf(':') + 1) : company.id}`)
+		companyStore.companies.find((company) =>
+			scope.endsWith(
+				`:${company.id.includes(':') ? company.id.slice(company.id.indexOf(':') + 1) : company.id}`
+			)
 		)?.name ?? scope;
 
 	async function reload() {
@@ -151,6 +157,15 @@
 		}
 	}
 
+	let grantOpen = $state(false);
+
+	function openGrant() {
+		grantSelected.clear();
+		memberQuery = '';
+		error = null;
+		grantOpen = true;
+	}
+
 	function toggleGrant(userId: string, checked: boolean) {
 		if (checked) grantSelected.add(userId);
 		else grantSelected.delete(userId);
@@ -163,8 +178,7 @@
 			for (const userId of ids) {
 				await grantMemberRole(db, userId, role!.name);
 			}
-			grantSelected.clear();
-			memberQuery = '';
+			grantOpen = false;
 			await reload();
 			notice = ids.length === 1 ? 'Granted to 1 member.' : `Granted to ${ids.length} members.`;
 		});
@@ -268,133 +282,104 @@
 			</section>
 		{/if}
 
-		<RoleKernelPermissions
-			{db}
-			roleName={role.name}
-			editable={roleKind(role.name, role.is_system) === 'custom' && authSession.canManageRoles}
-		/>
+		<Tabs.Root bind:value={tab} class="flex w-full flex-col gap-5">
+			<Tabs.List class="overflow-x-auto">
+				<Tabs.Trigger value="organization">Organization permissions</Tabs.Trigger>
+				{#if isCustom}
+					<Tabs.Trigger value="records">Record access</Tabs.Trigger>
+				{/if}
+				<Tabs.Trigger value="permissions">Permissions</Tabs.Trigger>
+				<Tabs.Trigger value="holders">Holders</Tabs.Trigger>
+			</Tabs.List>
 
-		{#if roleKind(role.name, role.is_system) === 'custom'}
-			<RoleRecordGrants
-				{db}
-				roleName={role.name}
-				editable={authSession.canManageRoles && authSession.canManageOrg}
-			/>
-		{/if}
+			<Tabs.Content value="organization">
+				<RoleKernelPermissions
+					{db}
+					roleName={role.name}
+					editable={roleKind(role.name, role.is_system) === 'custom' && authSession.canManageRoles}
+				/>
+			</Tabs.Content>
 
-		<RolePermissions {db} roleName={role.name} />
-
-		<section class="space-y-3">
-			<h2 class="text-base font-medium tracking-tight">Holders</h2>
-			{#if (role.holders ?? []).length === 0}
-				<p class="text-sm text-muted-foreground">Nobody holds this role yet.</p>
-			{:else}
-				<ul class="divide-y divide-border rounded-md border border-border">
-					{#each role.holders as holder (holder.user_id)}
-						<li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-							<span>
-								<span class="font-medium">{holder.display_name}</span>
-								<span class="ml-2 font-mono text-xs text-muted-foreground">{holder.user_id}</span>
-							</span>
-							{#if canRevokeThis}
-								<Button
-									size="sm"
-									variant="ghost"
-									disabled={working}
-									onclick={() =>
-										run(async () => {
-											await revokeMemberRole(db, holder.user_id, role.name);
-											await reload();
-											notice = `Revoked from ${holder.display_name}.`;
-										})}
-								>
-									Revoke
-								</Button>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+			{#if isCustom}
+				<Tabs.Content value="records">
+					<RoleRecordGrants
+						{db}
+						roleName={role.name}
+						editable={authSession.canManageRoles && authSession.canManageOrg}
+					/>
+				</Tabs.Content>
 			{/if}
-		</section>
 
-		{#if (role.scoped_holders ?? []).length > 0}
-			<section class="space-y-3">
-				<h2 class="text-base font-medium tracking-tight">Holders in one company</h2>
-				<p class="text-sm text-muted-foreground">
-					These people hold the role only while they work in the company shown. Change it on the
-					member's page.
-				</p>
-				<ul class="divide-y divide-border rounded-md border border-border">
-					{#each role.scoped_holders ?? [] as holder (holder.user_id + holder.scope)}
-						<li class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-							<span class="font-medium">{holder.display_name}</span>
-							<span class="text-muted-foreground">in {companyName(holder.scope)}</span>
-						</li>
-					{/each}
-				</ul>
-			</section>
-		{/if}
+			<Tabs.Content value="permissions">
+				<RolePermissions {db} roleName={role.name} />
+			</Tabs.Content>
 
-		{#if canGrantThis}
-			<section class="max-w-xl space-y-3">
-				<Field.Set>
-					<Field.Legend variant="label">Grant to members</Field.Legend>
-					<Field.Description>Search members who do not already hold this role.</Field.Description>
-					<div class="space-y-3 pt-2">
-						<Input
-							type="search"
-							placeholder="Filter members"
-							aria-label="Filter members"
-							bind:value={memberQuery}
-							disabled={working}
-						/>
-						{#if candidates.length === 0}
-							<p class="text-sm text-muted-foreground">
-								{members.length === holderIds.size
-									? 'Every member already has this role.'
-									: `Nothing matches “${memberQuery.trim()}”.`}
-							</p>
-						{:else}
-							<Field.Group class="max-h-64 gap-2 overflow-y-auto pr-1">
-								{#each candidates as member (member.user_id)}
-									<Field.Field
-										orientation="horizontal"
-										class="items-start rounded-sm border border-border/60 px-2 py-2"
-									>
-										<Checkbox
-											id={`grant-member-${member.user_id}`}
-											checked={grantSelected.has(member.user_id)}
-											onCheckedChange={(checked) => toggleGrant(member.user_id, checked === true)}
-											disabled={working}
-										/>
-										<Field.Label
-											for={`grant-member-${member.user_id}`}
-											class="min-w-0 flex-1 font-normal"
-										>
-											<span class="font-medium">{memberLabel(member)}</span>
-											{#if member.email}
-												<span class="ml-2 text-xs text-muted-foreground">{member.email}</span>
-											{/if}
-										</Field.Label>
-									</Field.Field>
-								{/each}
-							</Field.Group>
-						{/if}
-						<Button
-							size="sm"
-							disabled={working || grantSelected.size === 0}
-							onclick={() => void grantSelectedMembers()}
-						>
-							Grant {grantSelected.size > 0 ? `(${grantSelected.size})` : 'selected'}
-						</Button>
+			<Tabs.Content value="holders" class="space-y-6">
+				{#if canGrantThis}
+					<div class="flex justify-end">
+						<Button size="sm" disabled={working} onclick={openGrant}>Grant role</Button>
 					</div>
-				</Field.Set>
-			</section>
-		{:else}
-			<p class="text-sm text-muted-foreground">
-				Only an administrator or developer may grant or revoke the administrator role.
-			</p>
-		{/if}
+				{:else}
+					<p class="text-sm text-muted-foreground">
+						Only an administrator or developer may grant or revoke the administrator role.
+					</p>
+				{/if}
+
+				{#if (role.holders ?? []).length === 0 && (role.scoped_holders ?? []).length === 0}
+					<p class="text-sm text-muted-foreground">Nobody holds this role yet.</p>
+				{:else}
+					<div class="rounded-md border border-border">
+						<Table.Root>
+							<Table.Header>
+								<Table.Row>
+									<Table.Head>Name</Table.Head>
+									<Table.Head>Applies to</Table.Head>
+									<Table.Head class="w-24"><span class="sr-only">Actions</span></Table.Head>
+								</Table.Row>
+							</Table.Header>
+							<Table.Body>
+								{#each role.holders ?? [] as holder (holder.user_id)}
+									<Table.Row>
+										<Table.Cell class="font-medium">{holder.display_name}</Table.Cell>
+										<Table.Cell>Organization</Table.Cell>
+										<Table.Cell class="text-right">
+											{#if canRevokeThis}
+												<Button
+													size="sm"
+													variant="ghost"
+													disabled={working}
+													onclick={() =>
+														run(async () => {
+															await revokeMemberRole(db, holder.user_id, role.name);
+															await reload();
+															notice = `Revoked from ${holder.display_name}.`;
+														})}
+												>
+													Revoke
+												</Button>
+											{/if}
+										</Table.Cell>
+									</Table.Row>
+								{/each}
+								{#each role.scoped_holders ?? [] as holder (holder.user_id + holder.scope)}
+									<Table.Row>
+										<Table.Cell class="font-medium">{holder.display_name}</Table.Cell>
+										<Table.Cell>{companyName(holder.scope)}</Table.Cell>
+										<Table.Cell />
+									</Table.Row>
+								{/each}
+							</Table.Body>
+						</Table.Root>
+					</div>
+					{#if (role.scoped_holders ?? []).length > 0}
+						<p class="text-sm text-muted-foreground">
+							A role in one company applies only while the person works there. Change it on the
+							member's page.
+						</p>
+					{/if}
+				{/if}
+			</Tabs.Content>
+		</Tabs.Root>
 	</div>
 {/if}
 
@@ -407,3 +392,62 @@
 	busy={working}
 	onConfirm={confirmPending}
 />
+
+<Dialog.Root bind:open={grantOpen}>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>Grant “{role?.label}”</Dialog.Title>
+			<Dialog.Description>Search members who do not already hold this role.</Dialog.Description>
+		</Dialog.Header>
+		<Input
+			type="search"
+			placeholder="Filter members"
+			aria-label="Filter members"
+			bind:value={memberQuery}
+			disabled={working}
+		/>
+		{#if candidates.length === 0}
+			<p class="text-sm text-muted-foreground">
+				{members.every((m) => holderIds.has(m.user_id))
+					? 'Every member already has this role.'
+					: `Nothing matches “${memberQuery.trim()}”.`}
+			</p>
+		{:else}
+			<Field.Group class="max-h-64 gap-2 overflow-y-auto pr-1">
+				{#each candidates as member (member.user_id)}
+					<Field.Field
+						orientation="horizontal"
+						class="items-start rounded-sm border border-border/60 px-2 py-2"
+					>
+						<Checkbox
+							id={`grant-member-${member.user_id}`}
+							checked={grantSelected.has(member.user_id)}
+							onCheckedChange={(checked) => toggleGrant(member.user_id, checked === true)}
+							disabled={working}
+						/>
+						<Field.Label for={`grant-member-${member.user_id}`} class="min-w-0 flex-1 font-normal">
+							<span class="font-medium">{memberLabel(member)}</span>
+							{#if member.email}
+								<span class="ml-2 text-xs text-muted-foreground">{member.email}</span>
+							{/if}
+						</Field.Label>
+					</Field.Field>
+				{/each}
+			</Field.Group>
+		{/if}
+		{#if error}
+			<p class="text-sm text-destructive" role="alert">{error}</p>
+		{/if}
+		<Dialog.Footer>
+			<Button variant="outline" disabled={working} onclick={() => (grantOpen = false)}
+				>Cancel</Button
+			>
+			<Button
+				disabled={working || grantSelected.size === 0}
+				onclick={() => void grantSelectedMembers()}
+			>
+				Grant {grantSelected.size > 0 ? `(${grantSelected.size})` : 'selected'}
+			</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

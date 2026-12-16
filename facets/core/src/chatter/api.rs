@@ -180,6 +180,44 @@ fn refuse(identity: &Identity) -> Response {
     }
 }
 
+/// The database that holds the records of a model kept in `scope`: a model kept per company lives in the database of
+/// the company the person works in.
+pub(crate) async fn data_database(
+    state: &AppState,
+    identity: &Identity,
+    org: &Arc<Surreal<Client>>,
+    scope: Option<&str>,
+) -> Result<Arc<Surreal<Client>>, Response> {
+    Ok(match scope {
+        None => org.clone(),
+        Some(spec) => {
+            let Actor::User(user_id) = &identity.actor else {
+                return Err(refuse(identity));
+            };
+            let (provider, name) = spec.split_once('.').unwrap_or((spec, ""));
+            let answer = crate::plugin_manager::api::run_user_call(
+                state,
+                &identity.org_db,
+                user_id,
+                provider,
+                &format!("rule_scope_{name}_current"),
+                json!({}),
+                &identity.audit.request_id,
+            )
+            .await
+            .map_err(|error| database_failure("company", format!("{error:?}")))?;
+            let Some(company) = answer.as_str().filter(|key| !key.is_empty()) else {
+                return Err(failure(StatusCode::NOT_FOUND, "no such record"));
+            };
+            state
+                .databases()
+                .company(&identity.org_db, company)
+                .await
+                .map_err(|error| database_failure("company", error))?
+        }
+    })
+}
+
 async fn resolve(
     state: &AppState,
     identity: Identity,
@@ -279,35 +317,7 @@ async fn resolve(
         .strip_prefix(&format!("{}:", schema.table))
         .unwrap_or(&address.key)
         .to_string();
-    // A model kept per company lives in the database of the company the person works in.
-    let data = match schema.scope.as_deref() {
-        None => org.clone(),
-        Some(spec) => {
-            let Actor::User(user_id) = &identity.actor else {
-                return Err(refuse(&identity));
-            };
-            let (provider, name) = spec.split_once('.').unwrap_or((spec, ""));
-            let answer = crate::plugin_manager::api::run_user_call(
-                state,
-                &identity.org_db,
-                user_id,
-                provider,
-                &format!("rule_scope_{name}_current"),
-                json!({}),
-                &identity.audit.request_id,
-            )
-            .await
-            .map_err(|error| database_failure("company", format!("{error:?}")))?;
-            let Some(company) = answer.as_str().filter(|key| !key.is_empty()) else {
-                return Err(failure(StatusCode::NOT_FOUND, "no such record"));
-            };
-            state
-                .databases()
-                .company(&identity.org_db, company)
-                .await
-                .map_err(|error| database_failure("company", error))?
-        }
-    };
+    let data = data_database(state, &identity, &org, schema.scope.as_deref()).await?;
     let mut response = data
         .query("SELECT VALUE id FROM type::record($table, $key);")
         .bind(("table", schema.table.clone()))

@@ -22,6 +22,22 @@
           "s_value": 10,
           "description": "How many groups a report shows on screen before a download.",
           "long_description": "Choose 5, 10, 25, or 50. The headline totals stay complete, and Excel or PDF downloads use the full result (still at most 1000 groups). Organizations can override the global default."
+        },
+        {
+          "id": "report_snapshot_keep_days",
+          "label": "Keep report snapshots (days)",
+          "s_key": "report.snapshot_keep_days",
+          "s_value": 365,
+          "description": "Snapshots older than this are deleted when a new one is taken.",
+          "long_description": "A snapshot keeps the figures a saved report showed on one day. Organizations can override the global default."
+        },
+        {
+          "id": "report_max_saved_per_user",
+          "label": "Saved reports per person",
+          "s_key": "report.max_saved_per_user",
+          "s_value": 100,
+          "description": "The most reports one person may keep.",
+          "long_description": "Organizations can override the global default."
         }
       ]
     }

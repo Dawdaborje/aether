@@ -80,7 +80,6 @@
 </script>
 
 <section class="space-y-3">
-	<h2 class="text-base font-medium tracking-tight">Record access</h2>
 	{#if models === null}
 		<Skeleton class="h-24 w-full rounded-md" />
 	{:else if failed}

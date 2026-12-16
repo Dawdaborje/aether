@@ -21,7 +21,7 @@ What the kernel offers a plugin today, and so what an SDK wraps:
 | Area | Commands | Capability |
 |---|---|---|
 | Data | `db::get`, `db::find`, `db::create`, `db::update`, `db::upsert`, `db::delete`, `db::increment` | `db::query`, `db::mutate` |
-| Reports | `report::query`, `report::sources`, `report::export` | `report::query`, `report::export` |
+| Reports | `report::query`, `report::sources`, `report::export`, `report::save`, `delete`, `list`, `run`, `snapshot`, `snapshots`, `submit`, `subscribe`, `board` | `report::query`, `report::save`, `report::export` |
 | Data (atomic) | `db::transaction` | `db::transaction`, `db::mutate` |
 | Cache | `cache::get`, `cache::set`, `cache::invalidate`, `cache::clear` | same names |
 | Files | `storage::read`, `storage::write`, `storage::delete`, `storage::list` | same names |
@@ -31,6 +31,7 @@ What the kernel offers a plugin today, and so what an SDK wraps:
 | Integrations | `bridge::call` | `bridge::call` (+ `bridges` in `plugin.toml`) |
 | Events between plugins | `events::emit`, `events::subscribe`, `events::unsubscribe` | `events::emit`, `events::subscribe` |
 | Messages | `communication::send` (one command; the type says email, SMS, …) | `communication::send` + `email::send` / `sms::send` |
+| Sign-in security | `auth::require_recent_mfa` | `auth::step_up` |
 | Background work | `scheduler::enqueue`, `scheduler::job`, `scheduler::cancel_job`, `scheduler::register`, `scheduler::cancel` | `scheduler::enqueue`, `scheduler::register`, `scheduler::cancel` |
 | Many calls at once | `parallel::fan_out(..).send(items)`, `parallel::join(..)`, `parallel::progress` (Rust SDK; built on the scheduler, no new host command) | `scheduler::enqueue` |
 | Notifications | `notify::send` | `notify::send`, `notify::public` |

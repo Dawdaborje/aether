@@ -9,6 +9,7 @@
 //! tokens live in the core database (a request must find its organization from the token).
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,8 @@ pub const PREFIX: &str = "aet_";
 const MAX_NAME: usize = 80;
 /// Most tokens one person may have in one organization.
 pub const MAX_PER_USER: usize = 50;
+/// Most entries in a token's address allow-list.
+const MAX_ALLOWED_IPS: usize = 50;
 /// How long a successful lookup is reused. A revoked token stops working here at once and on other
 /// servers within this time.
 const LOOKUP_TTL: Duration = Duration::from_secs(30);
@@ -60,6 +63,35 @@ pub fn hash(raw: &str) -> String {
 /// The part of a token that is kept in the clear, to tell tokens apart.
 pub fn display_prefix(raw: &str) -> String {
     raw.chars().take(PREFIX.len() + 6).collect()
+}
+
+/// An allow-list entry: one address, or a range written `address/bits`.
+fn parse_range(entry: &str) -> Option<(IpAddr, u32)> {
+    let (address, bits) = match entry.split_once('/') {
+        Some((address, bits)) => (address, Some(bits.parse::<u32>().ok()?)),
+        None => (entry, None),
+    };
+    let address: IpAddr = address.parse().ok()?;
+    let width = if address.is_ipv4() { 32 } else { 128 };
+    let bits = bits.unwrap_or(width);
+    (bits <= width).then_some((address, bits))
+}
+
+/// May a call from `ip` use a token with this allow-list? An empty list is any address; with a list,
+/// an unknown address is refused.
+pub fn ip_allowed(list: &[String], ip: Option<IpAddr>) -> bool {
+    if list.is_empty() {
+        return true;
+    }
+    // An IPv4 client of an IPv6 socket arrives as `::ffff:a.b.c.d`.
+    let Some(ip) = ip.map(|ip| ip.to_canonical()) else {
+        return false;
+    };
+    list.iter().filter_map(|entry| parse_range(entry)).any(|(net, bits)| match (net, ip) {
+        (IpAddr::V4(net), IpAddr::V4(ip)) => (u32::from(net) ^ u32::from(ip)).checked_shr(32 - bits).unwrap_or(0) == 0,
+        (IpAddr::V6(net), IpAddr::V6(ip)) => (u128::from(net) ^ u128::from(ip)).checked_shr(128 - bits).unwrap_or(0) == 0,
+        _ => false,
+    })
 }
 
 /// What a model operation is, for `models` scopes.
@@ -188,6 +220,8 @@ pub struct TokenRow {
     pub user: String,
     pub org_db: String,
     pub scopes: Scopes,
+    /// Addresses the token may be used from; empty for any.
+    pub allowed_ips: Vec<String>,
     pub user_active: bool,
     pub user_is_super: bool,
 }
@@ -206,7 +240,7 @@ pub async fn lookup(core: &Surreal<Client>, raw: &str) -> Result<Option<TokenRow
     }
     let mut response = core
         .query(
-            "SELECT <string> record::id(id) AS id, name, user, org_db, scopes FROM api_tokens \
+            "SELECT <string> record::id(id) AS id, name, user, org_db, scopes, allowed_ips FROM api_tokens \
              WHERE token_hash = $hash AND revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now()) LIMIT 1;",
         )
         .bind(("hash", key.clone()))
@@ -234,6 +268,12 @@ pub async fn lookup(core: &Surreal<Client>, raw: &str) -> Result<Option<TokenRow
                 user,
                 org_db: token.get("org_db").and_then(Value::as_str).unwrap_or("").to_string(),
                 scopes,
+                // Anything unreadable in the list stays in it, matching nothing.
+                allowed_ips: token
+                    .get("allowed_ips")
+                    .and_then(Value::as_array)
+                    .map(|list| list.iter().map(|v| v.as_str().unwrap_or_default().to_string()).collect())
+                    .unwrap_or_default(),
                 user_active: flag("is_active"),
                 user_is_super: flag("is_super_user"),
             })
@@ -310,6 +350,7 @@ pub struct TokenInfo {
     pub name: String,
     pub prefix: String,
     pub scopes: Value,
+    pub allowed_ips: Value,
     pub created_at: Value,
     pub expires_at: Value,
     pub last_used_at: Value,
@@ -325,6 +366,8 @@ pub struct NewToken<'a> {
     pub scopes: &'a Scopes,
     /// Days until it stops working; `None` for never.
     pub expires_days: Option<u32>,
+    /// Addresses or `address/bits` ranges it may be used from; empty for any.
+    pub allowed_ips: &'a [String],
 }
 
 /// Make a token. Returns its id and the token itself, which is not kept and cannot be shown again.
@@ -334,6 +377,14 @@ pub async fn create(core: &Surreal<Client>, new: NewToken<'_>) -> Result<(String
         return Err(TokenError::Invalid(format!("name the token, in at most {MAX_NAME} characters")));
     }
     new.scopes.validate().map_err(TokenError::Invalid)?;
+    if new.allowed_ips.len() > MAX_ALLOWED_IPS {
+        return Err(TokenError::Invalid(format!("a token lists at most {MAX_ALLOWED_IPS} addresses")));
+    }
+    if let Some(bad) = new.allowed_ips.iter().find(|entry| parse_range(entry).is_none()) {
+        return Err(TokenError::Invalid(format!(
+            "`{bad}` is not an address: write one like 203.0.113.7, or a range like 203.0.113.0/24"
+        )));
+    }
     let mut response = core
         .query("SELECT count() AS count FROM api_tokens WHERE org_db = $org AND user = $user AND revoked_at = NONE GROUP ALL;")
         .bind(("org", new.org_db.to_string()))
@@ -348,7 +399,7 @@ pub async fn create(core: &Surreal<Client>, new: NewToken<'_>) -> Result<(String
     let mut response = core
         .query(
             "CREATE api_tokens SET token_hash = $hash, prefix = $prefix, user = $user, org_db = $org, \
-             name = $name, scopes = $scopes, \
+             name = $name, scopes = $scopes, allowed_ips = $ips, \
              expires_at = IF $days != NONE THEN time::now() + <duration> string::concat($days, 'd') ELSE NONE END \
              RETURN <string> record::id(id) AS id;",
         )
@@ -358,6 +409,7 @@ pub async fn create(core: &Surreal<Client>, new: NewToken<'_>) -> Result<(String
         .bind(("org", new.org_db.to_string()))
         .bind(("name", name.to_string()))
         .bind(("scopes", json!(new.scopes)))
+        .bind(("ips", new.allowed_ips.to_vec()))
         .bind(("days", new.expires_days.map(i64::from)))
         .await?
         .check()?;
@@ -375,7 +427,7 @@ pub async fn create(core: &Surreal<Client>, new: NewToken<'_>) -> Result<(String
 pub async fn list(core: &Surreal<Client>, user: &str, org_db: &str) -> Result<Vec<TokenInfo>, TokenError> {
     let mut response = core
         .query(
-            "SELECT <string> record::id(id) AS id, name, prefix, scopes, created_at, expires_at, last_used_at, last_ip, revoked_at \
+            "SELECT <string> record::id(id) AS id, name, prefix, scopes, allowed_ips, created_at, expires_at, last_used_at, last_ip, revoked_at \
              FROM api_tokens WHERE org_db = $org AND user = $user ORDER BY created_at DESC;",
         )
         .bind(("org", org_db.to_string()))
@@ -391,6 +443,7 @@ pub async fn list(core: &Surreal<Client>, user: &str, org_db: &str) -> Result<Ve
             name: field(row, "name").as_str().unwrap_or("").to_string(),
             prefix: field(row, "prefix").as_str().unwrap_or("").to_string(),
             scopes: field(row, "scopes"),
+            allowed_ips: field(row, "allowed_ips"),
             created_at: field(row, "created_at"),
             expires_at: field(row, "expires_at"),
             last_used_at: field(row, "last_used_at"),
@@ -490,6 +543,22 @@ mod tests {
         assert!(!s.allows_model("hr", "salary", ModelOp::Read));
         assert_eq!(s.model_ops("crm", "lead"), vec!["read", "update"]);
         assert!(!scopes(&["crm"], &[], &[]).allows_model("crm", "lead", ModelOp::Read), "calling is not reading");
+    }
+
+    #[test]
+    fn an_allow_list_takes_addresses_and_ranges_and_refuses_the_rest() {
+        let list: Vec<String> = ["203.0.113.0/24", "198.51.100.7", "2001:db8::/32"].map(String::from).into();
+        let from = |ip: &str| ip_allowed(&list, ip.parse().ok());
+        assert!(from("203.0.113.200") && from("198.51.100.7") && from("2001:db8:1::5"));
+        assert!(from("::ffff:198.51.100.7"), "an IPv4 caller on an IPv6 socket");
+        assert!(!from("203.0.114.1") && !from("198.51.100.8") && !from("2001:db9::1"));
+        assert!(!ip_allowed(&list, None), "an unknown address is not on a list");
+        assert!(ip_allowed(&[], None), "no list is any address");
+        assert!(ip_allowed(&["0.0.0.0/0".into()], "8.8.8.8".parse().ok()));
+        assert!(!ip_allowed(&[String::new()], "8.8.8.8".parse().ok()), "a broken entry opens nothing");
+        for bad in ["", "host.example", "10.0.0.0/33", "10.0.0.0/", "2001:db8::/129"] {
+            assert!(parse_range(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

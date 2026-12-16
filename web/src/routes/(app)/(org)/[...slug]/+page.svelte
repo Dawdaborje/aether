@@ -20,6 +20,7 @@
 		const model = (data.body?.page as { model?: unknown } | undefined)?.model;
 		pageState.model = typeof model === 'string' ? model : '';
 		pageState.params = data.body?.params ?? {};
+		pageState.record = data.body?.record ?? '';
 	});
 	// Only the query values the page declared (`<page query="thread">`) are handed to widgets. They change without
 	// loading the page again, so a thread can open next to a channel without a reload.

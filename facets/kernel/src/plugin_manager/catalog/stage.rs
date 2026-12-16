@@ -11,6 +11,9 @@ pub(super) struct Package {
     pub(super) layouts: Vec<LayoutDef>,
     pub(super) error_sets: Vec<ErrorSetDef>,
     pub(super) models: Vec<ModelDef>,
+    /// Checked `automations/*.json` definitions and `[[automation_action]]` entries, as stored.
+    pub(super) automations: Vec<serde_json::Value>,
+    pub(super) automation_actions: Vec<serde_json::Value>,
     pub(super) theme: Option<ThemeDocument>,
     pub(super) theme_summary: Option<(String, String)>,
     pub(super) app: Option<NewApp>,
@@ -93,7 +96,7 @@ pub(super) async fn read_package(
     validate_page_layouts(&pages, &layouts)?;
     let app = read_app(&manifest, manifest_path, &pages)?;
     let rule_files = read_rule_files(package_dir).await?;
-    crate::data_model::rules::parse_all(
+    let rules = crate::data_model::rules::parse_all(
         &rule_files
             .iter()
             .map(|(path, text)| (logical_path(path), text.clone()))
@@ -105,8 +108,40 @@ pub(super) async fn read_package(
         problems: problems.join("; "),
     })?;
 
+    // What the dependencies let automations call; one not in the catalog yet (a dry run) is left unchecked.
+    let mut dependency_actions = Vec::new();
+    let mut unchecked = Vec::new();
+    for dependency in &manifest.plugin.dependencies {
+        let mut response = db
+            .query("SELECT automation_actions, date_created FROM plugins WHERE name = $name AND is_active = true ORDER BY date_created DESC LIMIT 1;")
+            .bind(("name", dependency.clone()))
+            .await?
+            .check()?;
+        let rows: Vec<serde_json::Value> = response.take(0)?;
+        match rows.first() {
+            Some(row) => dependency_actions.extend(
+                row["automation_actions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|action| serde_json::from_value(action.clone()).ok()),
+            ),
+            None => unchecked.push(dependency.clone()),
+        }
+    }
+    let automations = read_automations(
+        package_dir,
+        &manifest,
+        &models,
+        &rules,
+        &dependency_actions,
+        &unchecked,
+    )
+    .await?;
+
     let mut files = BTreeSet::from([PathBuf::from(MANIFEST_FILE)]);
     files.extend(rule_files.iter().map(|(path, _)| path.clone()));
+    files.extend(automations.files.iter().map(|(path, _)| path.clone()));
     files.extend(pages.iter().map(|page| page.source.clone()));
     files.extend(components.iter().map(|component| component.source.clone()));
     files.extend(layouts.iter().map(|layout| layout.source.clone()));
@@ -249,6 +284,16 @@ pub(super) async fn read_package(
         layouts,
         error_sets,
         models,
+        automations: automations
+            .definitions
+            .iter()
+            .filter_map(|definition| serde_json::to_value(definition).ok())
+            .collect(),
+        automation_actions: automations
+            .actions
+            .iter()
+            .filter_map(|action| serde_json::to_value(action).ok())
+            .collect(),
         theme,
         theme_summary,
         app,

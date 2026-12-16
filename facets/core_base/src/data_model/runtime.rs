@@ -4,6 +4,7 @@
 //! translation both ways and refuses anything the model does not allow (an unknown field, a
 //! wrong type, a missing required value), so what is stored always matches the definition.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -39,7 +40,23 @@ struct Column {
     pattern: Option<regex::Regex>,
 }
 
+/// Whether `text` is shaped like a record key, so that a name or a sentence is not taken for one.
+fn is_key(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 impl Column {
+    /// A link given as the record's key alone (what a page address carries), completed with the table the field
+    /// points into. Anything else comes back as it is, for the check to judge.
+    fn full_id<'a>(&self, value: &'a Value) -> Cow<'a, Value> {
+        match (&self.def.kind, &self.link_table, value.as_str()) {
+            (super::definition::FieldType::Link, Some(table), Some(key)) if is_key(key) => {
+                Cow::Owned(Value::String(format!("{table}:{key}")))
+            }
+            _ => Cow::Borrowed(value),
+        }
+    }
+
     /// A value as the database keeps it: a decimal becomes a whole number of its smallest unit.
     fn stored(&self, value: &Value) -> Result<Value, String> {
         match self.scale {
@@ -122,6 +139,8 @@ pub struct ModelSchema {
     pub title_column: Option<String>,
     /// The plugin function imported rows go through, and the columns it adds (see `ModelDef::import`).
     pub import: Option<super::definition::ImportHookDef>,
+    /// Whether lists offer Export (see `ModelDef::export`).
+    pub export: bool,
     columns: Vec<Column>,
     by_name: HashMap<String, usize>,
     /// The model's many2many fields.
@@ -517,6 +536,7 @@ impl ModelSchema {
             history,
             title_column,
             import: model.import.clone(),
+            export: model.export,
             columns,
             by_name,
             relations,
@@ -671,6 +691,12 @@ impl ModelSchema {
             .ok_or_else(|| self.invalid(name, "is not a hierarchy link of this model"))
     }
 
+    /// Whether the field carries a fulltext index.
+    pub fn is_fulltext(&self, name: &str) -> bool {
+        self.column(name)
+            .is_ok_and(|column| column.def.index == Some(super::definition::IndexKind::Fulltext))
+    }
+
     /// Digits after the point of a decimal field; `None` for any other kind.
     pub fn scale_of(&self, name: &str) -> Result<Option<u32>, SchemaError> {
         Ok(self.column(name)?.scale)
@@ -705,6 +731,7 @@ impl ModelSchema {
         if value.is_null() {
             return Err(self.invalid(name, "cannot filter by null"));
         }
+        let value = &*column.full_id(value);
         self.check(column, value)?;
         column
             .stored(value)
@@ -732,6 +759,7 @@ impl ModelSchema {
             if value.is_null() {
                 continue;
             }
+            let value = &*column.full_id(value);
             self.check(column, value)?;
             stored.insert(
                 column.id.clone(),
@@ -785,6 +813,7 @@ impl ModelSchema {
                 clear.push(column.id.clone());
                 continue;
             }
+            let value = &*column.full_id(value);
             self.check(column, value)?;
             set.insert(
                 column.id.clone(),
@@ -998,7 +1027,7 @@ fn limit_text(limit: &Value) -> String {
     }
 }
 
-fn check_type(field: &FieldDef, value: &Value, link_table: Option<&str>) -> Result<(), String> {
+pub(super) fn check_type(field: &FieldDef, value: &Value, link_table: Option<&str>) -> Result<(), String> {
     let text = value.as_str();
     match field.kind {
         FieldType::String | FieldType::Text => {
@@ -1182,6 +1211,21 @@ mod tests {
     }
 
     #[test]
+    fn a_link_given_as_the_key_alone_is_completed_with_its_table() -> Result<(), SchemaError> {
+        // A page address carries only the key, and pages pass it on to filters and saves.
+        let (schema, model) = schema();
+        let table = model.model_id.clone().unwrap_or_default();
+        let full = json!(format!("{table}:abc"));
+        assert_eq!(schema.filter_value("parent", &json!("abc"))?, schema.filter_value("parent", &full)?);
+        let named = |value: &Value| schema.encode_create(&data(json!({ "title": "t", "parent": value })));
+        assert_eq!(named(&json!("abc"))?, named(&full)?);
+        assert_eq!(schema.encode_update(&data(json!({ "parent": "abc" })))?, schema.encode_update(&data(json!({ "parent": full })))?);
+        assert!(schema.filter_value("parent", &json!("")).is_err());
+        assert!(schema.filter_value("parent", &json!("other:abc")).is_err(), "another table stays refused");
+        Ok(())
+    }
+
+    #[test]
     fn a_decimal_is_stored_in_whole_units_and_shown_as_text() -> Result<(), SchemaError> {
         let mut model: ModelDef = serde_json::from_value(json!({
             "name": "pay",
@@ -1298,7 +1342,7 @@ mod tests {
             json!({ "title": "x", "due": "2026-02-30" }),
             json!({ "title": "x", "seen": "yesterday" }),
             json!({ "title": "x", "status": "archived" }),
-            json!({ "title": "x", "parent": "no-colon" }),
+            json!({ "title": "x", "parent": "not a key" }),
             json!({ "title": "x", "parent": "other_table:1" }),
         ] {
             assert!(

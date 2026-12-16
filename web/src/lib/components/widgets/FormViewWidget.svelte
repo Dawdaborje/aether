@@ -24,7 +24,7 @@
 		getFormState,
 		getPageState,
 		interpolate,
-		keyOf,
+		argOf, keyOf,
 		setFormState,
 		text
 	} from '$lib/pages/pageContext.svelte';
@@ -127,7 +127,7 @@
 	 */
 	const editing = $derived.by(() => {
 		const row = modal?.editing;
-		const key = row ? keyOf(row.id) : '';
+		const key = row ? argOf(row.id) : '';
 		return key && (text(node.edit_function) || text(node.edit_source)) ? key : '';
 	});
 	/// `source`: a function that returns the record to edit (called with the page's route values).
@@ -285,6 +285,17 @@
 		return JSON.stringify(kept);
 	}
 	const dirty = $derived(snapshot() !== baseline);
+
+	// The breadcrumb names the record as last loaded or saved, not as being typed.
+	$effect(() => {
+		if (!chrome || !claimed || !recordKey) return;
+		const record = JSON.parse(baseline) as Record<string, unknown>;
+		const name = record.display_name ?? record.name;
+		chrome.recordName = typeof name === 'string' && name ? name : null;
+		return () => {
+			chrome.recordName = null;
+		};
+	});
 
 	// Unsaved changes: a `*` by the page name, a question before leaving, and drafts kept on
 	// this device (localStorage) so an edit survives a reload or a decision to come back later.

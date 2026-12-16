@@ -50,6 +50,19 @@ pub async fn methods(
         .map(|s| methods_as_strings(&s.value))
         .unwrap_or_else(|| vec!["local".into()]);
 
+    // Single sign-on is switched on per organization, which an anonymous request may not name.
+    let mut enabled = enabled;
+    if !enabled.iter().any(|m| m == "oidc")
+        && let Some(org) = crate::sso::sign_in_org(&state, &headers)
+        && get_org_setting(&state, &org, "auth.enabled_methods")
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|s| methods_as_strings(&s.value).iter().any(|m| m == "oidc"))
+    {
+        enabled.push("oidc".into());
+    }
+
     let allow_registration = read("auth.allow_registration")
         .await
         .ok()

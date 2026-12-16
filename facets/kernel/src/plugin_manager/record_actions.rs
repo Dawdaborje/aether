@@ -14,6 +14,9 @@
 //! Import screen: the same payloads and answers (the `data` part) as the `import::*` commands, for
 //! models whose file says `import` (the others are the plugin's own to fill). `kernel.import_ready`
 //! `{ model }` answers `{ importable }`, so a list knows whether to offer Import.
+//!
+//! `kernel.export_run`, `_status` and `_ready` are the same for Export, for models whose file says
+//! `"export": true`. `_run` takes only what says which records and how to write them.
 
 use serde_json::{Value, json};
 
@@ -37,10 +40,26 @@ fn import_command(function: &str) -> Option<String> {
     (IMPORT_OPS.contains(&op) || op == "ready").then(|| format!("import::{op}"))
 }
 
+/// The `export::*` command a reserved `kernel.export_*` name stands for.
+fn export_command(function: &str) -> Option<String> {
+    let op = function.strip_prefix("kernel.export_")?;
+    ["run", "status", "ready"].contains(&op).then(|| format!("export::{op}"))
+}
+
+/// The keys of `export::run` a browser may send. Never `on_done`: it would let the caller choose a
+/// function of the plugin for the kernel to run.
+const EXPORT_KEYS: [&str; 7] = ["model", "filter", "fields", "format", "include_id", "notation", "locale"];
+
 /// Whether the model the payload names takes imports from its lists (`import` in its model file).
 fn importable(host: &PluginHostContext, payload: &Value) -> bool {
     let model = payload.get("model").and_then(Value::as_str).unwrap_or_default();
     host.model(model).and_then(|grant| grant.schema.as_ref()).is_some_and(|schema| schema.import.is_some())
+}
+
+/// Whether the model the payload names offers Export (`"export": true` in its model file).
+fn exportable(host: &PluginHostContext, payload: &Value) -> bool {
+    let model = payload.get("model").and_then(Value::as_str).unwrap_or_default();
+    host.model(model).and_then(|grant| grant.schema.as_ref()).is_some_and(|schema| schema.export)
 }
 
 /// `Some(answer)` when `function` is one of the built-in record actions, `None` otherwise.
@@ -51,6 +70,9 @@ pub async fn run(
 ) -> Option<Result<Value, String>> {
     if let Some(command) = import_command(function) {
         return Some(import(host, &command, payload).await);
+    }
+    if let Some(command) = export_command(function) {
+        return Some(export(host, &command, payload).await);
     }
     let archived = match function {
         DELETE => None,
@@ -121,9 +143,37 @@ async fn import(host: &PluginHostContext, command: &str, payload: &Value) -> Res
     }
     let mut host = host.clone();
     host.granted_capabilities.insert("import::run".into());
-    let reply = kernel_command(&host, command, payload.clone())
+    // Not the caller's to choose: the kernel would run whatever function `on_done` named.
+    let mut payload = payload.clone();
+    if let Some(map) = payload.as_object_mut() {
+        map.remove("on_done");
+        map.remove("ref");
+    }
+    let reply = kernel_command(&host, command, payload)
         .await
         .map_err(|e| e.to_string())?;
+    Ok(reply.get("data").cloned().unwrap_or(reply))
+}
+
+/// Export from a list is the kernel's own action too: it reads through the person's grants and the
+/// model's rules, and a job is only ever visible to the person who started it.
+async fn export(host: &PluginHostContext, command: &str, payload: &Value) -> Result<Value, String> {
+    if command == "export::ready" {
+        return Ok(json!({ "exportable": exportable(host, payload) }));
+    }
+    let mut payload = payload.clone();
+    if command == "export::run" {
+        if !exportable(host, &payload) {
+            let model = payload.get("model").and_then(Value::as_str).unwrap_or_default();
+            return Err(format!("`{model}` does not offer export"));
+        }
+        if let Some(map) = payload.as_object_mut() {
+            map.retain(|key, _| EXPORT_KEYS.contains(&key.as_str()));
+        }
+    }
+    let mut host = host.clone();
+    host.granted_capabilities.insert("export::run".into());
+    let reply = kernel_command(&host, command, payload).await.map_err(|e| e.to_string())?;
     Ok(reply.get("data").cloned().unwrap_or(reply))
 }
 
@@ -163,7 +213,15 @@ async fn undo(host: &PluginHostContext, payload: &Value) -> Result<Value, String
 
 #[cfg(test)]
 mod tests {
-    use super::import_command;
+    use super::{export_command, import_command};
+
+    #[test]
+    fn only_the_known_export_names_reach_the_exporter() {
+        assert_eq!(export_command("kernel.export_run").as_deref(), Some("export::run"));
+        assert_eq!(export_command("kernel.export_ready").as_deref(), Some("export::ready"));
+        assert_eq!(export_command("kernel.export_delete"), None);
+        assert_eq!(export_command("export_run"), None);
+    }
 
     #[test]
     fn only_the_known_import_names_reach_the_importer() {

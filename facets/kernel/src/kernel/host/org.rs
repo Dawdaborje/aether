@@ -7,12 +7,15 @@
 
 use serde_json::{Value as JsonValue, json};
 use surrealdb::types::SurrealValue;
+use surrealdb::{Surreal, engine::any::Any as Client};
+
+use crate::databases::Databases;
 
 use crate::magic_link::{self, CreateMagicLink, PURPOSE_ACCOUNT_INVITE};
 use crate::member_mail::{self, MailResult};
 use crate::messaging::Message;
 use crate::org_admin::{self, OrganizationError};
-use crate::scheduler::queue::{self, NewJob, QueueError};
+use crate::scheduler::queue::{self, Job, NewJob, QueueError};
 
 use super::context::PluginHostContext;
 use super::error::HostError;
@@ -78,7 +81,12 @@ pub async fn scoped_role(ctx: &PluginHostContext, payload: &JsonValue) -> Result
     Ok(serde_json::json!({ "ok": true }))
 }
 
-/// Make, or with `"remove": true` drop, the database of one company of the caller's organization: `{ key, remove? }`.
+/// The job kind that makes a scope key's database in the background.
+pub const DATABASE_JOB: &str = "scope_database";
+
+/// Make, or with `"remove": true` drop, the database of one company of the caller's organization: `{ key, remove?, then? }`.
+/// With `"then": "<function>"` the call answers at once: a job makes the database and then runs that function of the
+/// calling plugin with `{ key, ok, error? }`. The job runs even where the organization's background jobs are off.
 /// The company plugin calls it when it creates or deletes a company, so the company's data has somewhere to live. Only
 /// the plugin that provides the organization's working scope may; any other is refused. Making
 /// one that exists changes nothing. Dropping is final and takes everything in that database.
@@ -123,50 +131,105 @@ pub async fn scope_database(ctx: &PluginHostContext, payload: &JsonValue) -> Res
             .core
             .as_ref()
             .ok_or_else(|| HostError::Message("this call has no catalog attached".into()))?;
+        let spec = provided_scope(ctx).await.unwrap_or_default();
+        let setup = setup_functions(ctx, &spec).await;
+        let then = payload.get("then").and_then(JsonValue::as_str).map(str::trim).filter(|value| !value.is_empty());
+        let scheduler = ctx.services.as_ref().and_then(|services| services.scheduler.clone());
+        // Without a scheduler nothing would run the job, so the database is made here.
+        if let (Some(then), Some(scheduler)) = (then, scheduler.as_ref()) {
+            let mut job = NewJob::new(DATABASE_JOB, "default");
+            job.plugin = Some(ctx.plugin_name.clone());
+            job.function = Some(then.to_string());
+            job.payload = Some(json!({ "key": key, "spec": spec, "setup": setup }));
+            job.unique_key = Some(key.to_string());
+            job.enqueued_by = Some("system:scope-database".into());
+            job.request_id = Some(ctx.audit.request_id.clone());
+            queue::enqueue(&ctx.db, job).await.map_err(|error| HostError::Message(error.to_string()))?;
+            scheduler.wake(&ctx.database);
+            return Ok(serde_json::json!({ "ok": true, "queued": true }));
+        }
         crate::plugin_manager::company_models::provision(databases, core, &ctx.database, key)
             .await
             .map_err(|error| match error {
                 crate::plugin_manager::company_models::CompanyModelsError::Company(inner) => invalid(inner),
                 other => HostError::Message(other.to_string()),
             })?;
-        queue_setup(ctx, key).await;
+        if enqueue_setup(&ctx.db, &ctx.database, &spec, key, &setup, Some(&ctx.audit.request_id)).await
+            && let Some(scheduler) = scheduler
+        {
+            scheduler.wake(&ctx.database);
+        }
     }
     Ok(serde_json::json!({ "ok": true }))
 }
 
-/// A new company starts with what each plugin kept in the provider's scope sets up when it is installed: one job per
-/// setup command, run in that company by the scheduler. Setup commands are idempotent and a failed job is retried, so
-/// one that needs another plugin's setup succeeds once that has run.
-async fn queue_setup(ctx: &PluginHostContext, key: &str) {
-    let (Some(spec), Some(caller)) = (provided_scope(ctx).await, ctx.caller.as_ref()) else {
-        return;
+/// The `(plugin, function)` setup commands of every installed plugin kept in scope `spec`.
+async fn setup_functions(ctx: &PluginHostContext, spec: &str) -> Vec<(String, String)> {
+    let Some(caller) = ctx.caller.as_ref() else {
+        return Vec::new();
     };
-    let mut queued = false;
+    let mut found = Vec::new();
     for plugin in caller.installed().await {
-        if plugin.get("scope").and_then(JsonValue::as_str) != Some(spec.as_str()) {
+        if plugin.get("scope").and_then(JsonValue::as_str) != Some(spec) {
             continue;
         }
         let Some(name) = plugin.get("name").and_then(JsonValue::as_str) else {
             continue;
         };
         let functions = plugin.get("setup").and_then(JsonValue::as_array).into_iter().flatten().filter_map(JsonValue::as_str);
-        for function in functions {
-            let mut job = NewJob::new("plugin", "default");
-            job.plugin = Some(name.to_string());
-            job.function = Some(function.to_string());
-            job.payload = Some(json!({}));
-            job.scope = Some(format!("{spec}:{key}"));
-            job.enqueued_by = Some("system:company-setup".into());
-            job.request_id = Some(ctx.audit.request_id.clone());
-            match queue::enqueue(&ctx.db, job).await {
-                Ok(_) => queued = true,
-                Err(error) => log::warn!("{}: setup `{name}.{function}` for company `{key}` could not be queued: {error}", ctx.database),
-            }
+        found.extend(functions.map(|function| (name.to_string(), function.to_string())));
+    }
+    found
+}
+
+/// A new company starts with what each plugin kept in the provider's scope sets up when it is installed: one job per
+/// setup command, run in that company by the scheduler. Setup commands are idempotent and a failed job is retried, so
+/// one that needs another plugin's setup succeeds once that has run. True when any was queued.
+async fn enqueue_setup(
+    db: &Surreal<Client>,
+    org: &str,
+    spec: &str,
+    key: &str,
+    setup: &[(String, String)],
+    request_id: Option<&str>,
+) -> bool {
+    let mut queued = false;
+    for (name, function) in setup {
+        let mut job = NewJob::new("plugin", "default");
+        job.plugin = Some(name.clone());
+        job.function = Some(function.clone());
+        job.payload = Some(json!({}));
+        job.scope = Some(format!("{spec}:{key}"));
+        job.enqueued_by = Some("system:company-setup".into());
+        job.request_id = request_id.map(str::to_string);
+        match queue::enqueue(db, job).await {
+            Ok(_) => queued = true,
+            Err(error) => log::warn!("{org}: setup `{name}.{function}` for company `{key}` could not be queued: {error}"),
         }
     }
-    if queued && let Some(scheduler) = ctx.services.as_ref().and_then(|services| services.scheduler.clone()) {
-        scheduler.wake(&ctx.database);
-    }
+    queued
+}
+
+/// Run a [`DATABASE_JOB`]: make the database and queue the setup commands. The worker answers the provider.
+pub async fn run_database_job(
+    databases: &Databases,
+    core: &Surreal<Client>,
+    db: &Surreal<Client>,
+    org: &str,
+    job: &Job,
+) -> Result<(), String> {
+    let payload = job.payload.clone().unwrap_or_default();
+    let Some(key) = payload.get("key").and_then(JsonValue::as_str) else {
+        return Err("the job names no key".into());
+    };
+    crate::plugin_manager::company_models::provision(databases, core, org, key)
+        .await
+        .map_err(|error| error.to_string())?;
+    let spec = payload.get("spec").and_then(JsonValue::as_str).unwrap_or_default();
+    let setup: Vec<(String, String)> =
+        payload.get("setup").and_then(|setup| serde_json::from_value(setup.clone()).ok()).unwrap_or_default();
+    enqueue_setup(db, org, spec, key, &setup, None).await;
+    Ok(())
 }
 
 /// Which scope (`<plugin>.<scope>`) the caller's plugin provides, when it provides the organization's working scope.
@@ -803,5 +866,44 @@ mod tests {
             let error = scope_database(&ctx, &json!({ "key": key })).await.unwrap_err();
             assert!(matches!(error, HostError::InvalidPayload(_)), "{key}: {error}");
         }
+    }
+
+    #[test]
+    fn a_database_job_is_claimed_alone_and_makes_the_database() -> Result<(), Box<dyn std::error::Error>> {
+        let test = async {
+            let connection = surrealdb::engine::any::connect("mem://").await?;
+            connection.query("DEFINE NAMESPACE acme;").await?.check()?;
+            let databases = Databases::new(connection, "");
+            let db = databases.org("acme").await?;
+            db.query("DEFINE TABLE installed_plugins; DEFINE TABLE jobs;").await?.check()?;
+            let core = databases.platform().await?;
+            let mut job = NewJob::new(DATABASE_JOB, "default");
+            job.plugin = Some("company".into());
+            job.function = Some("company_ready".into());
+            job.payload = Some(json!({ "key": "north", "spec": "company.company", "setup": [] }));
+            queue::enqueue(&db, job).await?;
+            queue::enqueue(&db, NewJob::new("plugin", "default")).await?;
+            // What a worker does where background jobs are off: it takes the database job and nothing else.
+            let mut taken = queue::claim_filtered(&db, "test", &[], 5, 60, DATABASE_JOB, "").await?;
+            assert_eq!(taken.len(), 1);
+            let job = taken.pop().ok_or("no job")?;
+
+            run_database_job(&databases, &core, &db, "acme", &job).await?;
+
+            assert_eq!(crate::company_db::list(&databases, "acme").await?, ["north"]);
+            assert_eq!(queue::claim_filtered(&db, "test", &[], 5, 60, "", DATABASE_JOB).await?.len(), 1);
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        // The embedded engine needs more stack than a test thread has.
+        let outcome = std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| error.to_string())?
+                .block_on(test)
+                .map_err(|error| error.to_string())
+        })?;
+        outcome.join().map_err(|_| "the test panicked")??;
+        Ok(())
     }
 }

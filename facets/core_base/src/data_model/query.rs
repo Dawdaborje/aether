@@ -74,6 +74,8 @@ pub enum Op {
     /// A link field of a model that points at its own table (a parent, a manager): true when
     /// walking the link up reaches the given record within [`MAX_UNDER_DEPTH`] steps.
     Under,
+    /// Word search on a field with a `fulltext` index (ranked, whole words); `like` stays the substring match.
+    Search,
 }
 
 impl Op {
@@ -93,6 +95,7 @@ impl Op {
             "ends" => Self::EndsWith,
             "null" => Self::Null,
             "under" => Self::Under,
+            "search" => Self::Search,
             _ => return None,
         })
     }
@@ -227,6 +230,10 @@ pub trait Columns {
     fn scale(&self, _field: &str) -> Option<u32> {
         None
     }
+    /// Whether `field` has a fulltext index (the `search` filter needs one).
+    fn searchable(&self, _field: &str) -> bool {
+        false
+    }
 }
 
 impl Columns for ModelSchema {
@@ -252,6 +259,10 @@ impl Columns for ModelSchema {
 
     fn scale(&self, field: &str) -> Option<u32> {
         self.scale_of(field).ok().flatten()
+    }
+
+    fn searchable(&self, field: &str) -> bool {
+        self.is_fulltext(field)
     }
 }
 
@@ -454,6 +465,18 @@ fn compile_cmp(
             Ok(format!(
                 "string::contains(string::lowercase(<string> {column}), string::lowercase({placeholder}))"
             ))
+        }
+        Op::Search => {
+            let text = value
+                .as_str()
+                .ok_or_else(|| invalid(format!("`{field}`: `search` takes text")))?;
+            if !columns.searchable(field) {
+                return Err(invalid(format!(
+                    "`{field}` has no fulltext index: set `\"index\": \"fulltext\"` on it, or use `like`"
+                )));
+            }
+            let placeholder = bind(binds, prefix, Value::String(text.to_string()));
+            Ok(format!("{column} @@ {placeholder}"))
         }
         Op::NotLike | Op::StartsWith | Op::EndsWith => {
             let text = value
@@ -743,6 +766,30 @@ mod tests {
         assert!(sql(json!({ "or": many })).is_err());
         let long: Vec<Value> = (0..MAX_LIST + 1).map(Value::from).collect();
         assert!(sql(json!({ "a": { "in": long } })).is_err());
+    }
+
+    struct Searchable;
+    impl Columns for Searchable {
+        fn column(&self, field: &str) -> Result<String, QueryError> {
+            Ok(field.to_string())
+        }
+        fn value(&self, _field: &str, value: &Value) -> Result<Value, QueryError> {
+            Ok(value.clone())
+        }
+        fn searchable(&self, _field: &str) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn search_needs_a_fulltext_index_and_is_bound() -> Result<(), QueryError> {
+        // `Unchecked` has no fulltext index: refused rather than failing in the database.
+        assert!(sql(json!({ "name": { "search": "jo" } })).is_err());
+        let compiled = compile_filter(&filter(json!({ "name": { "search": "jo" } }))?, &Searchable, "f")?;
+        assert!(compiled.sql.contains("name @@ "));
+        assert_eq!(compiled.binds.len(), 1);
+        assert!(compile_filter(&filter(json!({ "name": { "search": 3 } }))?, &Searchable, "f").is_err());
+        Ok(())
     }
 
     #[test]

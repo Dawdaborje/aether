@@ -45,12 +45,12 @@ Small, independent, and each one removes a "Not built" line from a page. Do them
 
 | Item | Page | Size | Exit test |
 |---|---|---|---|
-| `webhooks::subscribe`, `unsubscribe`, `list`, `deliveries` | [API and webhooks](api_and_webhooks.md) | S | a plugin without `webhooks::manage` is refused; delivery rows come back for its own hooks only |
-| ~~`Idempotency-Key` header~~ **done**; per-token IP allow-list | API and webhooks | S | the same key twice makes one record (done: tested against SurrealDB; the HTTP path itself is not covered by a test yet); a call from outside the list is 403 |
+| ~~`webhooks::subscribe`, `unsubscribe`, `list`, `deliveries`~~ **done** | [API and webhooks](api_and_webhooks.md) | S | a plugin without `webhooks::manage` is refused; delivery rows come back for its own hooks only (done: tested on the in-memory engine) |
+| ~~`Idempotency-Key` header~~ **done**; ~~per-token IP allow-list~~ **done** | API and webhooks | S | the same key twice makes one record (done: tested against SurrealDB; the HTTP path itself is not covered by a test yet); a call from outside the list is 403 (done: the list is unit-tested; the HTTP path is not) |
 | Hooks that queue and answer `202` | API and webhooks | S | a slow plugin function does not hold the caller |
-| ~~`mail::reply`, `mail::unmatched`~~ **done** (`mail::assign` for plugins not) | [Inbound mail](inbound_mail.md) | S | the reply address is the record's; the unmatched queue is listed (validation unit-tested; not run against a live mail provider) |
-| `aether import` on the command line | [Import and export](import_export.md) | S | `--dry-run` writes nothing and prints the same report as `import::run` with a dry run |
-| Locale-formatted export | Import and export | S | the same export in two locales differs only in formatting |
+| ~~`mail::reply`, `mail::unmatched`, `mail::routes`, `mail::assign`, organization mailbox~~ **done** | [Inbound mail](inbound_mail.md) | S | the reply address is the record's; the unmatched queue is listed (validation unit-tested; not run against a live mail provider) |
+| ~~`aether import` on the command line~~ **done** | [Import and export](import_export.md) | S | a dry run (the default; `--run` writes) writes nothing and prints the same report as `import::run` with a dry run (done: run by hand on a test instance) |
+| ~~Locale-formatted export~~ **done** | Import and export | S | the same export in two locales differs only in formatting (done: `export_run.rs`) |
 | ~~Audit check failure notifies an administrator~~ **done** | [Audit chain](audit_chain.md) | S | a broken chain raises a [notification](notifications.md) to each administrator (summary unit-tested, admin lookup tested against SurrealDB) |
 | Stale-doc sweep: keep each page's status line true | all | S | `docs` crate tests pass; no page says "nothing built" for code that exists |
 
@@ -65,7 +65,7 @@ one at a time as [Bridges](../bridges.md) says, when a customer needs one.
 Why first: [Verification](verification.md) previews automations, [Print](print.md) shares its template placeholders,
 approvals and repeats are built on it, and plugins already write this by hand with events and the scheduler.
 
-Follow the *Build order* in [Automation](automation.md), steps 1 and 2 only:
+Built (2026-12-14). It followed the *Build order* in [Automation](automation.md), steps 1 and 2 only:
 
 1. Write outbox for triggers, `set`, `notify`, `call`, the run log, dry run (`automation::simulate`).
 2. `schedule` triggers and `assign`.
@@ -73,19 +73,11 @@ Follow the *Build order* in [Automation](automation.md), steps 1 and 2 only:
 Exit tests: a trigger is never lost or doubled when the write rolls back or retries; an automation's own write cannot
 loop past depth 4; an action runs under the plugin's grants, never as an administrator; `simulate` executes nothing.
 
-### Views: `pivot`, `graph`, `tree` (M)
+### Views: `pivot`, `graph`, `tree` (M), built
 
-Why now: the data path exists (`report::query`), the board already has `PivotCardView` and the shared chart renderers, and
-`tree` and `pivot` currently fall back to a plain list. This is mostly widgets.
+See [Views and reports](views_reports.md); `gantt`, `map` and saved reports are built too.
 
-Follow [Views and reports](views_reports.md) steps 1 and 2: `pivot` and `graph`, then `tree`. Register each in
-`ViewType`, `buildPage.ts`, `ViewRouter.svelte` (today `tree` and `pivot` route to the list widget), the theme parts and the
-pages doc.
-
-Exit tests: each view works with the keyboard and has a table toggle for the data; a view cannot show a row the source
-function would not return.
-
-### Auth hardening: TOTP and step-up (M)
+### Auth hardening: TOTP and step-up (M), built
 
 Why now: it closes the "recent second factor" gap in API and webhooks, and gives any later feature that needs a fresh
 sign-in (destroying an encryption key, for one) a step-up to call.
@@ -96,15 +88,13 @@ policy settings, and `auth::require_recent_mfa`.
 Exit tests: a password alone never reaches a session that is marked verified; recovery codes work once; policy "required
 for administrators" blocks an administrator who has not enrolled; a stolen session cookie cannot make an API token.
 
-Passkeys, SAML and SCIM (steps 3 to 5) wait for wave 4.
+Passkeys, generic OIDC and SCIM (steps 3 to 5) are built.
 
 ## Wave 2: build on wave 1
 
 | Item | Page | Size | Needs | Exit test |
 |---|---|---|---|---|
 | Message templates; approvals as workflow steps; repeat | [Automation](automation.md) steps 3 to 5 | L | automation core | a transition waits for its quorum; an approver cannot approve their own record; a missed repeat catches up or skips as configured |
-| Saved reports and snapshots | [Views and reports](views_reports.md) step 3 | M | `pivot`, `graph` | a saved report run by two people shows each their own rows |
-| `report::save`, `delete`, `list`, `run`, `snapshot` | Views and reports | M | saved reports | capabilities refuse a plugin that does not list them |
 
 ## Wave 3: trust and output
 
@@ -123,7 +113,7 @@ Sharing changes who can read what, so it ships last in the wave and behind a set
 |---|---|---|---|---|
 | Field encryption | [Field encryption](field_encryption.md) steps 1 to 3 | L | none; step 5 (loader checks) must land with it, or unsupported queries fail silently | a plaintext value never reaches the log, history, export or search index; `destroy_key` makes the data unreadable |
 | KMS and passphrase bridges; audit key in a KMS | Field encryption step 4, Audit chain | M | encryption | a rotated key reads old and new data |
-| Passkeys, SAML, SCIM | [Auth hardening](auth_hardening.md) steps 3 to 5 | L | TOTP | a SAML user maps to the roles the mapping names and no more |
+| Passkeys, OIDC, SCIM | [Auth hardening](auth_hardening.md) steps 3 to 5 | L | TOTP | an OIDC user maps to the roles the mapping names and no more |
 | Federation: same-installation links, then across installations | [Federation](federation.md) | L | none for steps 1 and 2; signatures for step 3 | a message nobody consented to is refused; every exchange has evidence |
 | Guided tours | [Guided tours](guided_tours.md) | M | none | a tour is shown once, resumes, can be turned off, and never names a field the person cannot see |
 
@@ -133,7 +123,6 @@ Sharing changes who can read what, so it ships last in the wave and behind a set
 |---|---|---|---|
 | Deduplication, phases 1 to 3 | [Deduplication](deduplication.md) | L | Phase 1 and 2 are useful alone: they give "possible duplicate" on create. Embeddings and OpenSearch (phases 4 and 5) wait for a customer who needs them |
 | Streaming AI, parts 2 to 6 | [Streaming AI](ai-streaming.md) | M | Part 2 is a correctness gap (spend that is not counted when a stream is cancelled): **do it in wave 0 if budgets matter to a customer** |
-| `gantt` and `map` views | Views and reports steps 4 and 5 | M | `map` needs the tile bridge |
 | Extending and inheriting models | [Models](models.md) | L | Needs the dependency load order; decide the grant model before building |
 | Data migrations shipped by a plugin | Models | M | Needed before type changes other than widening |
 | Per-organization custom fields | [Customization](customization.md) | L | Depends on extend |
@@ -146,7 +135,7 @@ Sharing changes who can read what, so it ships last in the wave and behind a set
 2. Automation core, `pivot`/`graph`/`tree`, TOTP and step-up (three tracks, can run in parallel).
 3. Approvals and repeat; saved reports.
 4. Verification (static, then preview); Sharing; Print.
-5. Field encryption; passkeys and SAML; Federation; tours.
+5. Field encryption; passkeys and OIDC; Federation; tours.
 6. Deduplication; streaming AI; the long tail.
 
 ## Risks

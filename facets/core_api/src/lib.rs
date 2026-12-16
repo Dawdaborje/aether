@@ -16,6 +16,7 @@ pub mod health_api;
 pub mod hooks_api;
 pub mod history_retention;
 pub mod mantle_api;
+pub mod map_api;
 pub mod me_prefs_api;
 pub mod models_api;
 pub mod org_admin_api;

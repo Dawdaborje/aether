@@ -70,6 +70,7 @@ pub fn merged(extender: &ModelDef, owner_key: &str, owner: Option<&ModelDef>) ->
     out.extensible = false;
     out.extends = None;
     out.import = None;
+    out.export = false;
     Ok(out)
 }
 

@@ -54,7 +54,7 @@ pub async fn migrate_org(
 /// The org migrations (by number) a company's database takes: the audit trail, record history, sequences, the audit
 /// chain and the record of which model schemas are applied. The rest of an organization's tables stay in its own
 /// database. They are the org files themselves, so the two cannot drift apart.
-const COMPANY_MIGRATIONS: [u64; 8] = [11, 15, 16, 22, 33, 34, 35, 36];
+const COMPANY_MIGRATIONS: [u64; 9] = [11, 15, 16, 22, 33, 34, 35, 36, 59];
 
 /// Apply the migrations a company database needs (see [`COMPANY_MIGRATIONS`]) to `namespace` / `database`.
 pub async fn migrate_company(

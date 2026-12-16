@@ -33,6 +33,7 @@ fn plan_json(plan: &ExportPlan) -> Value {
         "columns": plan.columns,
         "format": plan.choice.format.extension(),
         "switched_from": plan.choice.switched_from.map(DataFormat::extension),
+        "notation": plan.notation,
     })
 }
 
@@ -46,6 +47,7 @@ fn plan_from(value: &Value) -> Option<ExportPlan> {
         filter: value["filter"].as_object().cloned().unwrap_or_else(Map::new),
         columns: value["columns"].as_array()?.iter().filter_map(|c| c.as_str().map(str::to_string)).collect(),
         choice: Choice { format: format_of(&value["format"])?, switched_from: format_of(&value["switched_from"]) },
+        notation: serde_json::from_value(value["notation"].clone()).ok().flatten(),
     })
 }
 
@@ -229,9 +231,10 @@ mod tests {
             filter: json!({ "amount": { "gt": 1 } }).as_object().cloned().unwrap_or_default(),
             columns: vec!["id".into(), "title".into()],
             choice: Choice { format: DataFormat::CsvGz, switched_from: Some(DataFormat::Xlsx) },
+            notation: crate::import::mapping::Notation::for_locale("fr"),
         };
         let back = plan_from(&plan_json(&plan)).expect("readable");
-        assert_eq!((back.model, back.filter, back.columns, back.choice), (plan.model, plan.filter, plan.columns, plan.choice));
+        assert_eq!((back.model, back.filter, back.columns, back.choice, back.notation), (plan.model, plan.filter, plan.columns, plan.choice, plan.notation));
     }
 
     #[test]

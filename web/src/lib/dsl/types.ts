@@ -32,7 +32,11 @@ export type ViewType =
 	| 'chart_builder'
 	| 'calendar'
 	| 'tree'
-	| 'pivot';
+	| 'pivot'
+	| 'graph'
+	| 'gantt'
+	| 'report_builder'
+	| 'map';
 
 export type ButtonVariant = 'default' | 'outline' | 'secondary' | 'destructive' | 'ghost' | 'link';
 

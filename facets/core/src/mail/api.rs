@@ -179,6 +179,16 @@ async fn describe(
         Ok(mut r) => r.take(0).unwrap_or_default(),
         Err(error) => return internal(error),
     };
+    // The mailbox the server reads, if any: when it was last read and why that failed.
+    let mailboxes: Vec<Value> = match admin
+        .db
+        .query("SELECT mailbox, checked_at, error FROM inbound_cursors ORDER BY checked_at DESC;")
+        .await
+        .and_then(|r| r.check())
+    {
+        Ok(mut r) => r.take(0).unwrap_or_default(),
+        Err(error) => return internal(error),
+    };
     let limits = service::limits(&state, &org).await;
     let routes: Vec<Value> = service::routes(&state, &org, &admin.db)
         .await
@@ -207,6 +217,7 @@ async fn describe(
         "last_rejected_reason": field("last_rejected_reason"),
         "messages": counts,
         "routes": routes,
+        "mailboxes": mailboxes,
     }))
     .into_response()
 }

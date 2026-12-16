@@ -48,6 +48,9 @@ pub enum IdentityError {
     /// API tokens are switched off for the organization.
     #[error("API access is switched off")]
     ApiDisabled,
+    /// The token has an address allow-list and this caller is not on it.
+    #[error("this token may not be used from your address")]
+    IpNotAllowed,
 
     /// The session gave no second factor and the organization's policy now asks for one.
     #[error("{MFA_SIGN_IN_AGAIN}")]
@@ -79,6 +82,7 @@ impl IdentityError {
             Self::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "too many requests"),
             Self::InvalidToken => (StatusCode::UNAUTHORIZED, "invalid or expired token"),
             Self::ApiDisabled => (StatusCode::FORBIDDEN, "API access is switched off"),
+            Self::IpNotAllowed => (StatusCode::FORBIDDEN, "this token may not be used from your address"),
             Self::MfaRequired => (StatusCode::FORBIDDEN, MFA_SIGN_IN_AGAIN),
             Self::Database(_) | Self::Audit(_) | Self::MfaCheck(_) => {
                 (StatusCode::INTERNAL_SERVER_ERROR, "database error")
@@ -103,7 +107,11 @@ pub async fn mark_mfa_refusal(response: axum::response::Response) -> axum::respo
         return response;
     }
     let (mut parts, body) = response.into_parts();
-    let bytes = axum::body::to_bytes(body, 1024).await.unwrap_or_default();
+    let Ok(bytes) = axum::body::to_bytes(body, 1024).await else {
+        // The old length would promise a body that is gone.
+        parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+        return axum::response::Response::from_parts(parts, Body::empty());
+    };
     if let Ok(serde_json::Value::Object(mut object)) = serde_json::from_slice(&bytes)
         && object.get("error").and_then(|error| error.as_str()) == Some(MFA_SIGN_IN_AGAIN)
     {
@@ -390,6 +398,9 @@ pub async fn identify_api(
     if api_enabled == Some(serde_json::Value::Bool(false)) {
         return Err(IdentityError::ApiDisabled);
     }
+    if !super::api_token::ip_allowed(&row.allowed_ips, ip) {
+        return Err(IdentityError::IpNotAllowed);
+    }
     let per_minute = setting("api.rate_per_minute")
         .await
         .ok()
@@ -654,16 +665,22 @@ async fn refuse_without_factor(
         log::error!("second factor check for `{org_db}`: {error}");
         IdentityError::MfaCheck(error)
     };
-    let policy = super::mfa_policy::mfa_policy(state, org_db).await.map_err(|e| check(e.to_string()))?;
-    if policy.as_deref() == Some("off") {
+    if super::mfa_policy::mfa_policy(state, org_db).await.map_err(|e| check(e.to_string()))?.as_deref() == Some("off") {
         return Ok(());
     }
-    let enrolled = super::mfa::factor(core, user_id)
-        .await
-        .map_err(|e| check(e.to_string()))?
-        .is_some_and(|factor| factor.confirmed);
+    let enrolled = super::mfa::has_confirmed_factor(&state.cache, core, user_id).await.map_err(|e| check(e.to_string()))?;
+    let policy = super::mfa_policy::mfa_policy_for(state, org_db, user_id).await.map_err(|e| check(e.to_string()))?;
     match super::mfa::step_up(policy.as_deref(), enrolled) {
         super::mfa::Need::Nothing => Ok(()),
+        // A new member still inside the days they were given to set a factor up.
+        super::mfa::Need::Enroll
+            if super::trusted_devices::grace_days_left(state, &[org_db.to_string()], user_id)
+                .await
+                .map_err(|e| check(e.to_string()))?
+                .is_some() =>
+        {
+            Ok(())
+        }
         _ => Err(IdentityError::MfaRequired),
     }
 }

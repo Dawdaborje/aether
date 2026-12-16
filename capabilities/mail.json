@@ -14,6 +14,11 @@
       "description": "Send an email whose Reply-To brings the answer back into a record's chatter (mail::reply). Needs read access to the record and the email bridge."
     },
     {
+      "code": "manage",
+      "name": "Manage the plugin's mail addresses",
+      "description": "List the plugin's own mail aliases (mail::routes) and hand a message nobody could route to one of them (mail::assign). The plugin then receives that message's whole content."
+    },
+    {
       "code": "unmatched",
       "name": "Read the unmatched mail queue",
       "description": "List inbound messages that matched no route (mail::unmatched). Administrators of the plugin's organization decide who may hold it."

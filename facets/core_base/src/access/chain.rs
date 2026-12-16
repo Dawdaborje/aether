@@ -185,6 +185,12 @@ pub fn canonical(chain: Chain, seq: u64, prev_hash: &str, row: &Value) -> Result
     for field in chain.fields() {
         parts.push(render(row.get(*field).unwrap_or(&Value::Null)));
     }
+    // Added later, so it is part of a row's text only when the row has it: older rows hash as before.
+    if chain == Chain::DataAccess
+        && let Some(person) = row.get("on_behalf_of").filter(|value| !value.is_null())
+    {
+        parts.push(format!("on_behalf_of{}", render(person)));
+    }
     Ok(parts.join("|"))
 }
 
@@ -971,6 +977,17 @@ mod tests {
         std::fs::write(&path, "not hex").expect("write");
         assert!(AuditKey::load_or_create(&path).is_err(), "a damaged key is not replaced silently");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn who_an_automation_acted_for_is_sealed_and_old_rows_hash_as_before() {
+        let row = serde_json::json!({ "date_created": "2026-12-13T00:00:00Z", "request_id": "r" });
+        let mut acted = row.clone();
+        acted["on_behalf_of"] = serde_json::json!("users:ann");
+        let plain = canonical(Chain::DataAccess, 1, "0", &row).unwrap();
+        let sealed = canonical(Chain::DataAccess, 1, "0", &acted).unwrap();
+        assert_eq!(sealed, format!("{plain}|on_behalf_of=users:ann"));
+        assert_eq!(plain.split('|').count(), 5 + Chain::DataAccess.fields().len());
     }
 
     #[test]

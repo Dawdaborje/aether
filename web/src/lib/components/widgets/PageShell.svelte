@@ -54,7 +54,7 @@
 	</section>
 {:else}
 	{#if node.route && node.title}
-		<ControlPanel crumbs={[{ label: String(node.title) + (chrome.dirty ? ' *' : '') }]}>
+		<ControlPanel crumbs={[{ label: String(chrome.recordName ?? node.title) + (chrome.dirty ? ' *' : '') }]}>
 			{#snippet actions()}
 				{#if chrome.createHref}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- navHref applies base -->

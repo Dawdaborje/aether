@@ -1,0 +1,21 @@
+{
+  "groups": [
+    {
+      "id": "auth",
+      "label": "Sign-in security",
+      "color": "slate",
+      "icon": "shield-check",
+      "icon_type": "lucide",
+      "items": [
+        {
+          "id": "auth_mfa_required_roles",
+          "label": "Roles that must use a second step",
+          "s_key": "auth.mfa.required_roles",
+          "s_value": ["org_admin"],
+          "description": "Used when the second step policy is required_for_roles: a list of role names whose holders must set it up.",
+          "long_description": "A list such as [\"org_admin\", \"accountant\"]. The organization's owner counts as org_admin. Everyone else is asked only if they set one up, as under optional."
+        }
+      ]
+    }
+  ]
+}

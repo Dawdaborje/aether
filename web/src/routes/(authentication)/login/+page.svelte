@@ -22,6 +22,8 @@
 		type MfaNeeded
 	} from '$lib/auth/api';
 	import { announceSessionChanged } from '$lib/auth/session.svelte';
+	import { errorMessage } from '$lib/auth/mfa';
+	import { PASSKEY_CANCELLED, passkeysSupported, usePasskey } from '$lib/auth/passkey';
 	import { brandingStore } from '$lib/branding/brandingStore.svelte';
 
 	import ScreenView from '$lib/components/auth/ScreenView.svelte';
@@ -65,7 +67,22 @@
 
 	onMount(async () => {
 		// The second-factor page sends people back here when their sign-in ran out.
-		if (page.url.searchParams.has('expired')) error = 'Your sign-in expired, sign in again.';
+		const expired = page.url.searchParams.get('expired');
+		if (expired !== null)
+			error =
+				expired === 'attempts'
+					? 'Too many wrong codes. Sign in again.'
+					: 'Your sign-in expired, sign in again.';
+		// The server sends a refused single sign-on back here.
+		const sso = page.url.searchParams.get('sso');
+		if (sso !== null)
+			error =
+				{
+					no_role: 'Your account at the provider has no access here. Ask an administrator.',
+					other_account:
+						'An account already uses your email address. Sign in to it the way you did before.',
+					removed: 'Your access here was removed. Ask an administrator.'
+				}[sso] ?? 'Single sign-on failed. Try again or ask an administrator.';
 		// A fresh installation has nobody to sign in: it is set up first.
 		if ((await fetchSetupStatus())?.needs_setup) {
 			await goto(resolve('/setup'), { replaceState: true });
@@ -114,8 +131,29 @@
 		}
 	}
 
+	/** A passkey says who you are and checks it: no user name, password or code. */
+	async function onPasskey() {
+		error = '';
+		loading = true;
+		const answer = await usePasskey(
+			'/api/auth/passkey/options',
+			'/api/auth/passkey/sign-in',
+			{},
+			'required'
+		).catch(() => undefined);
+		if (answer?.ok) {
+			await client.invalidateQueries();
+			announceSessionChanged();
+			const me = await fetchMe().catch(() => null);
+			if (me) await afterLogin(me.user);
+		} else if (answer === null) error = PASSKEY_CANCELLED;
+		else error = errorMessage(answer?.body, 'The server could not be reached. Try again.');
+		loading = false;
+	}
+
 	const localEnabled = $derived(methods?.enabled_methods?.includes('local') ?? true);
 	const googleEnabled = $derived(methods?.enabled_methods?.includes('google') ?? false);
+	const ssoEnabled = $derived(methods?.enabled_methods?.includes('oidc') ?? false);
 </script>
 
 <CsrfErrorModal bind:reason={csrf} />
@@ -189,15 +227,30 @@
 		</form>
 	{:else if error}
 		<!-- Without the password form, e.g. "sign-in expired" after an identity-provider sign-in. -->
-		<div class="flex items-start gap-2 border-l-4 border-destructive bg-field px-3 py-3 text-sm" role="alert">
+		<div
+			class="flex items-start gap-2 border-l-4 border-destructive bg-field px-3 py-3 text-sm"
+			role="alert"
+		>
 			<AppIcon name="error-filled" size={16} class="mt-0.5 shrink-0 text-destructive" />
 			<span>{error}</span>
 		</div>
 	{/if}
+	{#if passkeysSupported()}
+		<Button
+			type="button"
+			variant="outline"
+			size="lg"
+			class="mt-4 w-full"
+			onclick={onPasskey}
+			disabled={loading}
+		>
+			Sign in with a passkey
+		</Button>
+	{/if}
 {/snippet}
 
 {#snippet oauthButtons()}
-	{#if googleEnabled}
+	{#if googleEnabled || ssoEnabled}
 		<div class="space-y-4">
 			{#if localEnabled}
 				<div
@@ -208,16 +261,30 @@
 					<span class="h-px flex-1 bg-border-strong/40"></span>
 				</div>
 			{/if}
-			<Button
-				variant="outline"
-				size="lg"
-				class="w-full"
-				href={oauthStartUrl('google')}
-				type="button"
-			>
-				Continue with Google
-				<AppIcon name="arrow-right" size={16} data-icon="inline-end" />
-			</Button>
+			{#if ssoEnabled}
+				<Button
+					variant="outline"
+					size="lg"
+					class="w-full"
+					href={oauthStartUrl('oidc')}
+					type="button"
+				>
+					Sign in with single sign-on
+					<AppIcon name="arrow-right" size={16} data-icon="inline-end" />
+				</Button>
+			{/if}
+			{#if googleEnabled}
+				<Button
+					variant="outline"
+					size="lg"
+					class="w-full"
+					href={oauthStartUrl('google')}
+					type="button"
+				>
+					Continue with Google
+					<AppIcon name="arrow-right" size={16} data-icon="inline-end" />
+				</Button>
+			{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -228,16 +295,18 @@
 	<ScreenView def={screen} forms={{ 'login-form': loginForm, 'oauth-buttons': oauthButtons }} />
 {:else}
 	<div
-	data-part="auth.screen"
-	data-screen="login"
-	data-layout="builtin"
-	class="grid min-h-screen w-full bg-background lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]"
->
+		data-part="auth.screen"
+		data-screen="login"
+		data-layout="builtin"
+		class="grid min-h-screen w-full bg-background lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]"
+	>
 		<!-- Brand panel: desktop only -->
 		<aside
 			data-part="auth.aside"
 			class="relative hidden flex-col justify-between overflow-hidden bg-[#050a1a] p-12 text-[#f4f4f4] lg:flex"
-			style="background-image: url({resolve('/aether-sky.svg')}); background-size: cover; background-position: center;"
+			style="background-image: url({resolve(
+				'/aether-sky.svg'
+			)}); background-size: cover; background-position: center;"
 			aria-hidden="true"
 		>
 			<div class="relative flex items-center gap-3">
@@ -270,7 +339,7 @@
 
 				<div data-part="auth.oauth-buttons">{@render oauthButtons()}</div>
 
-				{#if methods && !localEnabled && !googleEnabled}
+				{#if methods && !localEnabled && !googleEnabled && !ssoEnabled}
 					<p class="text-sm text-muted-foreground">No authentication methods are enabled.</p>
 				{/if}
 			</div>

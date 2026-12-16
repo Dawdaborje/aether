@@ -368,6 +368,8 @@ export async function sendMemberPasswordReset(
 export interface ScopedRole {
 	role: string;
 	scope: string;
+	/** What the scope is called (a company's name), when its provider still lists it. */
+	name?: string | null;
 }
 
 export async function fetchScopedRoles(db: string, userId: string): Promise<ScopedRole[]> {

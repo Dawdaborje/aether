@@ -8,6 +8,7 @@
 	import { brandingStore } from '$lib/branding/brandingStore.svelte';
 	import { orgStore } from '$lib/org/orgStore.svelte';
 	import ConfirmHost from '$lib/components/dialogs/ConfirmHost.svelte';
+	import StepUpDialog from '$lib/auth/StepUpDialog.svelte';
 	import DevModeBanner from '$lib/components/layout/DevModeBanner.svelte';
 	import { QueryClientProvider } from '@tanstack/svelte-query';
 	import { queryClient } from '$lib/api/query';
@@ -41,5 +42,6 @@
 	</div>
 
 	<ConfirmHost />
+	<StepUpDialog />
 	<DevModeBanner />
 </QueryClientProvider>

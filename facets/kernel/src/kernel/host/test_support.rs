@@ -77,6 +77,7 @@ pub fn with_services(
                 public_base: String::new(),
                 databases: None,
                 overlays: None,
+                secrets: None,
             })
         }
         Err(error) => log::error!("test cache could not be built: {error}"),

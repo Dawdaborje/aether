@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { titleCrumb } from '$lib/components/layout/pageTrail.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button';
@@ -47,6 +48,8 @@
 		failed = errorMessage(answer.body, 'That did not work.');
 		if (mfaNext(answer.body) === 'code') mfa = { ...(mfa as MfaStatus), needs: 'code' };
 	}
+
+	titleCrumb('Connect device');
 </script>
 
 <div class="mx-auto flex max-w-md flex-col gap-4 p-6">

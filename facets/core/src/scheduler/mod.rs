@@ -174,6 +174,19 @@ impl crate::kernel::SchedulerHandle for AppScheduler {
         }
     }
 
+    async fn automation(
+        &self,
+        org: &str,
+        user: &str,
+        command: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        // Boxed: it loads a plugin from inside a plugin's own call.
+        let reply = Box::pin(crate::automation::command(&self.state, org, user, command, payload)).await?;
+        self.wake(org);
+        Ok(reply)
+    }
+
     async fn check_messaging(&self, org: &str, kind: &str) -> Result<(), String> {
         crate::messaging::check_configured(&self.state, org, kind)
             .await

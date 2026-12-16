@@ -50,7 +50,10 @@ async fn installation() -> Result<Option<(AppState, String, tempfile::TempDir)>,
     let core = state.core().await?;
     core.query(
         "UPSERT gl_settings_items:auth_mfa_policy SET label = 'policy', s_key = 'auth.mfa.policy', s_value = 'optional', is_secret = false; \
-         UPSERT gl_settings_items:auth_mfa_trust SET label = 'trust', s_key = 'auth.mfa.trust_provider_mfa', s_value = false, is_secret = false;",
+         UPSERT gl_settings_items:auth_mfa_trust SET label = 'trust', s_key = 'auth.mfa.trust_provider_mfa', s_value = false, is_secret = false; \
+         UPSERT gl_settings_items:auth_mfa_roles SET label = 'roles', s_key = 'auth.mfa.required_roles', s_value = ['org_admin'], is_secret = false; \
+         UPSERT gl_settings_items:auth_mfa_remember SET label = 'remember', s_key = 'auth.mfa.remember_days', s_value = 0, is_secret = false; \
+         UPSERT gl_settings_items:auth_mfa_grace SET label = 'grace', s_key = 'auth.mfa.grace_days', s_value = 0, is_secret = false;",
     )
     .await?
     .check()?;
@@ -273,7 +276,7 @@ impl Answer {
 }
 
 async fn call(state: &AppState, method: &str, path: &str, cookie: Option<(&str, &str)>, body: Option<Value>) -> Result<Answer, Box<dyn std::error::Error>> {
-    let mut request = Request::builder().method(method).uri(path);
+    let mut request = Request::builder().method(method).uri(path).header(header::HOST, "localhost");
     if let Some((name, value)) = cookie {
         request = request.header(header::COOKIE, format!("{name}={value}"));
     }
@@ -512,6 +515,7 @@ async fn wrong_codes_count_down_and_then_end_the_challenge() -> TestResult {
     // All allowed attempts are used up, so even the right code now ends the challenge.
     let last = post_challenge(&state, "verify", &raw, json!({ "code": code_now(&secret) })).await?;
     assert_eq!(last.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(last.body["reason"], "attempts", "{}", last.body);
     assert_eq!(challenges_left(&state, &ann).await?, 0);
     assert!(audited(&state, &org, &ann).await?.contains(&"mfa:refused".to_string()));
     Ok(())
@@ -590,5 +594,779 @@ async fn the_refusal_tells_the_web_app_to_sign_in_again() -> TestResult {
     assert_eq!(read(mark_mfa_refusal(refused).await).await?, json!({ "error": MFA_SIGN_IN_AGAIN, "mfa": "sign_in_again" }));
     let other = (StatusCode::FORBIDDEN, axum::Json(json!({ "error": "not a member of this organization" }))).into_response();
     assert_eq!(read(mark_mfa_refusal(other).await).await?, json!({ "error": "not a member of this organization" }));
+    Ok(())
+}
+
+// --- Roles, and what changes a factor ----------------------------------------------------------------------------
+
+/// Make `user` a holder of `role` in `org`.
+async fn grant(state: &AppState, org: &str, user: &RecordId, role: &str) -> TestResult {
+    let db = state.org(org).await?;
+    aether_core::roles::ensure_system_roles(&db).await?;
+    db.query(
+        "LET $member = (CREATE org_users SET core_user_id = $user)[0].id; \
+         CREATE org_user_roles SET org_user = $member, role = (SELECT VALUE id FROM roles WHERE name = $role)[0];",
+    )
+    .bind(("user", aether_core::access::visitor::record_id_string(user)))
+    .bind(("role", role.to_string()))
+    .await?
+    .check()?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn an_administrator_without_a_factor_is_asked_under_required_for_roles() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.policy", json!("required_for_roles")).await?;
+
+    let admin = person(&state, false).await?;
+    grant(&state, &org, &admin, "org_admin").await?;
+    assert_eq!(need(&sign_in(&state, &admin, Some(&org), "local", None).await?), Some("enroll"));
+
+    let member = person(&state, false).await?;
+    assert_eq!(need(&sign_in(&state, &member, Some(&org), "local", None).await?), None);
+
+    // The owner counts as `org_admin` with no role row.
+    let owner = person(&state, false).await?;
+    state
+        .core()
+        .await?
+        .query("CREATE organizations SET db_name = $org, name = $org, slug = $org, owner_user_id = $owner;")
+        .bind(("org", org.clone()))
+        .bind(("owner", aether_core::access::visitor::record_id_string(&owner)))
+        .await?
+        .check()?;
+    assert_eq!(need(&sign_in(&state, &owner, Some(&org), "local", None).await?), Some("enroll"));
+    Ok(())
+}
+
+/// A role list that cannot be read refuses rather than reading as `optional`.
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn an_unreadable_role_list_refuses() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.policy", json!("required_for_roles")).await?;
+    let member = person(&state, false).await?;
+    state
+        .org(&org)
+        .await?
+        .query("CREATE settings_items SET label = 'roles', s_key = 'auth.mfa.required_roles', s_value = 7, is_secret = false;")
+        .await?
+        .check()?;
+    assert!(sign_in(&state, &member, Some(&org), "local", None).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_policy_sign_in_could_not_act_on_is_not_saved() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    assert!(set(&state, &org, "auth.mfa.policy", json!("requird")).await.is_err());
+    assert!(set(&state, &org, "auth.mfa.required_roles", json!("org_admin")).await.is_err());
+    set(&state, &org, "auth.mfa.required_roles", json!(["org_admin"])).await
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_factor_confirmed_or_removed_is_seen_at_once() -> TestResult {
+    let Some((state, _org, _dir)) = installation().await? else { return Ok(()) };
+    let ann = person(&state, false).await?;
+    let name = aether_core::access::visitor::record_id_string(&ann);
+    let core = state.core().await?;
+    let has = async || mfa::has_confirmed_factor(&state.cache, &core, &name).await;
+    assert!(!has().await?);
+
+    let secret = mfa::new_secret();
+    mfa::begin(&core, state.secrets()?, &name, &secret).await?;
+    mfa::confirm(&core, state.secrets()?, &name, &code_now(&secret), unix_now()).await?;
+    mfa::forget_factor(&state.cache, &name);
+    assert!(has().await?);
+
+    mfa::remove(&core, &name).await?;
+    mfa::forget_factor(&state.cache, &name);
+    assert!(!has().await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_recovery_code_given_back_works_again() -> TestResult {
+    let Some((state, _org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, _, recovery) = enrolled_person(&state).await?;
+    let name = aether_core::access::visitor::record_id_string(&ann);
+    let core = state.core().await?;
+    let spend = async || mfa::verify(&core, state.secrets().expect("secrets"), &name, &recovery[0], unix_now()).await;
+    assert!(spend().await?.is_ok());
+    assert!(spend().await?.is_err());
+    mfa::give_back_recovery(&core, &name, &recovery[0]).await?;
+    assert!(spend().await?.is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_factor_removed_mid_sign_in_ends_the_challenge() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, secret, _) = enrolled_person(&state).await?;
+    let raw = challenge_for(&state, &org, &ann).await?;
+    let core = state.core().await?;
+    mfa::remove(&core, &aether_core::access::visitor::record_id_string(&ann)).await?;
+
+    let answer = post_challenge(&state, "verify", &raw, json!({ "code": code_now(&secret) })).await?;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED, "{}", answer.body);
+    assert_eq!(challenges_left(&state, &ann).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_password_alone_never_makes_a_verified_session() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let ann = person(&state, true).await?;
+    for provider in ["local", "magic_link", "oidc"] {
+        let outcome = sign_in(&state, &ann, Some(&org), provider, None).await?;
+        assert_eq!(need(&outcome), Some("code"), "{provider}");
+    }
+    assert_eq!(sessions_of(&state, &ann).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_recovery_code_works_once() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, _, recovery) = enrolled_person(&state).await?;
+    let code = json!({ "code": recovery[0] });
+    let first = challenge_for(&state, &org, &ann).await?;
+    assert_eq!(post_challenge(&state, "verify", &first, code.clone()).await?.status, StatusCode::OK);
+    let second = challenge_for(&state, &org, &ann).await?;
+    let answer = post_challenge(&state, "verify", &second, code).await?;
+    assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(answer.cookie(SESSION_COOKIE).is_none());
+    Ok(())
+}
+
+// --- Trusted devices and grace days ----------------------------------------------------------------------------------
+
+use aether_core::access::{trusted_devices, visitor::record_id_string};
+
+const AGENT: &str = "test-browser";
+
+fn browser(raw: &str, agent: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let cookie = format!("{}={raw}", trusted_devices::COOKIE);
+    headers.insert(axum::http::header::COOKIE, cookie.parse().expect("cookie header"));
+    headers.insert(axum::http::header::USER_AGENT, agent.parse().expect("agent header"));
+    headers
+}
+
+async fn sign_in_from(state: &AppState, user: &RecordId, org: &str, headers: &HeaderMap) -> Result<SignIn, Box<dyn std::error::Error>> {
+    let core = state.core().await?;
+    Ok(finish_sign_in(state, &core, user.clone(), Some(org.to_string()), "local", None, headers).await?)
+}
+
+async fn run(state: &AppState, query: &str, user: &str) -> TestResult {
+    state.core().await?.query(query).bind(("user", user.to_string())).await?.check()?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_trusted_device_skips_the_code_but_is_not_a_recent_factor() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.policy", json!("required")).await?;
+    set(&state, &org, "auth.mfa.remember_days", json!(30)).await?;
+    let (ann, bob) = (person(&state, true).await?, person(&state, true).await?);
+    let core = state.core().await?;
+    let name = record_id_string(&ann);
+    let raw = trusted_devices::trust(&core, &name, Some(AGENT)).await?;
+    run(&state, "UPDATE trusted_devices SET mfa_at = time::now() - 2d WHERE user = $user;", &name).await?;
+
+    let outcome = sign_in_from(&state, &ann, &org, &browser(&raw, AGENT)).await?;
+    let SignIn::Session(session) = outcome else { panic!("a trusted browser is not asked for a code") };
+    let valid = aether_core::session_cache::session_from_token(&state.cache, &core, &session.raw_token).await?.expect("session");
+    let at = valid.mfa_at_unix.expect("the session counts as having given a factor");
+    let age = aether_core::access::nexus_store::unix_now() as i64 - at;
+    assert!(age > 86_400, "stamped with when the code was given, not now: {age}");
+
+    assert_eq!(need(&sign_in_from(&state, &bob, &org, &browser(&raw, AGENT)).await?), Some("code"), "another person");
+    assert_eq!(need(&sign_in_from(&state, &ann, &org, &browser(&raw, "other")).await?), Some("code"), "another browser");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn trust_ends_with_the_password_the_factor_the_days_and_the_person() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.policy", json!("required")).await?;
+    set(&state, &org, "auth.mfa.remember_days", json!(30)).await?;
+    let ann = person(&state, true).await?;
+    let core = state.core().await?;
+    let name = record_id_string(&ann);
+    for change in [
+        "UPDATE type::record($user) SET hashed_password = 'new';",
+        "UPDATE user_factors SET secret_enc = 'other' WHERE user = $user;",
+        "UPDATE trusted_devices SET mfa_at = time::now() - 31d WHERE user = $user;",
+    ] {
+        let raw = trusted_devices::trust(&core, &name, Some(AGENT)).await?;
+        assert_eq!(need(&sign_in_from(&state, &ann, &org, &browser(&raw, AGENT)).await?), None, "before: {change}");
+        run(&state, change, &name).await?;
+        assert_eq!(need(&sign_in_from(&state, &ann, &org, &browser(&raw, AGENT)).await?), Some("code"), "after: {change}");
+    }
+
+    let raw = trusted_devices::trust(&core, &name, Some(AGENT)).await?;
+    assert_eq!(trusted_devices::count(&core, &name).await?, 4);
+    set(&state, &org, "auth.mfa.remember_days", json!(0)).await?;
+    assert_eq!(need(&sign_in_from(&state, &ann, &org, &browser(&raw, AGENT)).await?), Some("code"), "switched off");
+    set(&state, &org, "auth.mfa.remember_days", json!(30)).await?;
+    trusted_devices::forget(&core, &name).await?;
+    assert_eq!(need(&sign_in_from(&state, &ann, &org, &browser(&raw, AGENT)).await?), Some("code"), "forgotten");
+
+    for bad in [json!(91), json!(-1), json!("30")] {
+        assert!(set(&state, &org, "auth.mfa.remember_days", bad.clone()).await.is_err(), "{bad}");
+        assert!(set(&state, &org, "auth.mfa.grace_days", bad.clone()).await.is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_new_member_within_grace_is_not_refused() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.policy", json!("required")).await?;
+    set(&state, &org, "auth.mfa.grace_days", json!(7)).await?;
+    let raw = member_session(&state, &org, false, false).await?;
+    let user = record_id_string(&identify_with(&state, &raw).await?.session.expect("within grace").user.id);
+    assert_eq!(trusted_devices::grace_days_left(&state, std::slice::from_ref(&org), &user).await?, Some(7));
+
+    let outsider = record_id_string(&person(&state, false).await?);
+    assert_eq!(trusted_devices::grace_days_left(&state, std::slice::from_ref(&org), &outsider).await?, None);
+
+    run(&state, "UPDATE organization_users SET date_created = time::now() - 8d WHERE user_id = $user;", &user).await?;
+    assert!(matches!(identify_with(&state, &raw).await, Err(IdentityError::MfaRequired)), "grace is over");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn verify_with_remember_sets_the_cookie() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.remember_days", json!(14)).await?;
+    let (ann, secret, _) = enrolled_person(&state).await?;
+    let raw = challenge_for(&state, &org, &ann).await?;
+
+    let asked = call(&state, "GET", "/api/auth/mfa/challenge", Some((CHALLENGE_COOKIE, &raw)), None).await?;
+    assert_eq!(asked.body["remember_days"], 14, "{}", asked.body);
+
+    let answer = post_challenge(&state, "verify", &raw, json!({ "code": code_now(&secret), "remember": true })).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let trusted = answer.cookie(trusted_devices::COOKIE).filter(|v| !v.is_empty()).expect("the trust cookie");
+    let header = answer.cookies.iter().find(|c| c.starts_with(trusted_devices::COOKIE)).expect("header");
+    for part in ["HttpOnly", "SameSite=Lax", "Path=/api/auth", "Max-Age=1209600"] {
+        assert!(header.contains(part), "{header}");
+    }
+    let core = state.core().await?;
+    let since = trusted_devices::trusted_since(&core, &record_id_string(&ann), &trusted, None, 14).await?;
+    assert!(since.is_some(), "the cookie's value is the trusted one");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn verify_does_not_trust_when_not_asked_or_not_allowed() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, secret, _) = enrolled_person(&state).await?;
+    let raw = challenge_for(&state, &org, &ann).await?;
+    let answer = post_challenge(&state, "verify", &raw, json!({ "code": code_now(&secret), "remember": true })).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.cookie(trusted_devices::COOKIE), None, "remember_days is 0");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn skip_signs_in_only_within_grace() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.policy", json!("required")).await?;
+    set(&state, &org, "auth.mfa.grace_days", json!(7)).await?;
+    let ann = person(&state, false).await?;
+    let name = record_id_string(&ann);
+    run(&state, &format!("CREATE organization_users SET organization_id = 'organizations:{org}', user_id = $user;"), &name).await?;
+
+    let raw = challenge_for(&state, &org, &ann).await?;
+    let asked = call(&state, "GET", "/api/auth/mfa/challenge", Some((CHALLENGE_COOKIE, &raw)), None).await?;
+    assert_eq!(asked.body["grace_days_left"], 7, "{}", asked.body);
+    let answer = post_challenge(&state, "skip", &raw, json!({})).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert!(answer.cookie(SESSION_COOKIE).is_some_and(|v| !v.is_empty()));
+    assert_eq!(challenges_left(&state, &ann).await?, 0);
+
+    run(&state, "UPDATE organization_users SET date_created = time::now() - 8d WHERE user_id = $user;", &name).await?;
+    let raw = challenge_for(&state, &org, &ann).await?;
+    let refused = post_challenge(&state, "skip", &raw, json!({})).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(challenges_left(&state, &ann).await?, 1, "the challenge is still there to set a factor up");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_person_with_a_factor_cannot_skip() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    set(&state, &org, "auth.mfa.grace_days", json!(7)).await?;
+    let (ann, _, _) = enrolled_person(&state).await?;
+    let raw = challenge_for(&state, &org, &ann).await?;
+    let refused = post_challenge(&state, "skip", &raw, json!({})).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(sessions_of(&state, &ann).await?, 0);
+    Ok(())
+}
+
+// --- Passkeys ---------------------------------------------------------------------------------------------------------
+
+use p256::ecdsa::signature::Signer;
+use p256::pkcs8::EncodePublicKey;
+use sha2::Digest;
+
+const UP: u8 = 0x01;
+const UV: u8 = 0x04;
+const AT: u8 = 0x40;
+
+fn b64(bytes: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes)
+}
+
+/// A software authenticator holding one passkey for `localhost`.
+struct Device {
+    key: p256::ecdsa::SigningKey,
+    id: Vec<u8>,
+}
+
+impl Device {
+    fn new(seed: u8) -> Self {
+        Self { key: p256::ecdsa::SigningKey::from_bytes(&[seed; 32].into()).expect("key"), id: unique(&format!("cred{seed}")).into_bytes() }
+    }
+
+    fn data(&self, flags: u8, counter: u32) -> Vec<u8> {
+        let mut data = sha2::Sha256::digest(b"localhost").to_vec();
+        data.push(flags);
+        data.extend_from_slice(&counter.to_be_bytes());
+        data
+    }
+
+    fn client(kind: &str, challenge: &Value, origin: &str) -> Vec<u8> {
+        json!({ "type": kind, "challenge": challenge, "origin": origin }).to_string().into_bytes()
+    }
+
+    fn create(&self, challenge: &Value) -> Value {
+        let mut data = self.data(UP | UV | AT, 0);
+        data.extend_from_slice(&[0; 16]);
+        data.extend_from_slice(&(self.id.len() as u16).to_be_bytes());
+        data.extend_from_slice(&self.id);
+        json!({
+            "label": "test key",
+            "client_data_json": b64(&Self::client("webauthn.create", challenge, "http://localhost")),
+            "authenticator_data": b64(&data),
+            "public_key": b64(self.key.verifying_key().to_public_key_der().expect("der").as_bytes()),
+            "alg": -7,
+        })
+    }
+
+    fn get_from(&self, challenge: &Value, flags: u8, counter: u32, origin: &str) -> Value {
+        let (client, data) = (Self::client("webauthn.get", challenge, origin), self.data(flags, counter));
+        let mut message = data.clone();
+        message.extend_from_slice(&sha2::Sha256::digest(&client));
+        let signature: p256::ecdsa::Signature = self.key.sign(&message);
+        json!({
+            "credential_id": b64(&self.id),
+            "client_data_json": b64(&client),
+            "authenticator_data": b64(&data),
+            "signature": b64(signature.to_der().as_bytes()),
+        })
+    }
+
+    fn get(&self, challenge: &Value) -> Value {
+        self.get_from(challenge, UP | UV, 0, "http://localhost")
+    }
+}
+
+async fn as_person(state: &AppState, session: &str, path: &str, body: Value) -> Result<Answer, Box<dyn std::error::Error>> {
+    call(state, "POST", &format!("/api/auth/mfa/passkeys{path}"), Some((SESSION_COOKIE, session)), Some(body)).await
+}
+
+/// A member with one passkey and nothing else: their record, a session, the device and the recovery codes.
+async fn passkey_person(state: &AppState, org: &str, seed: u8) -> Result<(RecordId, String, Device, Vec<String>), Box<dyn std::error::Error>> {
+    let session = member_session(state, org, false, false).await?;
+    let user = aether_orm::find_session_by_token(&*state.core().await?, &session).await?.ok_or("session")?.user.id;
+    let device = Device::new(seed);
+    let options = as_person(state, &session, "/options", json!({})).await?;
+    assert_eq!(options.status, StatusCode::OK, "{}", options.body);
+    let added = as_person(state, &session, "", device.create(&options.body["challenge"])).await?;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    let codes = added.body["recovery_codes"].as_array().ok_or("recovery codes")?;
+    Ok((user, session, device, codes.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()))
+}
+
+async fn passkey_challenge(state: &AppState, raw: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let options = post_challenge(state, "passkey/options", raw, json!({})).await?;
+    assert_eq!(options.status, StatusCode::OK, "{}", options.body);
+    Ok(options.body["challenge"].clone())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_passkey_is_the_second_step_and_its_answer_works_once() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, _, device, recovery) = passkey_person(&state, &org, 3).await?;
+    let (_, _, strangers, _) = passkey_person(&state, &org, 4).await?;
+    let SignIn::Challenge { raw_token, need } = sign_in(&state, &ann, Some(&org), "local", None).await? else { panic!("a passkey is a factor") };
+    assert_eq!(need, "code");
+    let asked = call(&state, "GET", "/api/auth/mfa/challenge", Some((CHALLENGE_COOKIE, &raw_token)), None).await?;
+    assert_eq!((&asked.body["passkey"], &asked.body["app"]), (&json!(true), &json!(false)), "{}", asked.body);
+
+    let challenge = passkey_challenge(&state, &raw_token).await?;
+    let refused = post_challenge(&state, "passkey/verify", &raw_token, strangers.get(&challenge)).await?;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "another person's passkey: {}", refused.body);
+    let challenge = passkey_challenge(&state, &raw_token).await?;
+    let refused = post_challenge(&state, "passkey/verify", &raw_token, device.get_from(&challenge, UP, 0, "http://evil.test")).await?;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "another origin: {}", refused.body);
+    let challenge = passkey_challenge(&state, &raw_token).await?;
+    let answer = device.get_from(&challenge, UP, 0, "http://localhost");
+    let passed = post_challenge(&state, "passkey/verify", &raw_token, answer.clone()).await?;
+    assert_eq!(passed.status, StatusCode::OK, "{}", passed.body);
+    assert_session(&state, &passed, &ann).await?;
+
+    let SignIn::Challenge { raw_token, .. } = sign_in(&state, &ann, Some(&org), "local", None).await? else { panic!("challenge") };
+    let replayed = post_challenge(&state, "passkey/verify", &raw_token, answer).await?;
+    assert_eq!(replayed.status, StatusCode::UNPROCESSABLE_ENTITY, "the same answer again: {}", replayed.body);
+
+    let recovered = post_challenge(&state, "verify", &raw_token, json!({ "code": recovery[0] })).await?;
+    assert_eq!(recovered.status, StatusCode::OK, "a recovery code, with no app: {}", recovered.body);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn a_passkey_alone_signs_in_only_when_it_checked_the_person() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, _, device, _) = passkey_person(&state, &org, 5).await?;
+    let sign_in_with = async |answer: Value| call(&state, "POST", "/api/auth/passkey/sign-in", None, Some(answer)).await;
+    let options = async || call(&state, "POST", "/api/auth/passkey/options", None, Some(json!({}))).await;
+
+    let unverified = device.get_from(&options().await?.body["challenge"], UP, 0, "http://localhost");
+    assert_eq!(sign_in_with(unverified).await?.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let passed = sign_in_with(device.get(&options().await?.body["challenge"])).await?;
+    assert_eq!(passed.status, StatusCode::OK, "{}", passed.body);
+    let raw = passed.cookie(SESSION_COOKIE).ok_or("no session cookie")?;
+    let session = aether_orm::find_session_by_token(&*state.core().await?, &raw).await?.ok_or("session")?;
+    assert_eq!(session.user.id, ann);
+    assert!(session.mfa_at_unix.is_some(), "it counts as a factor");
+
+    run(&state, "UPDATE type::record($user) SET is_active = false;", &record_id_string(&ann)).await?;
+    assert_eq!(sign_in_with(device.get(&options().await?.body["challenge"])).await?.status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs AETHER_TEST_DB"]
+async fn passkeys_change_only_after_a_recent_factor_and_the_last_required_one_stays() -> TestResult {
+    let Some((state, org, _dir)) = installation().await? else { return Ok(()) };
+    let (ann, session, device, _) = passkey_person(&state, &org, 6).await?;
+    let id = b64(&device.id);
+    run(&state, "UPDATE sessions SET mfa_at = time::now() - 1h WHERE user = type::record($user);", &record_id_string(&ann)).await?;
+    aether_core::session_cache::invalidate_token(&state.cache, &session);
+    for path in ["/options", "/remove"] {
+        let refused = as_person(&state, &session, path, if path == "/remove" { json!({ "id": id }) } else { json!({}) }).await?;
+        assert_eq!((refused.status, &refused.body["error"]["mfa"]), (StatusCode::FORBIDDEN, &json!("step_up")), "{path}: {}", refused.body);
+    }
+
+    let options = as_person(&state, &session, "/assert-options", json!({})).await?;
+    let stepped = as_person(&state, &session, "/step-up", device.get(&options.body["challenge"])).await?;
+    assert_eq!(stepped.status, StatusCode::OK, "{}", stepped.body);
+    set(&state, &org, "auth.mfa.policy", json!("required")).await?;
+    let kept = as_person(&state, &session, "/remove", json!({ "id": id })).await?;
+    assert_eq!(kept.status, StatusCode::FORBIDDEN, "the last factor: {}", kept.body);
+    set(&state, &org, "auth.mfa.policy", json!("optional")).await?;
+    let removed = as_person(&state, &session, "/remove", json!({ "id": id })).await?;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(need(&sign_in(&state, &ann, Some(&org), "local", None).await?), None, "no factor left");
+    let core = state.core().await?;
+    assert_eq!(mfa::recovery_left(&core, &record_id_string(&ann)).await?, 0);
+    Ok(())
+}
+
+// --- Sign-in through the organization's OpenID Connect provider ---
+
+use aether_auth_bridge::ExternalIdentity;
+use aether_authentication::sso::{self, Refused, Rules};
+
+/// `installation` with the organization registered, as sign-in through a provider needs.
+async fn sso_installation() -> Result<Option<(AppState, String, tempfile::TempDir)>, Box<dyn std::error::Error>> {
+    let Some((state, org, dir)) = installation().await? else { return Ok(None) };
+    state
+        .core()
+        .await?
+        .query("CREATE type::record('organizations', $org) SET name = $org, db_name = $org;")
+        .bind(("org", org.clone()))
+        .await?
+        .check()?;
+    Ok(Some((state, org, dir)))
+}
+
+fn claimed(sub: &str, email: &str, verified: bool, groups: &[&str]) -> ExternalIdentity {
+    ExternalIdentity {
+        provider: "oidc:https://id.test".into(),
+        provider_user_id: sub.into(),
+        email: Some(email.into()),
+        display_name: Some("Ann".into()),
+        access_token: None,
+        refresh_token: None,
+        raw_claims: Some(json!({ "email_verified": verified, "groups": groups })),
+    }
+}
+
+async fn roles_in(state: &AppState, org: &str, user: &RecordId) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let db = state.org(org).await?;
+    Ok(aether_core::roles::roles_of(&db, &aether_core::access::visitor::record_id_string(user)).await?)
+}
+
+/// An account with this address, a member of `org` when asked.
+async fn with_email(state: &AppState, org: Option<&str>) -> Result<(RecordId, String), Box<dyn std::error::Error>> {
+    let user = person(state, false).await?;
+    let email = format!("{}@x.test", unique("mail"));
+    state.core().await?.query("UPDATE $user SET email = $email;").bind(("user", user.clone())).bind(("email", email.clone())).await?.check()?;
+    if let Some(org) = org {
+        let id = aether_core::access::visitor::record_id_string(&user);
+        aether_core::org_admin::assign_user_by_id(state.databases(), &id, "Ann", org).await?;
+    }
+    Ok((user, email))
+}
+
+#[tokio::test]
+#[ignore]
+async fn groups_give_roles_and_take_them_back() -> TestResult {
+    let Some((state, org, _dir)) = sso_installation().await? else { return Ok(()) };
+    let org_ref = org_ref(&org);
+    let rules = Rules { group_roles: "staff=member, leads=user_manager".into(), ..Rules::default() };
+    let sub = unique("sub");
+    let email = format!("{sub}@x.test");
+
+    let refused = sso::admit(&state, &org_ref, true, &rules, &claimed(&sub, &email, true, &["other"])).await;
+    assert!(matches!(refused, Err(Refused::NoRole)), "{refused:?}");
+    let mut left = state.core().await?.query("SELECT VALUE email FROM users WHERE email = $email;").bind(("email", email.clone())).await?;
+    assert!(left.take::<Vec<String>>(0)?.is_empty(), "a refused person gets no account");
+
+    let user = sso::admit(&state, &org_ref, true, &rules, &claimed(&sub, &email, true, &["leads"])).await.map_err(|e| format!("{e:?}"))?;
+    assert!(roles_in(&state, &org, &user).await?.contains(&"user_manager".to_string()));
+    let again = sso::admit(&state, &org_ref, true, &rules, &claimed(&sub, &email, true, &["staff"])).await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(again, user);
+    assert!(!roles_in(&state, &org, &user).await?.contains(&"user_manager".to_string()));
+
+    // A default role admits anyone the provider vouches for.
+    let open = Rules { default_role: "member".into(), ..Rules::default() };
+    let other = unique("sub");
+    sso::admit(&state, &org_ref, true, &open, &claimed(&other, &format!("{other}@x.test"), false, &[])).await.map_err(|e| format!("{e:?}"))?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn an_existing_account_is_taken_only_by_a_verified_address_of_a_plain_member() -> TestResult {
+    let Some((state, org, _dir)) = sso_installation().await? else { return Ok(()) };
+    let here = org_ref(&org);
+    let open = Rules { default_role: "member".into(), ..Rules::default() };
+    let try_it = async |own: bool, email: &str, verified: bool| {
+        sso::admit(&state, &here, own, &open, &claimed(&unique("sub"), email, verified, &[])).await
+    };
+
+    let (member, email) = with_email(&state, Some(&org)).await?;
+    let unverified = try_it(true, &email, false).await;
+    assert!(matches!(unverified, Err(Refused::OtherAccount)), "{unverified:?}");
+    assert_eq!(try_it(true, &email, true).await.map_err(|e| format!("{e:?}"))?, member);
+
+    let (_, stranger) = with_email(&state, None).await?;
+    let outside = try_it(true, &stranger, true).await;
+    assert!(matches!(outside, Err(Refused::OtherAccount)), "not a member: {outside:?}");
+
+    for (what, query) in [
+        ("owner", "UPDATE organizations SET owner_user_id = $id WHERE db_name = $org;"),
+        ("developer", "UPDATE organization_users SET is_developer = true WHERE user_id = $id;"),
+        ("member elsewhere", "LET $o = (CREATE ONLY organizations SET name = $other, db_name = $other); CREATE organization_users SET organization_id = type::string($o.id), user_id = $id, date_created = time::now();"),
+    ] {
+        let (user, email) = with_email(&state, Some(&org)).await?;
+        state.core().await?.query(query)
+            .bind(("id", aether_core::access::visitor::record_id_string(&user)))
+            .bind(("org", org.clone()))
+            .bind(("other", unique("elsewhere")))
+            .await?
+            .check()?;
+        let taken = try_it(true, &email, true).await;
+        assert!(matches!(taken, Err(Refused::OtherAccount)), "{what}: {taken:?}");
+    }
+
+    let (gone, email) = with_email(&state, Some(&org)).await?;
+    state.core().await?.query("UPDATE organization_users SET deleted_at = time::now() WHERE user_id = $id;")
+        .bind(("id", aether_core::access::visitor::record_id_string(&gone)))
+        .await?
+        .check()?;
+    let removed = try_it(true, &email, true).await;
+    assert!(matches!(removed, Err(Refused::Removed)), "{removed:?}");
+    Ok(())
+}
+
+/// A provider that signs `claims` with the nonce it is given, on this machine.
+async fn pretend_provider() -> Result<(String, std::sync::Arc<std::sync::Mutex<Value>>), Box<dyn std::error::Error>> {
+    use axum::{Json, routing::{get, post}};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use p256::pkcs8::EncodePrivateKey;
+
+    let secret = p256::SecretKey::from_slice(&[7; 32])?;
+    let pem = secret.to_pkcs8_pem(Default::default())?;
+    let point = p256::ecdsa::SigningKey::from(&secret).verifying_key().to_encoded_point(false);
+    let part = |bytes: Option<&p256::FieldBytes>| URL_SAFE_NO_PAD.encode(bytes.expect("coordinate"));
+    let jwks = json!({ "keys": [{ "kty": "EC", "crv": "P-256", "kid": "one", "x": part(point.x()), "y": part(point.y()) }] });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let issuer = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+    let discovery = json!({ "issuer": issuer, "authorization_endpoint": format!("{issuer}/auth"), "token_endpoint": format!("{issuer}/token"), "jwks_uri": format!("{issuer}/keys") });
+    let claims = std::sync::Arc::new(std::sync::Mutex::new(Value::Null));
+    let next = claims.clone();
+    let router = Router::new()
+        .route("/.well-known/openid-configuration", get(move || async move { Json(discovery) }))
+        .route("/keys", get(move || async move { Json(jwks) }))
+        .route("/token", post(move || async move {
+            let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::ES256);
+            header.kid = Some("one".into());
+            let key = jsonwebtoken::EncodingKey::from_ec_pem(pem.as_bytes()).expect("key");
+            let claims = next.lock().expect("lock").clone();
+            Json(json!({ "id_token": jsonwebtoken::encode(&header, &claims, &key).expect("token") }))
+        }));
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    Ok((issuer, claims))
+}
+
+#[tokio::test]
+#[ignore]
+async fn the_whole_provider_round_trip_ends_in_a_session() -> TestResult {
+    let Some((state, org, _dir)) = sso_installation().await? else { return Ok(()) };
+    let core = state.core().await?;
+    core.query("UPSERT gl_settings_items:auth_enabled_methods SET label = 'methods', s_key = 'auth.enabled_methods', s_value = ['local'], is_secret = false;").await?.check()?;
+    aether_core::application::bridge_settings::ensure_bridge_settings(&core, "oidc").await?;
+    let (issuer, claims) = pretend_provider().await?;
+    for (field, value) in [("issuer", issuer.as_str()), ("client_id", "app"), ("client_secret", "s3cret"), ("default_role", "member")] {
+        set(&state, &org, &format!("bridge.oidc.{field}"), json!(value)).await?;
+    }
+    set(&state, &org, "auth.enabled_methods", json!(["local", "oidc"])).await?;
+
+    let get = |path: String, cookie: Option<String>| {
+        let mut request = Request::builder().uri(path).header(header::HOST, "localhost");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        app(&state).oneshot(request.body(Body::empty()).expect("request"))
+    };
+    let methods = get("/api/auth/methods".into(), None).await?;
+    let methods: Value = serde_json::from_slice(&axum::body::to_bytes(methods.into_body(), 1 << 20).await?)?;
+    assert!(methods["enabled_methods"].as_array().is_some_and(|all| all.contains(&json!("oidc"))), "{methods}");
+
+    let start = get("/api/auth/oauth/oidc/start".into(), None).await?;
+    assert_eq!(start.status(), StatusCode::TEMPORARY_REDIRECT);
+    let cookie = start.headers()[header::SET_COOKIE].to_str()?.split(';').next().unwrap_or_default().to_string();
+    let to = url::Url::parse(start.headers()[header::LOCATION].to_str()?)?;
+    let query: std::collections::HashMap<_, _> = to.query_pairs().into_owned().collect();
+    let sub = unique("sub");
+    let exp = unix_now() + 300;
+    *claims.lock().expect("lock") = json!({ "iss": issuer, "aud": "app", "sub": sub, "exp": exp, "nonce": query["nonce"], "email": format!("{sub}@x.test"), "name": "Ann" });
+
+    let back = get(format!("/api/auth/oauth/oidc/callback?code=c&state={}", query["state"]), Some(cookie.clone())).await?;
+    let cookies: Vec<_> = back.headers().get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()).collect();
+    assert_eq!(back.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()), Some("/web/"), "{}", back.status());
+    assert!(cookies.iter().any(|c| c.starts_with(&format!("{SESSION_COOKIE}="))), "{cookies:?}");
+
+    // Without the browser's cookie the same answer is nobody's.
+    let forged = get(format!("/api/auth/oauth/oidc/callback?code=c&state={}", query["state"]), None).await?;
+    assert_eq!(forged.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+// --- SCIM provisioning ---
+
+async fn scim(state: &AppState, org: &str, method: &str, path: &str, token: &str, body: Option<Value>) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let request = Request::builder()
+        .method(method)
+        .uri(format!("/api/auth/scim/{org}/v2{path}"))
+        .header(header::HOST, "localhost")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let request = match body {
+        Some(body) => request.header(header::CONTENT_TYPE, "application/scim+json").body(Body::from(body.to_string()))?,
+        None => request.body(Body::empty())?,
+    };
+    // Behind the CSRF check, as the server has it.
+    let guarded = app(state).layer(axum::middleware::from_fn_with_state(state.clone(), aether_authentication::csrf::csrf_protect));
+    let response = guarded.oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+}
+
+#[tokio::test]
+#[ignore]
+async fn the_provider_creates_disables_and_removes_members() -> TestResult {
+    let Some((state, org, _dir)) = sso_installation().await? else { return Ok(()) };
+    let core = state.core().await?;
+    aether_core::application::bridge_settings::ensure_bridge_settings(&core, "oidc").await?;
+    let token = "scim-token-0123456789-0123456789-abcdef";
+    set(&state, &org, "bridge.oidc.scim_token", json!(token)).await?;
+    set(&state, &org, "bridge.oidc.default_role", json!("user_manager")).await?;
+    let (owner, _) = with_email(&state, Some(&org)).await?;
+    core.query("UPDATE organizations SET owner_user_id = $id WHERE db_name = $org;")
+        .bind(("id", aether_core::access::visitor::record_id_string(&owner)))
+        .bind(("org", org.clone()))
+        .await?
+        .check()?;
+
+    for wrong in ["", "scim-token-0123456789-0123456789-abcdeg", "short"] {
+        let (status, _) = scim(&state, &org, "GET", "/Users", wrong, None).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{wrong:?}");
+    }
+    let (status, _) = scim(&state, "elsewhere", "GET", "/Users", token, None).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let email = format!("{}@x.test", unique("new"));
+    let new = json!({ "userName": email, "displayName": "New Person", "active": true });
+    let (status, made) = scim(&state, &org, "POST", "/Users", token, Some(new.clone())).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let id = made["id"].as_str().ok_or("no id")?.to_string();
+    let user = RecordId::new("users", id.clone());
+    assert!(roles_in(&state, &org, &user).await?.contains(&"user_manager".to_string()));
+    let (status, _) = scim(&state, &org, "POST", "/Users", token, Some(new)).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let filter = format!("/Users?filter=userName%20eq%20%22{}%22", email.replace('@', "%40"));
+    let (_, found) = scim(&state, &org, "GET", &filter, token, None).await?;
+    assert_eq!(found["totalResults"], 1, "{found}");
+
+    // Their first sign-in claims the account even when the provider does not call the address verified.
+    let signed = sso::admit(&state, &org_ref(&org), true, &Rules::default(), &claimed(&unique("sub"), &email, false, &[])).await.map_err(|e| format!("{e:?}"))?;
+    assert_eq!(signed, user);
+    aether_orm::create_session(&core, user.clone(), "oidc", None, 1, false).await?;
+    assert_eq!(sessions_of(&state, &user).await?, 1);
+
+    let disable = json!({ "Operations": [{ "op": "Replace", "path": "active", "value": "False" }] });
+    let (status, now) = scim(&state, &org, "PATCH", &format!("/Users/{id}"), token, Some(disable)).await?;
+    assert_eq!((status, &now["active"]), (StatusCode::OK, &json!(false)), "{now}");
+    let mut live = core.query("SELECT VALUE revoked_at = NONE FROM sessions WHERE user = $user;").bind(("user", user.clone())).await?.check()?;
+    assert_eq!(live.take::<Vec<bool>>(0)?, [false], "disabling ends sessions");
+
+    let (status, _) = scim(&state, &org, "DELETE", &format!("/Users/{id}"), token, None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = scim(&state, &org, "GET", &format!("/Users/{id}"), token, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let owner_id = aether_core::access::visitor::record_id_string(&owner);
+    let owner_path = format!("/Users/{}", owner_id.trim_start_matches("users:"));
+    for (method, body) in [("DELETE", None), ("PATCH", Some(json!({ "active": false })))] {
+        let (status, answer) = scim(&state, &org, method, &owner_path, token, body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {answer}");
+    }
     Ok(())
 }

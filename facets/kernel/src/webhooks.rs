@@ -125,6 +125,108 @@ pub enum WebhookError {
     Database(#[from] surrealdb::Error),
 }
 
+/// What is wrong with a subscription's conditions, if anything.
+pub fn conditions_problem(conditions: &Option<Value>) -> Option<&'static str> {
+    match conditions {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(map)) if map.len() <= 20 && map.values().all(|v| !v.is_object() && !v.is_array()) => None,
+        _ => Some("`conditions` is an object of field = value, up to 20, with plain values"),
+    }
+}
+
+/// What to make a subscription from. The caller has already checked who may subscribe to `events`.
+pub struct NewSubscription<'a> {
+    pub name: &'a str,
+    pub url: &'a str,
+    /// Full event names (`<plugin>.<event>`).
+    pub events: &'a [String],
+    pub conditions: Option<&'a Value>,
+    pub created_by: &'a str,
+    /// The plugin that made it with `webhooks::subscribe`; `None` for an administrator.
+    pub plugin: Option<&'a str>,
+}
+
+/// Make a subscription. Returns its id and its signing secret, which is stored encrypted and
+/// cannot be shown again.
+pub async fn create_subscription(
+    db: &Surreal<Client>,
+    secrets: &crate::secrets::SecretBox,
+    allow_http: bool,
+    new: NewSubscription<'_>,
+) -> Result<(String, String), WebhookError> {
+    let invalid = |message: &str| Err(WebhookError::Invalid(message.into()));
+    let name = new.name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return invalid("name the webhook, in at most 80 characters");
+    }
+    if let Some(problem) = url_problem(new.url, allow_http) {
+        return invalid(&problem);
+    }
+    let conditions = new.conditions.cloned();
+    if let Some(problem) = conditions_problem(&conditions) {
+        return invalid(problem);
+    }
+    let mut counted = db.query("SELECT count() AS count FROM webhook_subscriptions GROUP ALL;").await?.check()?;
+    let existing: Vec<Value> = counted.take(0)?;
+    if existing.first().and_then(|r| r.get("count")).and_then(Value::as_u64).unwrap_or(0) >= MAX_SUBSCRIPTIONS as u64 {
+        return invalid(&format!("at most {MAX_SUBSCRIPTIONS} webhooks"));
+    }
+    let secret = generate_secret();
+    let mut events = new.events.to_vec();
+    events.sort();
+    events.dedup();
+    let mut response = db
+        .query(
+            "CREATE webhook_subscriptions SET name = $name, url = $url, events = $events, conditions = $conditions, \
+             secret = $secret, created_by = $user, plugin = $plugin RETURN <string> record::id(id) AS id;",
+        )
+        .bind(("name", name.to_string()))
+        .bind(("url", new.url.to_string()))
+        .bind(("events", events))
+        .bind(("conditions", conditions.filter(|c| !c.is_null())))
+        .bind(("secret", secrets.encrypt(&secret)))
+        .bind(("user", new.created_by.to_string()))
+        .bind(("plugin", new.plugin.map(str::to_string)))
+        .await?
+        .check()?;
+    let rows: Vec<Value> = response.take(0)?;
+    let id = rows
+        .first()
+        .and_then(|r| r.get("id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| WebhookError::Invalid("the webhook was not stored".into()))?;
+    Ok((id.to_string(), secret))
+}
+
+/// A subscription as it may be shown: without its secrets.
+pub fn shown(row: &Value) -> Value {
+    let mut out = row.clone();
+    if let Some(map) = out.as_object_mut() {
+        map.remove("secret");
+        let rotating = map
+            .remove("secret_prev_until")
+            .and_then(|t| t.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()))
+            .is_some_and(|until| until > chrono::Utc::now());
+        map.remove("secret_prev");
+        map.insert("old_secret_still_signs".into(), json!(rotating));
+    }
+    out
+}
+
+/// The newest delivery attempts of a subscription (1 to 200).
+pub async fn delivery_log(db: &Surreal<Client>, subscription: &str, limit: u32) -> Result<Vec<Value>, surrealdb::Error> {
+    let mut response = db
+        .query(
+            "SELECT ulid, event, status, attempts, http_status, error, response_head, duration_ms, replay_of, created_at, last_attempt_at \
+             FROM webhook_deliveries WHERE subscription = $id ORDER BY created_at DESC LIMIT $limit;",
+        )
+        .bind(("id", subscription.to_string()))
+        .bind(("limit", limit.clamp(1, 200)))
+        .await?
+        .check()?;
+    response.take(0)
+}
+
 pub async fn setting(db: &crate::databases::Db, core: Option<&crate::databases::Db>, key: &str) -> Option<Value> {
     crate::kernel::host::settings_read::effective_in(db, core, &[key]).await.remove(key)
 }

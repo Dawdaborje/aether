@@ -5,6 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import MfaSetupSteps from '$lib/auth/MfaSetupSteps.svelte';
@@ -13,12 +14,14 @@
 		challengeState,
 		confirmChallenge,
 		enrollChallenge,
+		refusal,
+		skipChallenge,
 		verifyChallenge,
 		type ChallengeState
 	} from '$lib/auth/challenge';
-	import { errorMessage } from '$lib/auth/mfa';
 	import { gotoLanding, gotoPluginPage, nextSlug } from '$lib/auth/landing';
 	import { announceSessionChanged } from '$lib/auth/session.svelte';
+	import { PASSKEY_CANCELLED, passkeysSupported, usePasskey } from '$lib/auth/passkey';
 
 	const EXPIRED = 'Your sign-in expired, sign in again.';
 	const client = useQueryClient();
@@ -26,6 +29,7 @@
 	let challenge = $state<ChallengeState | null>(null);
 	let code = $state('');
 	let recoveryMode = $state(false);
+	let remember = $state(false);
 	let setup = $state<{ secret: string; uri: string } | null>(null);
 	let recovery = $state<string[] | null>(null);
 	/** The challenge ended while the recovery codes were being shown: they lead back to the login page. */
@@ -39,9 +43,9 @@
 		return slug === null ? null : `/${slug}`;
 	}
 
-	function signInAgain(): Promise<void> {
+	function signInAgain(reason: '1' | 'attempts' = '1'): Promise<void> {
 		const next = nextPath();
-		const url = `${resolve('/login')}?expired=1${next ? `&next=${encodeURIComponent(next)}` : ''}`;
+		const url = `${resolve('/login')}?expired=${reason}${next ? `&next=${encodeURIComponent(next)}` : ''}`;
 		// The path comes from resolve(); only a fixed query string and the validated next are appended.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		return goto(url, { replaceState: true });
@@ -82,33 +86,53 @@
 			await done(answer.body);
 			return;
 		}
-		if (answer.status === 401) {
-			// The factor was set up but the challenge was lost: its recovery codes are shown nowhere else.
-			if (Array.isArray(answer.body?.recovery_codes)) {
-				setup = null;
-				recovery = answer.body.recovery_codes;
-				expired = true;
-				failed = EXPIRED;
-				return;
-			}
-			await signInAgain();
-			return;
+		const refused = refusal(answer.status, answer.body);
+		if (refused.kind === 'sign-in') await signInAgain(refused.expired);
+		else if (refused.kind === 'message') failed = refused.text;
+		else {
+			setup = null;
+			recovery = refused.codes;
+			expired = true;
+			failed = EXPIRED;
 		}
-		const left = answer.body?.attempts_left;
-		failed =
-			errorMessage(answer.body, 'That did not work.') +
-			(typeof left === 'number' ? ` (${left} ${left === 1 ? 'try' : 'tries'} left)` : '');
 	}
+
+	/** Without an authenticator app the only code is a recovery code. */
+	const askRecovery = $derived(recoveryMode || challenge?.app === false);
+
+	async function passkey() {
+		if (working) return;
+		working = true;
+		failed = '';
+		const answer = await usePasskey(
+			'/api/auth/mfa/challenge/passkey/options',
+			'/api/auth/mfa/challenge/passkey/verify',
+			remember ? { remember } : {}
+		).catch(() => undefined);
+		working = false;
+		if (answer === null) failed = PASSKEY_CANCELLED;
+		else if (answer === undefined) failed = 'The server could not be reached. Try again.';
+		else if (answer.ok) await finish();
+		else {
+			const refused = refusal(answer.status, answer.body);
+			if (refused.kind === 'sign-in') await signInAgain(refused.expired);
+			else if (refused.kind === 'message') failed = refused.text;
+		}
+	}
+
+	/** The code box takes focus when it appears, on open and after switching to a recovery code. */
+	const focus = (node: HTMLElement) => node.focus();
 
 	function submitCode(event: Event) {
 		event.preventDefault();
-		void step(() => verifyChallenge(code.trim()), finish);
+		void step(() => verifyChallenge(code.trim(), remember), finish);
 	}
 	const start = () =>
 		step(
 			() => enrollChallenge(),
 			(body) => (setup = body)
 		);
+	const skip = () => step(() => skipChallenge(), finish);
 	const confirm = () =>
 		step(
 			() => confirmChallenge(code.trim()),
@@ -125,10 +149,24 @@
 		<p class="mt-2 text-sm text-muted-foreground" aria-busy="true">Checking your sign-in…</p>
 	{:else if challenge.need === 'code'}
 		<form class="mt-6 space-y-4" onsubmit={submitCode}>
-			{#if recoveryMode}
+			{#if challenge.passkey && passkeysSupported()}
+				<Button type="button" class="w-full" onclick={passkey} disabled={working}>
+					Use your passkey
+				</Button>
+			{/if}
+			{#if askRecovery}
 				<div class="space-y-2">
 					<Label for="mfa-code">Recovery code</Label>
-					<Input id="mfa-code" autocomplete="off" spellcheck="false" bind:value={code} required />
+					<Input
+						id="mfa-code"
+						autocomplete="off"
+						spellcheck="false"
+						aria-invalid={failed ? true : undefined}
+						aria-describedby="mfa-error"
+						{@attach focus}
+						bind:value={code}
+						required
+					/>
 				</div>
 			{:else}
 				<div class="space-y-2">
@@ -139,22 +177,36 @@
 						autocomplete="one-time-code"
 						maxlength={6}
 						placeholder="123456"
+						aria-invalid={failed ? true : undefined}
+						aria-describedby="mfa-error"
+						{@attach focus}
 						bind:value={code}
 						required
 					/>
 				</div>
 			{/if}
+			{#if challenge.remember_days}
+				<div class="flex items-center gap-2">
+					<Checkbox id="mfa-remember" bind:checked={remember} />
+					<Label for="mfa-remember">
+						Don't ask on this browser for {challenge.remember_days}
+						{challenge.remember_days === 1 ? 'day' : 'days'}
+					</Label>
+				</div>
+			{/if}
 			<Button type="submit" class="w-full" disabled={working || !code.trim()}>Continue</Button>
-			<button
-				type="button"
-				class="text-sm underline"
-				onclick={() => {
-					recoveryMode = !recoveryMode;
-					code = '';
-				}}
-			>
-				{recoveryMode ? 'Use a code from the app' : 'Use a recovery code'}
-			</button>
+			{#if challenge.app !== false}
+				<button
+					type="button"
+					class="text-sm underline"
+					onclick={() => {
+						recoveryMode = !recoveryMode;
+						code = '';
+					}}
+				>
+					{recoveryMode ? 'Use a code from the app' : 'Use a recovery code'}
+				</button>
+			{/if}
 		</form>
 	{:else}
 		<div class="mt-6 space-y-3">
@@ -164,12 +216,19 @@
 					continue.
 				</p>
 				<Button onclick={start} disabled={working}>Set up</Button>
+				{#if challenge.grace_days_left}
+					<Button variant="ghost" onclick={skip} disabled={working}>
+						Set up later ({challenge.grace_days_left}
+						{challenge.grace_days_left === 1 ? 'day' : 'days'} left)
+					</Button>
+				{/if}
 			{:else}
 				<MfaSetupSteps
 					{setup}
 					{recovery}
 					bind:code
 					{working}
+					errorId={failed ? 'mfa-error' : undefined}
 					confirmLabel="Turn on and sign in"
 					onconfirm={confirm}
 					onsaved={finish}
@@ -177,5 +236,7 @@
 			{/if}
 		</div>
 	{/if}
-	<p class="mt-4 text-sm text-destructive" role="alert" aria-live="assertive">{failed}</p>
+	<p id="mfa-error" class="mt-4 text-sm text-destructive" role="alert" aria-live="assertive">
+		{failed}
+	</p>
 </div>

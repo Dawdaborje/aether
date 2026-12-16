@@ -1,10 +1,11 @@
 [package]
 name = "aether_web"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 
 [dependencies]
 axum.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
+include_dir = "0.7.4"
 tower-http = { version = "0.7.0", features = ["full"] }

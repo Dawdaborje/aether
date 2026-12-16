@@ -1,0 +1,45 @@
+{
+  "groups": [
+    {
+      "id": "mail",
+      "label": "Inbound mail",
+      "color": "slate",
+      "icon": "mail",
+      "icon_type": "lucide",
+      "items": [
+        {
+          "id": "mail_inbox_type",
+          "label": "Mailbox to read",
+          "s_key": "mail.inbox.type",
+          "s_value": "",
+          "description": "imap or jmap to have the server read a mailbox of yours, such as support@. Empty: it reads none.",
+          "long_description": "Set for each organization; a global value is ignored. The server's address comes from the Mailbox (IMAP) or Mailbox (JMAP) bridge settings. New mail in the inbox is looked for every minute. Nothing in the mailbox is changed, and mail already there when it is first read is left alone."
+        },
+        {
+          "id": "mail_inbox_username",
+          "label": "Mailbox login",
+          "s_key": "mail.inbox.username",
+          "s_value": "",
+          "description": "The username of the mailbox the server reads.",
+          "long_description": "Set for each organization; a global value is ignored."
+        },
+        {
+          "id": "mail_inbox_password",
+          "label": "Mailbox password",
+          "s_key": "mail.inbox.password",
+          "s_value": "",
+          "description": "Stored encrypted; it is never shown again. Use an app password where the mail server offers one.",
+          "secret": true
+        },
+        {
+          "id": "mail_inbox_auth_server",
+          "label": "Mail server's verification name",
+          "s_key": "mail.inbox.auth_server",
+          "s_value": "",
+          "description": "The name your mail server writes at the start of its Authentication-Results header, such as mx.example.com.",
+          "long_description": "Only headers with this name are believed for SPF and DKIM, because a sender can write any header. Empty: both count as `none`, so aliases that require them send mail to the unmatched queue."
+        }
+      ]
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { titleCrumb } from '$lib/components/layout/pageTrail.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button';
@@ -47,6 +48,8 @@
 			working = false;
 		}
 	}
+
+	titleCrumb('Connect app');
 </script>
 
 <div class="mx-auto flex max-w-md flex-col gap-4 p-6">

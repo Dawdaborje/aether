@@ -54,8 +54,13 @@ Numbers are Lua numbers; a whole number goes back to the kernel as an integer.
 | `fs.read(path)`, `fs.read_base64(path)`, `fs.write(path, text)`, `fs.write_base64(path, data)`, `fs.list([dir])`, `fs.stat(path)`, `fs.rename(from, to[, overwrite])`, `fs.delete(path)` | `fs::*`: the plugin's own folder on disk |
 | `bridge.call(bridge, action[, params])` (also `bridge.invoke`) | `bridge::call` (the bridge must be in `bridges`) |
 | `events.subscribe(event, function)`, `events.unsubscribe(event)`, `events.emit(table)` | `events::*` |
+| `webhooks.subscribe(table)`, `webhooks.unsubscribe(id)`, `webhooks.list()`, `webhooks.deliveries(id[, limit])` | `webhooks::*` |
 | `realtime.publish({topic, event, payload, except_user})`, `realtime.drop({topic, user})`, `realtime.presence({topic})` | `realtime::*` ([Realtime](../architecture/realtime.md)) |
 | `communication.send(table)` | `communication::send` |
+| `mail.thread(table)`, `mail.reply(table)`, `mail.unmatched(table)`, `mail.routes(table)`, `mail.assign(table)` | `mail::*` ([Inbound mail](../architecture/inbound_mail.md)) |
+| `imports.start(table)`, `imports.status`, `imports.result`, `imports.undo`, `imports.templates`, `imports.guess`; `exports.run(table)`, `exports.status(table)` | `import::*`, `export::*` ([Import and export](../architecture/import_export.md)) |
+| `history.list(table)`, `history.diff`, `history.restore`, `history.undo`, `history.redact` | `history::*` ([History](../architecture/history.md)) |
+| `auth.require_recent_mfa([max_age_secs])` | `auth::require_recent_mfa`: refuses unless the person gave their second factor just now |
 | `scheduler.enqueue(function[, payload[, options]])`, `scheduler.job(id)`, `scheduler.cancel_job(id)`, `scheduler.register(table)`, `scheduler.cancel(name)` | `scheduler::*` |
 | `plugins.call(plugin, function[, input])` (also `plugins.invoke`) | `plugins::call` (the plugin must be in `dependencies`) |
 | `notify.send(table)` | `notify::send` |

@@ -39,6 +39,7 @@
 		scoped.plugin = plugin;
 		scoped.model = '';
 		scoped.params = mapParams(params, parent?.params ?? {});
+		scoped.record = parent?.record ?? '';
 		scoped.tick = parent?.tick ?? 0;
 	});
 </script>

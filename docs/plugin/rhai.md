@@ -46,7 +46,12 @@ fn add_note(input) {
 | `fs::read(path)`, `fs::read_base64(path)`, `fs::write(path, text)`, `fs::write_base64(path, data)`, `fs::list([dir])`, `fs::stat(path)`, `fs::rename(from, to[, overwrite])`, `fs::delete(path)` | `fs::*`: the plugin's own folder on disk |
 | `bridge::invoke(bridge, action[, params])` | `bridge::call` (the bridge must be in `bridges`; `call` is reserved in Rhai) |
 | `events::subscribe(event, function)`, `events::unsubscribe(event)` | `events::subscribe/unsubscribe` |
+| `webhooks::subscribe(map)`, `webhooks::unsubscribe(id)`, `webhooks::list()`, `webhooks::deliveries(id[, limit])` | `webhooks::manage`: the plugin's own events only |
 | `communication::send(map)` | `communication::send`: `#{ type: "email" \| "sms", to, … }` |
+| `mail::thread(map)`, `mail::reply(map)`, `mail::unmatched(map)`, `mail::routes(map)`, `mail::assign(map)` | `mail::*` ([Inbound mail](../architecture/inbound_mail.md)) |
+| `imports::start(map)`, `imports::status`, `imports::result`, `imports::undo`, `imports::templates`, `imports::guess`; `exports::run(map)`, `exports::status(map)` | `import::*`, `export::*` (`import` and `export` are words of the language) |
+| `history::list(map)`, `history::diff`, `history::restore`, `history::undo`, `history::redact` | `history::*` ([History](../architecture/history.md)) |
+| `auth::require_recent_mfa([max_age_secs])` | `auth::step_up`: refuses unless the person gave their second factor just now |
 | `scheduler::enqueue(function[, payload[, options]])`, `scheduler::job(id)`, `scheduler::cancel_job(id)` | `scheduler::enqueue/job/cancel_job` |
 | `scheduler::register(map)`, `scheduler::cancel(name)` | `scheduler::register/cancel` |
 | `plugins::invoke(plugin, function[, input])` | `plugins::call` (the plugin must be in `dependencies`; `call` is reserved in Rhai) |

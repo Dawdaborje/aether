@@ -404,7 +404,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn the_real_program_reads_a_pdf_an_image_and_a_word_file() {
-        let dir = PathBuf::from(std::env::var("LITEPARSE_SAMPLES").expect("LITEPARSE_SAMPLES"));
+        let Ok(dir) = std::env::var("LITEPARSE_SAMPLES") else {
+            eprintln!("LITEPARSE_SAMPLES is not set; skipping");
+            return;
+        };
+        let dir = PathBuf::from(dir);
         let bridge = LiteParse::new(&Values::new()).unwrap();
         let status = bridge.call("status", &json!({})).await.unwrap();
         assert_eq!(status["identity_ok"], true, "{status}");

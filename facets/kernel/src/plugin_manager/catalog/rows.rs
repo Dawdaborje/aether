@@ -44,6 +44,8 @@ pub(super) struct NewPlugin {
     pub(super) roles: Vec<serde_json::Value>,
     /// The manifest's `[[ai_tool]]` entries.
     pub(super) ai_tools: Vec<serde_json::Value>,
+    pub(super) automations: Vec<serde_json::Value>,
+    pub(super) automation_actions: Vec<serde_json::Value>,
     /// The plugin's rendered documentation (`[docs]`), see `plugin_manager::docs`.
     pub(super) docs: Option<serde_json::Value>,
     /// The plugin's rendered manuals and glossary (`manuals/`), see `plugin_manager::manuals`.

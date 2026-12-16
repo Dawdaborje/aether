@@ -60,6 +60,8 @@ export class PageState {
 	/** The model the page is about (`<page model="note">`), when it names one. */
 	model = $state('');
 	params = $state<Record<string, string>>({});
+	/** On a record page, the whole id of the record whose key the address carries. */
+	record = $state('');
 	/**
 	 * The query-string values the page declared (`<page query="thread">`), from `?thread=…`. Others are ignored,
 	 * so an unrelated `?utm=…` never reaches a plugin function.
@@ -107,6 +109,7 @@ export class PageState {
 	 * still checks the person may call it, exactly as for a call made any other way.
 	 */
 	async call(fn: string, payload: Record<string, unknown> = {}): Promise<CallResult> {
+		if (this.record) payload = wholeIds(payload, this.record);
 		const dot = fn.indexOf('.');
 		if (dot > 0) return callPlugin(fn.slice(0, dot), fn.slice(dot + 1), payload);
 		return callPlugin(this.plugin, fn, payload);
@@ -139,11 +142,15 @@ export function getFormState(): FormState | undefined {
 	return getContext<FormState | undefined>(FORM);
 }
 
-/** `POST /api/plugins/<plugin>/<function>`. Never throws: a failure is in the result. */
+/**
+ * `POST /api/plugins/<plugin>/<function>`. Never throws: a failure is in the result. `quiet` is for
+ * calls nobody asked for (a count in the menu): their failures raise no page error.
+ */
 export async function callPlugin(
 	plugin: string,
 	fn: string,
-	payload: Record<string, unknown> = {}
+	payload: Record<string, unknown> = {},
+	{ quiet = false } = {}
 ): Promise<CallResult> {
 	if (!plugin)
 		return {
@@ -179,11 +186,11 @@ export async function callPlugin(
 			data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string'
 				? data.detail
 				: undefined;
-		pageError.current = { kind, status: res.status, message, plugin, fn, detail };
+		if (!quiet) pageError.current = { kind, status: res.status, message, plugin, fn, detail };
 		return { ok: false, status: res.status, data, error: message, kind };
 	} catch {
 		const message = 'The server could not be reached.';
-		pageError.current = { kind: 'network', status: 0, message, plugin, fn };
+		if (!quiet) pageError.current = { kind: 'network', status: 0, message, plugin, fn };
 		return { ok: false, status: 0, data: null, error: message, kind: 'network' };
 	}
 }
@@ -215,11 +222,28 @@ export function totalOf(data: unknown): number | undefined {
 	return undefined;
 }
 
-/** `notes_note:abc` is the record `abc` of its table; routes and functions take the key. */
+/** `notes_note:abc` is the record `abc` of its table; routes take the key. */
 export function keyOf(id: unknown): string {
 	const text = String(id ?? '');
 	const colon = text.indexOf(':');
 	return colon >= 0 ? text.slice(colon + 1) : text;
+}
+
+/** What a function is given for a row: the whole id of a record, or the key of a made-up row id. */
+export function argOf(id: unknown): string {
+	const text = String(id ?? '');
+	return /^mdl_[a-z0-9]+:[a-z0-9]+$/.test(text) ? text : keyOf(text);
+}
+
+/** `payload` with the record's key, wherever the route put it, replaced by its whole id. */
+export function wholeIds(
+	payload: Record<string, unknown>,
+	record: string
+): Record<string, unknown> {
+	const key = keyOf(record);
+	return Object.fromEntries(
+		Object.entries(payload).map(([name, value]) => [name, value === key ? record : value])
+	);
 }
 
 /** Fill `{field}` placeholders of a route from a row (`/notes/{id}`); `id` becomes the key. */

@@ -44,14 +44,16 @@ export async function gotoLanding(
 /**
  * Validate a `?next=` value so login can only send people to a path inside
  * this app: it must be an absolute path, and not a protocol-relative URL
- * (`//host`) or contain a backslash. Returns the slug for the page route, or
- * null when `next` is absent or unsafe.
+ * (`//host`) or contain a backslash or a control character. Returns the slug for
+ * the page route, with its query string, or null when `next` is absent or unsafe.
  */
 export function nextSlug(next: string | null): string | null {
-	if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) {
+	// eslint-disable-next-line no-control-regex -- browsers drop tabs and newlines from URLs
+	if (!next || !next.startsWith('/') || next.startsWith('//') || /[\\\x00-\x1f]/.test(next)) {
 		return null;
 	}
-	return next.slice(1).replace(/\/+$/, '');
+	const [path, ...query] = next.slice(1).split('?');
+	return [path.replace(/\/+$/, ''), ...query].join('?');
 }
 
 import { goto } from '$app/navigation';

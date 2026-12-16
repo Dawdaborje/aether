@@ -211,7 +211,11 @@ export function navHref(href: string): string {
 export function isActive(item: NavItem, pathname: string): boolean {
 	if (!item.href || !item.href.startsWith('/')) return false;
 	const target = navHref(item.href);
-	if (pathname === target || pathname.startsWith(`${target}/`)) {
+	// A member's page is addressed outside their organization's pages, but belongs to its Users link.
+	const memberPage =
+		/^\/system-administration\/organizations(\/[^/]+\/members)?$/.test(item.href) &&
+		pathname.startsWith(navHref('/system-administration/users/'));
+	if (memberPage || pathname === target || pathname.startsWith(`${target}/`)) {
 		// Prefer the longest matching sibling so a short prefix (Employees) does not stay
 		// current when a longer menu path is the real page (only when both are in `children`).
 		return true;

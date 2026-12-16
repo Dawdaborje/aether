@@ -98,14 +98,8 @@ class CompanyStore {
 					(body as { error?: string }).error ?? `Could not switch company (${res.status})`
 				);
 			}
-			const body = (await res.json()) as Overview;
-			queryClient.setQueryData(['company'], body);
-			this.available = Boolean(body.available);
-			this.current = body.current ?? null;
-			this.companies = Array.isArray(body.companies) ? body.companies : [];
-			// Records and lists depend on the working company.
-			void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'company' });
-			this.modalOpen = false;
+			// Pages and widgets hold the old company's rows in their own state: only a fresh load drops them all.
+			window.location.reload();
 			return true;
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : 'Could not switch company';

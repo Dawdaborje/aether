@@ -9,6 +9,11 @@
       "description": "Aggregate one granted model: dimensions, measures, filters, and optional empty-group fill. Read only."
     },
     {
+      "code": "save",
+      "name": "Saved reports",
+      "description": "Keep, list and delete the organization's saved reports for this plugin. Running one needs report::query."
+    },
+    {
       "code": "export",
       "name": "Export",
       "description": "Turn report rows the plugin already has into an Excel or PDF table. Does not read the database."

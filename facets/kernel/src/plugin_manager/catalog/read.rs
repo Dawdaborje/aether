@@ -551,6 +551,34 @@ pub(super) fn bind_theme_shell_defs(
     Ok(())
 }
 
+/// Make an organization's automations for `plugin` match the catalog version. Older versions stay,
+/// inactive, so a run can say which definition it ran. An existing on/off switch is kept.
+/// Caller must be on the organization's database.
+pub(super) async fn sync_automations(
+    db: &Surreal<Client>,
+    plugin: &str,
+    definitions: Option<&[serde_json::Value]>,
+) -> Result<(), CatalogError> {
+    db.query(
+        "BEGIN TRANSACTION;
+        UPDATE automation_definitions SET active = false WHERE plugin = $plugin AND creator = NONE;
+        FOR $def IN $definitions {
+            UPSERT type::record('automation_definitions', [$plugin, $def.name, $def.version]) SET
+                plugin = $plugin, name = $def.name, model = $def.model, model_table = $def.model_table,
+                version = $def.version,
+                body = $def.body, active = true;
+            UPSERT type::record('automation_state', [$plugin, $def.name]) SET
+                plugin = $plugin, name = $def.name;
+        };
+        COMMIT TRANSACTION;",
+    )
+    .bind(("plugin", plugin.to_string()))
+    .bind(("definitions", definitions.unwrap_or_default().to_vec()))
+    .await?
+    .check()?;
+    Ok(())
+}
+
 /// Make an organization's recurring tasks for `plugin` match the catalog version's `[[schedule]]`.
 /// Caller must be on the organization's database.
 pub(super) async fn sync_schedules(

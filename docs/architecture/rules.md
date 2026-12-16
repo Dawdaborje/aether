@@ -83,7 +83,9 @@ In a `when`, a string starting with `$` is a variable (`$$` writes a literal `$`
 * `$user` is the caller's account (`users:abc`).
 * `$<plugin>.<name>` (or `$<name>` for the plugin's own) is the answer of that plugin's function
   `rule_var_<name>` for the caller: their employee record, the ids of their team, their companies. The
-  plugin must be a dependency. The answer is worked out once per request and shared by the plugins it calls.
+  plugin must be a dependency. "Own" and "dependency" mean those of the plugin whose rule it is: a plugin that
+  reads a dependency's model is not asked for that model's variables. The answer is worked out once per request
+  and shared by the plugins it calls.
   A `rule_var_*` function runs without rules (it would otherwise need the rules it feeds), so it must only
   read, and only answer about the caller.
 * A variable with no value (the caller is not an employee) makes its comparison match nothing. A list

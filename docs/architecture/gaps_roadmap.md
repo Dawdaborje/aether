@@ -8,7 +8,7 @@ order: 190
 # Closing the framework gaps: roadmap
 
 **Status: index. Five of the fifteen are built or mostly built (History, Audit chain, API and webhooks, Import and
-export, Inbound mail); Customization is partly built; the rest are proposals with no code.** This page is the index of the design proposals below. Each linked page
+export, Inbound mail); Customization and Auth hardening are partly built; the rest are proposals with no code.** This page is the index of the design proposals below. Each linked page
 marks its open choices *Decide*; the last section here collects the cross-cutting ones.
 
 **Decisions:** the proposed answers in every *Decide* table have been accepted as the working choices. Building
@@ -47,17 +47,17 @@ the anchors of the [audit chain](audit_chain.md), and later offline sync. It is 
 |---|---|---|
 | [History](history.md) | point-in-time reads, undo, restore, later offline sync | built (offline sync not) |
 | [Audit chain](audit_chain.md) | tamper-evident audit, `--audit-verify` | built (the key in a KMS not) |
-| [API and webhooks](api_and_webhooks.md) | API tokens, record REST + OpenAPI, outbound and inbound webhooks | built (`webhooks::*` commands and a per-token IP allow-list not) |
-| [Import and export](import_export.md) | CSV/XLSX importer with dry run, exports (built) | built (`aether import` CLI, locale export not) |
-| [Inbound mail](inbound_mail.md) | email into records | mostly built (`mail::routes`, `mail::assign` and a personal-mailbox bridge not) |
-| [Auth hardening](auth_hardening.md) | TOTP, passkeys, SAML, per-organization sign-in policy | partly built (TOTP, recovery codes, second factor at every sign-in; passkeys, `required_for_roles`, trusted devices, step-up for other sensitive actions, SAML, SCIM not) |
+| [API and webhooks](api_and_webhooks.md) | API tokens, record REST + OpenAPI, outbound and inbound webhooks | built |
+| [Import and export](import_export.md) | CSV/XLSX importer with dry run, exports (built) | built |
+| [Inbound mail](inbound_mail.md) | email into records | built |
+| [Auth hardening](auth_hardening.md) | TOTP, passkeys, OIDC, per-organization sign-in policy | built (TOTP, recovery codes, second factor at every sign-in, `required_for_roles`, step-up, trusted devices, grace days, passkeys, generic OIDC, SCIM users) |
 | [Field encryption](field_encryption.md) | per-field encryption with customer-held keys | proposal, no code |
 | [Sharing](sharing.md) | share a record with a person or a link, with expiry | proposal, no code |
-| [Automation](automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals | proposal, decisions agreed, no code |
+| [Automation](automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals | core built (triggers, schedules, actions, run log, saving); templates, approvals, repeat not |
 | [Verification](verification.md) | static checks, previews, upgrade pre-flight | proposal, no code |
 | [Document generation](document_generation.md) | one facet that renders templates to PDF and DOCX (Typst and Word first, HTML and CSS later) | proposal, no code |
 | [Print](print.md) | print buttons, batches, archiving and organization templates, on top of Document generation | proposal, no code |
-| [Views and reports](views_reports.md) | pivot, graph, gantt, map, tree; saved reports | proposal; `tree` and `pivot` still show as a list, no `gantt`, `graph`, `map` or saved reports |
+| [Views and reports](views_reports.md) | pivot, graph, gantt, map, tree; saved reports | built (attachments on emailed reports not) |
 | [Customization](customization.md) | per-organization fields, layouts and hooks | partly built (theme edits, saved views, overlays) |
 | [Federation](federation.md) | signed, consented exchange between organizations | proposal, no code |
 

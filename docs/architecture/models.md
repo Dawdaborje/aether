@@ -52,7 +52,8 @@ readable name as a `COMMENT`. So:
 (`YYYY-MM-DD`), `datetime` (RFC 3339), `select` (one of `options`, each with its own id so an option
 can be renamed too), `link` (a record id of another model, its `target`: of the same plugin, or of another plugin, see below), `json`,
 `decimal` and `many2many`, described next.
-A field can be `required`, have a `default`, and be indexed (`"index": "plain"` or `"unique"`).
+A field can be `required`, have a `default`, and be indexed (`"index": "plain"`, `"unique"` or `"fulltext"`).
+`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words, ranked; see [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
 The tables are schemafull: the database enforces the types as well.
 
 ### Decimal: exact numbers
@@ -188,6 +189,8 @@ Not checked: `db::increment`. An unset field compares equal to another unset one
 
 ### Importing files
 
+`"export": true` lets people download the records they may read from the model's lists (and with `aether export`).
+
 `"import": {}` lets people import CSV and XLSX files into the model from its lists; `"import": { "function": "import_employee", ... }`
 sends each imported row through a function of the plugin, with its own extra columns, the required fields it fills
 itself and an undo. Without `import` the model has no Import screen. See *Import and export* (`import_export.md`).
@@ -235,6 +238,8 @@ A `link` whose `target` is `plugin.model` points at a model of another plugin:
   needs no lookup, and a model keeps its id for ever, so the link survives renames.
 * **Checked when the plugin is loaded:** the other plugin is in `dependencies`; the catalog has a model of that
   name with that `target_id` (a typo or a stale id is reported with what to do).
+* **The key alone is accepted:** a link value without `table:` (what a page address such as `/orders/{id}` carries)
+  is completed with the linked model's table, in filters and in writes, for links inside a plugin too.
 * **Checked on every write:** the value must be a record id into that model's table, as for a link inside the
   plugin, and the record must exist: the check runs in the same transaction as the write and refuses it
   otherwise (for hierarchy links the parent check already did this). A record deleted later can still leave

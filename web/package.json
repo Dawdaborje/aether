@@ -19,12 +19,10 @@
 	"devDependencies": {
 		"@fontsource-variable/ibm-plex-sans": "5.3.0",
 		"@fontsource-variable/noto-sans": "^5.3.0",
-		"@fontsource-variable/playfair-display": "^5.3.0",
 		"@fontsource/ibm-plex-mono": "5.3.0",
 		"@inlang/paraglide-js": "^2.24.1",
 		"@internationalized/date": "^3.12.3",
 		"@playwright/test": "^1.62.1",
-		"@sveltejs/adapter-node": "^5.5.7",
 		"@sveltejs/adapter-static": "^3.0.10",
 		"@sveltejs/kit": "^2.70.3",
 		"@sveltejs/vite-plugin-svelte": "^7.3.0",
@@ -40,7 +38,6 @@
 		"carbon-icons-svelte": "13.17.0",
 		"clsx": "^2.1.1",
 		"eslint-plugin-svelte": "^3.23.0",
-		"globals": "^17.11.0",
 		"layerchart": "2.0.0-next.48",
 		"mdsvex": "^0.12.8",
 		"playwright": "^1.62.1",
@@ -61,9 +58,9 @@
 		"@carbon/charts-svelte": "1.22.18",
 		"@tanstack/charts": "1.5.0",
 		"@tanstack/svelte-query": "^6.4.7",
+		"@xyflow/svelte": "^2.1.0",
 		"d3-geo": "^3.1.2",
 		"d3-hierarchy": "^3.1.3",
-		"mode-watcher": "^1.1.0",
 		"pdfjs-dist": "6.4.299"
 	}
 }

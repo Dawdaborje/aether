@@ -14,6 +14,7 @@ pub enum MigrateTarget {
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "aether", version, about = "Aether kernel CLI")]
+#[command(group(clap::ArgGroup::new("transfer").args(["import", "export"])))]
 pub struct Args {
     #[arg(short, long)]
     pub verbose: bool,
@@ -289,6 +290,59 @@ pub struct Args {
     #[arg(long, value_name = "PATH", num_args = 1..)]
     /// Give the models in a plugin's `models/*.json` their ids and write them back (e.g. `--sync-models plugins/test/notes`)
     pub sync_models: Option<Vec<PathBuf>>,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires_all = ["org", "username", "model", "file"])]
+    /// Import a CSV or XLSX file into a model, as the member `--username` (`aether import` is the same). Only a dry run
+    /// unless `--run` is given; exits with 1 when a row is refused
+    pub import: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires_all = ["org", "username", "model"])]
+    /// Write a model's records, those the member `--username` may read, to a file (`aether export` is the same)
+    pub export: bool,
+
+    #[arg(long, value_name = "PLUGIN.MODEL", requires = "transfer")]
+    /// With --import or --export: the model, such as `crm.lead`. Its model file must say `import` or `export`
+    pub model: Option<String>,
+
+    #[arg(long, value_name = "PATH", requires = "export")]
+    /// With --export: the file to write (default: `<model>.<format>` here). Its ending picks the format
+    pub out: Option<PathBuf>,
+
+    #[arg(long, value_name = "FORMAT", requires = "export")]
+    /// With --export: `csv` (default), `csv.gz`, `xlsx`, `json` or `auto`
+    pub format: Option<String>,
+
+    #[arg(long, value_name = "A,B", requires = "export")]
+    /// With --export: the fields to write (default: all but lists and many-to-many)
+    pub fields: Option<String>,
+
+    #[arg(long, value_name = "JSON", requires = "export")]
+    /// With --export: a filter as `db::find` takes it, such as `{"status": "won"}`
+    pub filter: Option<String>,
+
+    #[arg(long, value_name = "LOCALE", requires = "export")]
+    /// With --export: write numbers and dates in csv as this locale does (`fr`, `en-US`, ...)
+    pub locale: Option<String>,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires = "export")]
+    /// With --export: add an `id` column
+    pub include_id: bool,
+
+    #[arg(long, value_name = "PATH", requires = "import")]
+    /// With --import: the file to import
+    pub file: Option<PathBuf>,
+
+    #[arg(long, value_name = "PATH", requires = "import")]
+    /// With --import: a JSON file with the column mapping (`columns`, `key`, `defaults`, `notation`, ...); guessed from the headers without it
+    pub mapping: Option<PathBuf>,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires = "import")]
+    /// With --import: write the rows, instead of only saying what would happen
+    pub run: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue, requires = "transfer")]
+    /// With --import: import a file that was already imported. With --export: replace the file
+    pub force: bool,
 
     #[arg(long, value_name = "DB_NAME")]
     /// Organization database that `--install-plugin`, `--upgrade-plugin` and `--activate-theme` act on
