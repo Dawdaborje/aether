@@ -6,12 +6,15 @@
 	let {
 		value,
 		kind,
-		labels = {}
+		labels = {},
+		zoomable = true
 	}: {
 		value: unknown;
 		kind: string;
 		/** Display text for stored option values (`on_leave` → `On leave`). */
 		labels?: Record<string, string>;
+		/** Off inside a clickable card: a button cannot hold another. */
+		zoomable?: boolean;
 	} = $props();
 
 	function format(raw: unknown, fieldKind: string): string {
@@ -47,7 +50,7 @@
 			file={picture}
 			{legacy}
 			alt=""
-			zoomable
+			{zoomable}
 			class="size-8 rounded-full object-cover ring-1 ring-border"
 		/>
 	{:else}

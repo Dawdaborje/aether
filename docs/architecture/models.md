@@ -69,9 +69,8 @@ A list shows its records as a **table** unless the model says more. `view` takes
   title, a badge and a few fields; `gallery` is large pictures with the title beneath.
 - A person's own choice for the model wins over the model's `layout`; it is kept with their preferences, like the Columns
   menu. A page can set its own with `layout="…"` and `layouts="…"` on its `<view type="list">` (see [Pages](../plugin/pages.md)).
-- Cards show the same rows as the table: the search, filters, order, paging and row buttons are the same. Cards have no
-  checkboxes (bulk actions), and grouping sorts the cards without headings: switch to a table for either.
-- A link field on a card shows the linked record's name only when the list also declares it as a column.
+- Cards show the same rows as the table: the search, filters, order, paging, row buttons,
+  checkboxes (bulk actions) and group headings are the same, and a selection carries over between layouts.
 - Layouts are checked when the plugin loads: a `card` field that is not a field, an `image` that is not an `image` or `file`
   field, a `grid` with no `card`, or a `layout` that is not on offer is refused.
 

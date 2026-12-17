@@ -97,11 +97,25 @@ fn walk(node: &mut Value, inherited: Option<&str>, models: &ModelDefs) {
     // A list of a model that draws cards is told how: its default layout, the layouts on offer and the
     // card. A `layout="…"` the page wrote still wins (the web app reads it first).
     if object.get("type").and_then(Value::as_str) == Some("view")
-        && let Some(view) = current
-            .and_then(|name| models.get(name))
-            .and_then(|model| model.get("view"))
+        && let Some(model) = current.and_then(|name| models.get(name))
+        && let Some(view) = model.get("view")
     {
-        for (from, to) in [("layout", "modelLayout"), ("layouts", "modelLayouts"), ("card", "modelCard")] {
+        // A card may show fields the list has no column for: say what those are too.
+        if let Some(card) = view.get("card") {
+            object
+                .entry("modelCardFields".to_string())
+                .or_insert_with(|| card_fields(model, card));
+            if let Some(title) = model.get("title_field") {
+                object
+                    .entry("modelTitleField".to_string())
+                    .or_insert(title.clone());
+            }
+        }
+        for (from, to) in [
+            ("layout", "modelLayout"),
+            ("layouts", "modelLayouts"),
+            ("card", "modelCard"),
+        ] {
             if let Some(value) = view.get(from) {
                 object.entry(to.to_string()).or_insert(value.clone());
             }
@@ -114,6 +128,31 @@ fn walk(node: &mut Value, inherited: Option<&str>, models: &ModelDefs) {
             walk(child, current.as_deref(), models);
         }
     }
+}
+
+/// The fields `card` (and the model's title) names, as hinted column nodes.
+fn card_fields(model: &Value, card: &Value) -> Value {
+    let single = ["title", "subtitle", "image", "badge"]
+        .iter()
+        .filter_map(|key| card.get(*key));
+    let more = card
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let columns = single
+        .chain(more)
+        .chain(model.get("title_field"))
+        .filter_map(Value::as_str)
+        .filter_map(|name| {
+            let mut column = Map::new();
+            column.insert("type".into(), Value::from("column"));
+            column.insert("field".into(), Value::from(name));
+            add_hints(&mut column, field_of(model, name)?);
+            Some(Value::Object(column))
+        })
+        .collect();
+    Value::Array(columns)
 }
 
 fn field_of<'a>(model: &'a Value, name: &str) -> Option<&'a Map<String, Value>> {
@@ -278,8 +317,14 @@ mod tests {
             { "type": "view", "viewType": "form", "model": "invoice", "children": [] } ] });
         annotate_fields(&mut tree, &models);
         assert_eq!(tree["children"][0]["modelHistory"], true);
-        assert!(tree["children"][1].get("modelHistory").is_none(), "switched off");
-        assert!(tree["children"][2].get("modelHistory").is_none(), "no history");
+        assert!(
+            tree["children"][1].get("modelHistory").is_none(),
+            "switched off"
+        );
+        assert!(
+            tree["children"][2].get("modelHistory").is_none(),
+            "no history"
+        );
     }
 
     #[test]
@@ -337,6 +382,8 @@ mod tests {
         assert_eq!(views[0]["modelLayout"], "grid");
         assert_eq!(views[0]["modelLayouts"], json!(["table", "grid"]));
         assert_eq!(views[0]["modelCard"]["title"], "name");
+        assert_eq!(views[0]["modelCardFields"][0]["field"], "name");
+        assert_eq!(views[0]["modelCardFields"][0]["modelType"], "string");
         assert_eq!(views[1]["modelLayout"], "rows");
         assert!(views[2].get("modelLayout").is_none());
     }

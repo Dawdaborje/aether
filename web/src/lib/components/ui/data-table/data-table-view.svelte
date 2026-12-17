@@ -1,9 +1,10 @@
 <script lang="ts" generics="TData">
-	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import type { Table as TanStackTable } from '@tanstack/table-core';
 	import * as Table from '$lib/components/ui/table/index.js';
 	import { cn } from '$lib/utils.js';
 	import FlexRender from './flex-render.svelte';
+	import GroupHeading from './group-heading.svelte';
+	import { groupItems, type Groups } from './groups';
 
 	let {
 		table,
@@ -16,66 +17,14 @@
 		onRowClick?: (row: TData) => void;
 		/** Extra classes for a body row (e.g. cursor when clickable). */
 		rowClass?: (row: TData) => string | undefined;
-		/**
-		 * Rows are already in group order. Each row gets a heading per field in `fields` where its
-		 * value starts a new group; headings can be folded and show how many rows they hold.
-		 */
-		groups?: {
-			fields: string[];
-			title: (field: string) => string;
-			value: (row: TData, field: string) => string;
-		};
+		/** Headings over rows that are already in group order. */
+		groups?: Groups<TData>;
 		class?: string;
 	} = $props();
 
 	let folded = $state<Record<string, boolean>>({});
-
-	type Item =
-		| { kind: 'heading'; id: string; depth: number; title: string; label: string; count: number }
-		| { kind: 'row'; row: ReturnType<TanStackTable<TData>['getRowModel']>['rows'][number] };
-
-	const items = $derived.by((): Item[] => {
-		const rows = table.getRowModel().rows;
-		if (!groups) return rows.map((row) => ({ kind: 'row', row }));
-		const paths = rows.map((row) => groups.fields.map((f) => groups.value(row.original, f)));
-		const counts = new Map<string, number>();
-		for (const path of paths) {
-			for (let d = 0; d < path.length; d++) {
-				const id = path.slice(0, d + 1).join('\u0000');
-				counts.set(id, (counts.get(id) ?? 0) + 1);
-			}
-		}
-		const out: Item[] = [];
-		let previous: string[] = [];
-		rows.forEach((row, i) => {
-			const path = paths[i]!;
-			let start = 0;
-			while (start < path.length && path[start] === previous[start]) start++;
-			for (let d = start; d < path.length; d++) {
-				const id = path.slice(0, d + 1).join('\u0000');
-				out.push({
-					kind: 'heading',
-					id,
-					depth: d,
-					title: groups.title(groups.fields[d]!),
-					label: path[d]!,
-					count: counts.get(id) ?? 0
-				});
-			}
-			previous = path;
-			// A row hides while any group above it is folded.
-			const hidden = path.some((_, d) => folded[path.slice(0, d + 1).join('\u0000')]);
-			if (!hidden) out.push({ kind: 'row', row });
-		});
-		return out;
-	});
-	// A heading hides when a group above it is folded.
 	const visible = $derived(
-		items.filter((item) => {
-			if (item.kind !== 'heading') return true;
-			const parts = item.id.split('\u0000');
-			return !parts.slice(0, -1).some((_, d) => folded[parts.slice(0, d + 1).join('\u0000')]);
-		})
+		groupItems(table.getRowModel().rows, (row) => row.original, groups, folded)
 	);
 </script>
 
@@ -113,24 +62,11 @@
 				{#if item.kind === 'heading'}
 					<Table.Row data-part="list.group" class="bg-muted/40 hover:bg-muted/40">
 						<Table.Cell colspan={table.getVisibleLeafColumns().length} class="py-1.5">
-							<button
-								type="button"
-								class="flex w-full items-center gap-1.5 text-left text-sm font-medium"
-								style="padding-left: {item.depth * 1.25}rem"
-								aria-expanded={!folded[item.id]}
-								onclick={() => (folded = { ...folded, [item.id]: !folded[item.id] })}
-							>
-								{#if folded[item.id]}
-									<AppIcon name="chevron-right" class="size-4 shrink-0" />
-								{:else}
-									<AppIcon name="chevron-down" class="size-4 shrink-0" />
-								{/if}
-								<span class="text-muted-foreground">{item.title}:</span>
-								<span>{item.label}</span>
-								<span class="ml-1 rounded-chip bg-muted px-1.5 text-xs text-muted-foreground">
-									{item.count}
-								</span>
-							</button>
+							<GroupHeading
+								{item}
+								folded={folded[item.id]}
+								onToggle={() => (folded = { ...folded, [item.id]: !folded[item.id] })}
+							/>
 						</Table.Cell>
 					</Table.Row>
 				{:else}

@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-17
+
 ### Added
 
 - List layouts. A list can be drawn as a table (as before), compact rows, a grid of cards or a gallery, and people

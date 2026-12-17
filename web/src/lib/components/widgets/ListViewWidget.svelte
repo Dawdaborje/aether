@@ -458,30 +458,35 @@
 		void liveQuery;
 		void load();
 	});
+	function toColumn(column: PageNode) {
+		const resolved = resolveField(column);
+		// A column that names no type still shows a status as a badge, and a yes/no as
+		// a tick, because the model says what the field is.
+		const kind = !resolved.inferred
+			? String(column.fieldType)
+			: resolved.fieldType === 'selection'
+				? 'badge'
+				: ['boolean', 'date', 'datetime', 'image', 'file', 'json'].includes(resolved.fieldType)
+					? resolved.fieldType
+					: '';
+		return {
+			field: String(column.field ?? column.name ?? ''),
+			label: String(column.label ?? resolved.label),
+			kind,
+			labels: Object.fromEntries(resolved.options.map((o) => [o.value, o.label])),
+			/** The model a link column points at; its records are shown by title. */
+			target: resolved.fieldType === 'link' ? resolved.target : null,
+			sortable: column.sortable === true || column.sortable === 'true'
+		};
+	}
+	/** Fields the model's card shows that the list has no column for. */
+	const cardColumns = $derived(
+		((node.modelCardFields ?? []) as PageNode[])
+			.filter((card) => !declared.some((column) => (column.field ?? column.name) === card.field))
+			.map(toColumn)
+	);
 	const columns = $derived.by(() => {
-		if (declared.length > 0) {
-			return declared.map((column) => {
-				const resolved = resolveField(column);
-				// A column that names no type still shows a status as a badge, and a yes/no as
-				// a tick, because the model says what the field is.
-				const kind = !resolved.inferred
-					? String(column.fieldType)
-					: resolved.fieldType === 'selection'
-						? 'badge'
-						: ['boolean', 'date', 'datetime', 'image', 'file', 'json'].includes(resolved.fieldType)
-							? resolved.fieldType
-							: '';
-				return {
-					field: String(column.field ?? column.name ?? ''),
-					label: String(column.label ?? resolved.label),
-					kind,
-					labels: Object.fromEntries(resolved.options.map((o) => [o.value, o.label])),
-					/** The model a link column points at; its records are shown by title. */
-					target: resolved.fieldType === 'link' ? resolved.target : null,
-					sortable: column.sortable === true || column.sortable === 'true'
-				};
-			});
-		}
+		if (declared.length > 0) return declared.map(toColumn);
 		const first = rows?.[0];
 		return Object.keys(first ?? {})
 			.filter((key) => key !== 'id')
@@ -537,7 +542,7 @@
 	let titledRows = $state.raw<unknown>(null);
 	const linkTargets = $derived.by(() => {
 		const found = new Map<string, string>();
-		for (const column of columns) {
+		for (const column of [...columns, ...cardColumns]) {
 			if (column.target) found.set(column.field, column.target);
 		}
 		for (const row of groupByNodes) {
@@ -744,6 +749,18 @@
 		if (modelName) uiPrefs.set(layoutPrefKey(modelName), next);
 		else localLayout = next;
 	}
+
+	/** The headings of a grouped list, for the table and the cards. */
+	const groups = $derived(
+		grouped
+			? {
+					fields: groupBy,
+					title: fieldTitle,
+					value: (row: unknown, field: string) =>
+						groupLabel(row as Record<string, unknown>, field)
+				}
+			: undefined
+	);
 
 	const columnDefs = $derived.by((): ColumnDef<Record<string, unknown>>[] => {
 		const defs: ColumnDef<Record<string, unknown>>[] = [selectColumn<Record<string, unknown>>()];
@@ -961,10 +978,14 @@
 				</Button>
 			</div>
 		{:else}
+			<DataTableSelected count={selectedCount} onClear={() => (rowSelection = {})} />
 			{#if cards && card && (layout === 'grid' || layout === 'gallery')}
 				<ListCards
 					rows={ordered}
 					{columns}
+					{cardColumns}
+					titleField={card.title ??
+						(declared.length > 0 ? undefined : (node.modelTitleField as string | undefined))}
 					{card}
 					{layout}
 					{titles}
@@ -973,9 +994,11 @@
 					{clickable}
 					onOpen={openRow}
 					onRun={run}
+					{groups}
+					selected={rowSelection}
+					onSelection={(next) => (rowSelection = next)}
 				/>
 			{:else}
-				<DataTableSelected count={selectedCount} onClear={() => (rowSelection = {})} />
 				<div
 					class={layout === 'rows' ? 'text-xs [&_td]:py-1 [&_th]:py-1' : undefined}
 					data-layout={layout}
@@ -984,13 +1007,7 @@
 						{table}
 						onRowClick={clickable ? openRow : undefined}
 						rowClass={() => (clickable ? 'cursor-pointer' : undefined)}
-						groups={grouped
-							? {
-									fields: groupBy,
-									title: fieldTitle,
-									value: (row, field) => groupLabel(row as Record<string, unknown>, field)
-								}
-							: undefined}
+						{groups}
 					/>
 				</div>
 			{/if}
