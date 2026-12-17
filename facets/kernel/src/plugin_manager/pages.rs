@@ -102,6 +102,11 @@ pub enum PageError {
     )]
     InvalidMenuBadge { path: PathBuf, value: String },
 
+    #[error(
+        "{path}: invalid menu_children `{value}`: name a function of this plugin (`recent_boards`) or of another (`crm.recent_boards`)"
+    )]
+    InvalidMenuChildren { path: PathBuf, value: String },
+
     #[error("{path}: menu_description is longer than 200 characters")]
     MenuDescriptionTooLong { path: PathBuf },
 
@@ -287,6 +292,16 @@ pub fn parse_page(xml: &str, source: &Path) -> Result<PageDocument, PageError> {
         return Err(PageError::InvalidMenuBadge {
             path: source.to_path_buf(),
             value: badge.to_string(),
+        });
+    }
+    // `menu_children="<function>"`: the entry opens into the records that function lists.
+    if let Some(children) = root.attribute("menu_children")
+        && !children.is_empty()
+        && !is_function_ref(children)
+    {
+        return Err(PageError::InvalidMenuChildren {
+            path: source.to_path_buf(),
+            value: children.to_string(),
         });
     }
     // `menu_description="…"`: a line under the entry where the layout has room (the `mega` nav).
@@ -784,6 +799,17 @@ mod tests {
         assert_eq!(page.sort_order, 40);
         assert!(page.roles.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn menu_children_names_a_function() {
+        let page = |value: &str| {
+            let xml =
+                format!(r#"<page route="/crm/leads" title="Leads" menu_children="{value}" />"#);
+            parse_page(&xml, Path::new("leads.xml"))
+        };
+        assert!(page("recent_leads").is_ok());
+        assert!(page("Not A Function").is_err());
     }
 
     #[test]

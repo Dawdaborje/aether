@@ -143,6 +143,8 @@ export interface NavItem {
 	/** A fixed label (`New`) or a function whose answer is a count for the person looking. */
 	badge?: NavBadge;
 	children?: NavItem[];
+	/** `plugin.function` answering `[{ label, href }]` to list under this entry. */
+	childrenFrom?: string;
 }
 
 /** A nav item's badge: fixed text, or `{ function: "plugin.function" }` answering a count. */

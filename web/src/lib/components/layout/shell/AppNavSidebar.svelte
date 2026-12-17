@@ -43,7 +43,7 @@
 
 	const showSidebar = $derived(menus.length > 0);
 
-	/** User toggles; sections with the current page stay open. */
+	/** User toggles; until then a section with the current page is open. */
 	let openByGroup = $state<Record<string, boolean>>({});
 
 	function groupHasActive(entries: NavItem[]): boolean {
@@ -51,8 +51,7 @@
 	}
 
 	function isGroupOpen(label: string, entries: NavItem[]): boolean {
-		if (groupHasActive(entries)) return true;
-		return openByGroup[label] ?? false;
+		return openByGroup[label] ?? groupHasActive(entries);
 	}
 </script>
 

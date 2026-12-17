@@ -9,6 +9,8 @@ type AppMenu = {
 	group_icon?: string | null;
 	/** `plugin.function` answering a count (`menu_badge` on the page). */
 	badge?: string | null;
+	/** `plugin.function` listing the entries under this one (`menu_children` on the page). */
+	children_from?: string | null;
 	/** A line under the entry (`menu_description` on the page). */
 	description?: string | null;
 };
@@ -38,7 +40,8 @@ export function groupAppMenus(items: AppMenu[]): NavItem[] {
 			href: item.href,
 			icon: item.icon ?? undefined,
 			...(item.badge ? { badge: { function: item.badge } } : {}),
-			...(item.description ? { description: item.description } : {})
+			...(item.description ? { description: item.description } : {}),
+			...(item.children_from ? { childrenFrom: item.children_from } : {})
 		};
 		const group = item.group?.trim();
 		if (!group) {

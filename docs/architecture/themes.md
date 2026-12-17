@@ -265,7 +265,7 @@ The names of the default set (`web/src/lib/icons/registry.ts`; a test keeps this
 
 <!-- icon-names:start -->
 `alarm-clock` `app-window` `archive` `arrow-down` `arrow-left` `arrow-right` `arrow-up-right`
-`at-sign` `attachment` `badge-dollar-sign` `ban` `banknote` `bell` `book` `book-open` `boxes`
+`at-sign` `attachment` `badge-dollar-sign` `ban` `banknote` `bell` `bell-ring` `book` `book-open` `boxes`
 `briefcase` `building` `building-2` `calendar` `calendar-check` `calendar-days`
 `calendar-range` `car` `carbon` `chart-bar` `chart-column` `check` `check-check` `check-circle-filled`
 `check-square` `chevron-down` `chevron-left` `chevron-right` `chevron-up` `chevrons-up-down`
@@ -273,10 +273,10 @@ The names of the default set (`web/src/lib/icons/registry.ts`; a test keeps this
 `contact` `credit-card` `database` `door-open` `download` `error-filled` `expand-screen`
 `face-add` `factory` `file-check` `file-clock` `file-search` `file-spreadsheet` `file-text`
 `file-up` `files` `filter` `flag` `flame` `folder` `folder-add` `folder-kanban` `folder-open`
-`folder-tree` `form-input` `gift` `git-branch` `globe` `graduation-cap` `hand-coins`
+`folder-tree` `form-input` `gauge` `gift` `git-branch` `globe` `graduation-cap` `hand-coins`
 `handshake` `hard-drive` `hash` `headset` `heart-pulse` `history` `home` `house` `image`
 `in-progress` `inbox` `kanban` `key` `key-round` `laptop` `layers` `layout` `layout-dashboard`
-`layout-grid` `library` `life-buoy` `list` `list-checks` `list-tree` `lock` `mail` `map`
+`layout-grid` `layout-template` `library` `life-buoy` `list` `list-checks` `list-tree` `lock` `mail` `map`
 `map-pin` `maximize` `megaphone` `message-circle-heart` `message-square` `message-square-quote`
 `messages-square` `microphone` `microphone-off` `minus` `monitor` `moon` `more-horizontal`
 `mouse-pointer-click` `music` `network` `newspaper` `notification-off` `package` `package-open`

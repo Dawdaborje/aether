@@ -17,6 +17,7 @@ import {
 	pluginNavItems
 } from '../nav';
 import { groupAppMenus } from '../shell/groupAppMenus';
+import { navChildren } from './nav/navChildren.svelte';
 
 /** Which navigation a layout's blocks read: the theme's, the developer desk's, or the management links. */
 export type NavSource = 'theme' | 'desk' | 'system-administration' | 'manage';
@@ -49,7 +50,9 @@ export class ShellState {
 	);
 
 	nav: ThemeNav = $derived.by(() =>
-		rawNavFor(this.inDesk ? 'desk' : this.inAdministration ? 'system-administration' : this.navSource)
+		rawNavFor(
+			this.inDesk ? 'desk' : this.inAdministration ? 'system-administration' : this.navSource
+		)
 	);
 
 	/** The member launcher at `/apps`, which has no app of its own. */
@@ -66,7 +69,13 @@ export class ShellState {
 		appsStore.navLinks.some((link) => link.href === this.themeApp?.href)
 	);
 	installedApp = $derived(
-		this.themeApp && !this.onPluginLink ? null : activeInstalledApp(appsWithNavLinks(appsStore.apps, appsStore.navLinks), page.url.pathname, this.pagePlugin)
+		this.themeApp && !this.onPluginLink
+			? null
+			: activeInstalledApp(
+					appsWithNavLinks(appsStore.apps, appsStore.navLinks),
+					page.url.pathname,
+					this.pagePlugin
+				)
 	);
 
 	productName = $derived(themeStore.theme.shell?.branding?.product_name ?? brandingStore.appName);
@@ -93,7 +102,8 @@ export class ShellState {
 	appMenus: NavItem[] = $derived.by(() => {
 		if (this.onApps) return [];
 		if (this.themeApp?.children?.length) return this.themeApp.children;
-		if (this.installedApp?.menus?.length) return groupAppMenus(this.installedApp.menus);
+		if (this.installedApp?.menus?.length)
+			return navChildren.expand(groupAppMenus(this.installedApp.menus));
 		// Desk sections are a flat list of top-level links (Apps, Organizations, …).
 		// Not for a plugin's link: its siblings (Desk, Organizations, …) are not its pages.
 		const flat =
@@ -108,11 +118,15 @@ export class ShellState {
 function rawNavFor(source: NavSource): ThemeNav {
 	if (source === 'desk') return deskNav;
 	if (source === 'system-administration') {
-		return adminNav(orgStore.isSingle ? orgStore.current : null, {
-			developer: authSession.isDeveloper,
-			users: authSession.canManageUsers,
-			roles: authSession.canManageRoles
-		}, pluginNavItems(appsStore.navLinks));
+		return adminNav(
+			orgStore.isSingle ? orgStore.current : null,
+			{
+				developer: authSession.isDeveloper,
+				users: authSession.canManageUsers,
+				roles: authSession.canManageRoles
+			},
+			pluginNavItems(appsStore.navLinks)
+		);
 	}
 	const manage = builtInNav(
 		authSession.isDeveloper,

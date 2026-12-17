@@ -50,12 +50,27 @@
 		}
 	}
 
+	// Going from one board to another (`/dashboards/{id}`) keeps this widget, so the route is watched and
+	// nothing of the last board, its filters included, is carried over.
+	let shown = '';
 	$effect(() => {
-		void page?.plugin;
+		const board = `${page?.plugin} ${source} ${JSON.stringify(page?.args ?? {})}`;
 		void page?.tick;
 		void live.n;
-		void source;
-		untrack(() => void load());
+		untrack(() => {
+			if (shown && shown !== board) {
+				clearTimeout(timer);
+				data = null;
+				error = null;
+				values = {};
+				primed = false;
+				loading = true;
+				drillOpen = false;
+				drillLatest++;
+			}
+			shown = board;
+			void load();
+		});
 	});
 
 	// A dashboard may ask to be refreshed on a timer.

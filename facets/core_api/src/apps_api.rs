@@ -160,6 +160,9 @@ struct MenuPageRow {
     /// `menu_badge="<function>"` on the page: the web app calls it for a count beside the entry.
     #[serde(default)]
     menu_badge: Option<String>,
+    /// `menu_children="<function>"` on the page: the web app lists its answer under the entry.
+    #[serde(default)]
+    menu_children: Option<String>,
     /// `menu_app="<plugin>"` on the page: list the entry in that app's sidebar instead of its own
     /// plugin's (a shared app such as HR Reports). Ignored while that app is not installed.
     #[serde(default)]
@@ -188,6 +191,9 @@ struct AppMenuItem {
     /// `plugin.function` whose answer is shown as a count; from the page's `menu_badge`.
     #[serde(skip_serializing_if = "Option::is_none")]
     badge: Option<String>,
+    /// `plugin.function` listing the entries under this one; from the page's `menu_children`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    children_from: Option<String>,
     /// A line under the entry; from the page's `menu_description`.
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
@@ -311,6 +317,7 @@ async fn launcher_catalog(
                 "SELECT route, title, icon, menu_group, menu_group_icon, sort_order, is_menu_visible, is_pattern, \
                  required_roles, component_tree.menu_when AS menu_when, \
                  component_tree.menu_badge AS menu_badge, \
+                 component_tree.menu_children AS menu_children, \
                  component_tree.menu_description AS menu_description, \
                  component_tree.menu_app AS menu_app, \
                  plugin.name AS plugin_name, plugin.version AS plugin_version, \
@@ -790,18 +797,20 @@ async fn list_apps(
                     .filter(|icon| !icon.is_empty())
                     .map(str::to_string);
                 // A bare function name belongs to the page's own plugin.
-                let badge = row
-                    .menu_badge
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|f| !f.is_empty())
-                    .map(|f| {
-                        if f.contains('.') {
-                            f.to_string()
-                        } else {
-                            format!("{}.{f}", row.plugin_name)
-                        }
-                    });
+                let function = |name: &Option<String>| {
+                    name.as_deref()
+                        .map(str::trim)
+                        .filter(|f| !f.is_empty())
+                        .map(|f| {
+                            if f.contains('.') {
+                                f.to_string()
+                            } else {
+                                format!("{}.{f}", row.plugin_name)
+                            }
+                        })
+                };
+                let badge = function(&row.menu_badge);
+                let children_from = function(&row.menu_children);
                 menus.push(AppMenuItem {
                     label,
                     href,
@@ -809,6 +818,7 @@ async fn list_apps(
                     group,
                     group_icon,
                     badge,
+                    children_from,
                     description: row
                         .menu_description
                         .as_deref()
@@ -1138,6 +1148,7 @@ mod tests {
             required_roles: None,
             menu_when: None,
             menu_badge: None,
+            menu_children: None,
             menu_app: None,
             menu_description: None,
             plugin_name: "hr".into(),
@@ -1191,6 +1202,7 @@ mod tests {
                     group: None,
                     group_icon: None,
                     badge: None,
+                    children_from: None,
                     description: None,
                     sort_order: i as i64,
                 })

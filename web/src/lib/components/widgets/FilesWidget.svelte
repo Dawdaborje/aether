@@ -93,12 +93,18 @@
 			}))
 	);
 
+	// The page state outlives a navigation, so `page.plugin` may already be the next page's by the time a
+	// request comes back. Calls go to the plugin this listing was opened for.
+	let owner = '';
+	const call = (name: string, payload: Record<string, unknown>) =>
+		page!.call(name.includes('.') ? name : `${owner}.${name}`, payload);
+
 	async function load() {
-		if (!source || !page) return;
+		if (!source || !page || page.plugin !== owner) return;
 		const current = ++latest;
 		loading = listing === null;
-		const result = await page.call(source, page.args);
-		if (current !== latest) return;
+		const result = await call(source, page.args);
+		if (current !== latest || page.plugin !== owner) return;
 		loading = false;
 		if (!result.ok) {
 			failure = result.error;
@@ -112,7 +118,7 @@
 	async function loadUsage() {
 		const name = fn('usage');
 		if (!name || !page) return;
-		const r = await page.call(name, {});
+		const r = await call(name, {});
 		const d = r.ok ? (r.data as Record<string, unknown>) : null;
 		usage = d ? { bytes: Number(d.bytes ?? 0), quota_bytes: Number(d.quota_bytes ?? 0) } : null;
 	}
@@ -122,6 +128,7 @@
 		void JSON.stringify(page?.args ?? {});
 		void page?.tick;
 		untrack(() => {
+			owner = page?.plugin ?? '';
 			searching = false;
 			query = '';
 			void load();
@@ -134,7 +141,7 @@
 		done?: string
 	): Promise<string | null> {
 		if (!name || !page) return 'That is not available here.';
-		const r = await page.call(name, payload);
+		const r = await call(name, payload);
 		if (!r.ok) return r.error;
 		if (done) notice = done;
 		await load();
@@ -179,7 +186,7 @@
 				return void download(item);
 			case 'edit_online': {
 				// The plugin answers `{ open_url }`: the editor server's address for this file and this person.
-				const r = await page?.call(fn('editor')!, { file: item.id });
+				const r = await call(fn('editor')!, { file: item.id });
 				const url = (r?.data as { open_url?: unknown } | undefined)?.open_url;
 				if (!r?.ok || typeof url !== 'string' || !/^https?:\/\//i.test(url)) {
 					failure = r?.error ?? 'The editor could not be opened.';
@@ -257,8 +264,8 @@
 		for (const [i, file] of picked.entries()) {
 			busy = `Uploading ${i + 1} of ${picked.length}…`;
 			try {
-				const media = await uploadMedia(file, guarded ? page.plugin : undefined);
-				const r = await page.call(fn('register')!, {
+				const media = await uploadMedia(file, guarded ? owner : undefined);
+				const r = await call(fn('register')!, {
 					...(folderId ? { folder: folderId } : {}),
 					media
 				});
@@ -282,7 +289,7 @@
 		if (!fnName || !page || query.trim().length < 2) return;
 		// A listing still on its way must not replace the results.
 		latest++;
-		const r = await page.call(fnName, { q: query.trim() });
+		const r = await call(fnName, { q: query.trim() });
 		loading = false;
 		if (r.ok) {
 			listing = readListing(r.data);

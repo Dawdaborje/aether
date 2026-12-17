@@ -9,6 +9,8 @@ export interface AppMenuItem {
 	group_icon?: string | null;
 	/** `plugin.function` whose answer is shown as a count (page `menu_badge`). */
 	badge?: string | null;
+	/** `plugin.function` listing the entries under this one (page `menu_children`). */
+	children_from?: string | null;
 	/** A line under the entry (page `menu_description`), shown by the `mega` nav variant. */
 	description?: string | null;
 }

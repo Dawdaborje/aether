@@ -1,4 +1,6 @@
 import type { Component } from 'svelte';
+import MeterIcon from 'carbon-icons-svelte/lib/Meter.svelte';
+import NotificationNewIcon from 'carbon-icons-svelte/lib/NotificationNew.svelte';
 import ActivityIcon from 'carbon-icons-svelte/lib/Activity.svelte';
 import AddIcon from 'carbon-icons-svelte/lib/Add.svelte';
 import AlarmIcon from 'carbon-icons-svelte/lib/Alarm.svelte';
@@ -187,6 +189,7 @@ export const defaultIcons = {
 	'arrow-up-right': ArrowUpRightIcon,
 	banknote: MoneyIcon,
 	bell: NotificationIcon,
+	'bell-ring': NotificationNewIcon,
 	'book-open': BookIcon,
 	boxes: BoxIcon,
 	briefcase: PortfolioIcon,
@@ -213,6 +216,7 @@ export const defaultIcons = {
 	'folder-open': FolderOpenIcon,
 	'git-branch': BranchIcon,
 	'form-input': TextLongParagraphIcon,
+	gauge: MeterIcon,
 	gift: GiftIcon,
 	globe: EarthFilledIcon,
 	'graduation-cap': EducationIcon,
@@ -225,6 +229,7 @@ export const defaultIcons = {
 	laptop: LaptopIcon,
 	'layout-dashboard': DashboardIcon,
 	'layout-grid': AppsIcon,
+	'layout-template': TemplateIcon,
 	map: MapIcon,
 	mail: EmailIcon,
 	'map-pin': LocationIcon,

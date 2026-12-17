@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+	import { navChildren } from '../composed/nav/navChildren.svelte';
 	import { page } from '$app/state';
 	import { appsStore } from '$lib/apps/appsStore.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
@@ -16,7 +18,13 @@
 	);
 	const themeApp = $derived(activeApp(nav, page.url.pathname));
 	const installedApp = $derived(
-		themeApp ? null : activeInstalledApp(appsWithNavLinks(appsStore.apps, appsStore.navLinks), page.url.pathname, pagePlugin)
+		themeApp
+			? null
+			: activeInstalledApp(
+					appsWithNavLinks(appsStore.apps, appsStore.navLinks),
+					page.url.pathname,
+					pagePlugin
+				)
 	);
 
 	/**
@@ -32,10 +40,17 @@
 		if (onApps) return [];
 		if (themeApp?.children?.length) return themeApp.children;
 		if (installedApp?.menus?.length) {
-			return groupAppMenus(installedApp.menus);
+			return navChildren.expand(groupAppMenus(installedApp.menus));
 		}
 		if (flatDeskMenus) return nav.items;
 		return [];
+	});
+
+	// Listed again after each navigation, so a record just made or removed shows.
+	$effect(() => {
+		void page.url.pathname;
+		const listing = installedApp?.menus;
+		if (listing?.length) untrack(() => navChildren.load(groupAppMenus(listing)));
 	});
 
 	$effect(() => {

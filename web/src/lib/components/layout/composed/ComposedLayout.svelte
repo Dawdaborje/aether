@@ -1,5 +1,8 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
+	import { page } from '$app/state';
+	import { groupAppMenus } from '../shell/groupAppMenus';
+	import { navChildren } from './nav/navChildren.svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { appsStore } from '$lib/apps/appsStore.svelte';
 	import { authSession } from '$lib/auth/session.svelte';
@@ -50,6 +53,13 @@
 		if (app) document.documentElement.dataset.app = app;
 		else delete document.documentElement.dataset.app;
 		return () => delete document.documentElement.dataset.app;
+	});
+
+	// Listed again after each navigation, so a record just made or removed shows.
+	$effect(() => {
+		void page.url.pathname;
+		const listing = shell.installedApp?.menus;
+		if (listing?.length) untrack(() => navChildren.load(groupAppMenus(listing)));
 	});
 
 	// App menus and the home menu list the installed apps.
