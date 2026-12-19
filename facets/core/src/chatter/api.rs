@@ -4,7 +4,7 @@
 //! * `POST   /{plugin}/{model}/{key}/messages`                 post a message or a note
 //! * `PATCH  /{plugin}/{model}/{key}/messages/{id}`            edit your own message
 //! * `DELETE /{plugin}/{model}/{key}/messages/{id}`            move a message to the trash
-//! * `POST   /{plugin}/{model}/{key}/messages/{id}/restore`    take it back out (developers)
+//! * `POST   /{plugin}/{model}/{key}/messages/{id}/restore`    take it back out (super users)
 //! * `PUT    /{plugin}/{model}/{key}/follow`                   follow, unfollow or mute
 //! * `GET    /people?q=`                                       members to @mention
 //!
@@ -113,7 +113,7 @@ struct Scope {
     chatter: ChatterDef,
     key: String,
     member: bool,
-    developer: bool,
+    super_user: bool,
     /// May read the record, so may read its thread.
     can_read: bool,
     can_note: bool,
@@ -340,13 +340,13 @@ async fn resolve(
         return Err(failure(StatusCode::NOT_FOUND, "no such record"));
     }
 
-    let developer = identity
+    let super_user = identity
         .session
         .as_ref()
         .is_some_and(|session| session.user.is_super_user);
     Ok(Resolved::Scope(Box::new(Scope {
         member,
-        developer,
+        super_user,
         can_read,
         can_note: member && can_write && chatter.notes,
         can_post_message: chatter.messages
@@ -392,7 +392,7 @@ struct OrgNameRow {
 }
 
 /// Names to show for users: the organization's display name, else the account's.
-async fn names(
+pub(crate) async fn names(
     state: &AppState,
     org: &Surreal<Client>,
     actors: &[String],
@@ -555,7 +555,7 @@ async fn thread(
         Err(response) => return response,
     };
     let scope = scope_or_return!(state, identity, address);
-    let with_trash = query.trash && scope.developer;
+    let with_trash = query.trash && scope.super_user;
     let (table, key) = (scope.table().to_string(), scope.key.clone());
 
     let limit = query.limit.unwrap_or(THREAD_PAGE).clamp(1, THREAD_PAGE_MAX);
@@ -581,7 +581,7 @@ async fn thread(
     } else {
         Vec::new()
     };
-    let trashed = if scope.developer {
+    let trashed = if scope.super_user {
         store::trashed_count(&scope.data, &table, &key)
             .await
             .unwrap_or(0)
@@ -620,7 +620,7 @@ async fn thread(
             "message": scope.can_post_message,
             "note": scope.can_note,
             "follow": scope.member && scope.chatter.followers,
-            "trash": scope.developer,
+            "trash": scope.super_user,
         },
         "me": me,
         "member": scope.member,
@@ -1038,7 +1038,7 @@ async fn delete_message(
     if !matches!(existing.kind, Kind::Message | Kind::Note) {
         return failure(StatusCode::FORBIDDEN, "history lines cannot be deleted");
     }
-    if existing.author != scope.actor() && !scope.developer {
+    if existing.author != scope.actor() && !scope.super_user {
         return failure(
             StatusCode::FORBIDDEN,
             "you can only delete your own messages",
@@ -1063,10 +1063,10 @@ async fn restore_message(
         Err(response) => return response,
     };
     let scope = scope_or_return!(state, identity, address.record());
-    if !scope.developer {
+    if !scope.super_user {
         return failure(
             StatusCode::FORBIDDEN,
-            "only developers can restore from the trash",
+            "only super users can restore from the trash",
         );
     }
     match store::restore(&scope.data, &address.id).await {

@@ -18,7 +18,7 @@ use axum::{
 use serde::Serialize;
 use serde_json::json;
 
-use aether_core::application::settings_api::require_session;
+use aether_core::application::settings_api::require_superuser;
 use aether_core::scheduler::nodes;
 use aether_core::state::AppState;
 
@@ -232,7 +232,7 @@ pub fn overall(checks: &[Check]) -> Level {
 }
 
 async fn health(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
 

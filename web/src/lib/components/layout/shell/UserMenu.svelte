@@ -16,10 +16,7 @@
 
 	/** Something to show between the common entries and the theme row. */
 	const hasWorkspaceLinks = $derived(
-		authSession.isDeveloper ||
-			authSession.canManageUsers ||
-			authSession.canManageOrg ||
-			authSession.isOrgDeveloper
+		authSession.isDeveloper || authSession.canManageUsers || authSession.canManageOrg
 	);
 
 	const themeModes = [
@@ -63,7 +60,9 @@
 				<p class="text-sm font-medium">{name}</p>
 				{#if user.email}<p class="text-xs text-muted-foreground">{user.email}</p>{/if}
 				{#if authSession.isDeveloper}
-					<p class="pt-1 text-xs font-semibold tracking-widest text-primary uppercase">Developer</p>
+					<p class="pt-1 text-xs font-semibold tracking-widest text-primary uppercase">
+						{authSession.isSuperUser ? 'Super user' : 'Developer'}
+					</p>
 				{/if}
 			</DropdownMenu.Label>
 			<DropdownMenu.Separator />
@@ -85,11 +84,11 @@
 				<AppIcon name="book" />
 				{m.manuals_title()}
 			</DropdownMenu.Item>
-			<!-- Only the places to go from here: a developer's tools are in the desk's own sidebar. -->
+			<!-- Only the places to go from here: the tools are in the desk's own sidebar. -->
 			{#if hasWorkspaceLinks}
 				<DropdownMenu.Separator />
 			{/if}
-			{#if authSession.isDeveloper}
+			{#if authSession.isSuperUser}
 				<DropdownMenu.Item onclick={() => goto(resolve('/system-administration'))}>
 					<AppIcon name="building-2" /> Administration
 				</DropdownMenu.Item>
@@ -105,9 +104,9 @@
 						<AppIcon name="shield" /> Roles
 					</DropdownMenu.Item>
 				{/if}
-				{#if authSession.isOrgDeveloper}
-					<DropdownMenu.Item onclick={() => goto(resolve('/schedules'))}>
-						<AppIcon name="clock" /> Schedules
+				{#if authSession.isDeveloper}
+					<DropdownMenu.Item onclick={() => goto(resolve('/desk/studio'))}>
+						<AppIcon name="wrench" /> Developer tools
 					</DropdownMenu.Item>
 				{/if}
 			{/if}

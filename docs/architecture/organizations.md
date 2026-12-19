@@ -21,7 +21,7 @@ single_org_db_name = "main" # the organization's database
 
 A fresh installation shows a **setup page** (`/web/setup`) the first time the web app is opened. It
 asks for the organization's name and the administrator's username and password, then creates the
-organization, owned by that account, which is also its developer. `aether --init` does the same
+organization, owned by that account, which is also a super user. `aether --init` does the same
 from the command line. The page answers only while the organization does not exist
 (`GET /api/setup/status`, `POST /api/setup`): afterwards it is closed, so it cannot take over a
 running installation. Until it has been completed, whoever reaches the server first can complete
@@ -68,7 +68,7 @@ Once it is done:
   organization to another member (ownership transfer) works.
 - The web never shows the organization itself: no organization list, switcher or name in the
   top bar. Its pages are links in the system-administration sidebar: **Organization** (name, logo, description),
-  **Users**, **Roles** and **Audit log**. **Plugins** and **Plugin activity** are developer tools in the desk.
+  **Users**, **Roles** and **Audit log**. **Plugins** and **Plugin activity** are in the desk.
 - A fresh installation starts without the organization and shows only the setup page. The
   server refuses to start if other organizations exist but not the configured one. `mode = "multi"` is rejected with a message saying it is an Enterprise feature.
 - `GET /api/auth/orgs` answers `mode: "single"`, the one organization as `current`, and
@@ -124,7 +124,7 @@ segments, so a tile always opens something; this is checked when the plugin is
 loaded. `GET /api/ui/apps` returns the apps installed (and enabled) in the
 caller's organization, for logged-in members only, **filtered by role**: pages
 with `roles="…"` and `[app] roles = […]` are omitted unless the caller holds one
-of those roles (or `org_admin` / developer). Each tile includes `menus`: the
+of those roles (or `org_admin` / super user). Each tile includes `menus`: the
 plugin's main pages the caller may open (literal routes, not `/new`, `/hire`, or
 `{param}` patterns; `menu="false"` hides a page). Pages may set `menu_group` and `menu_group_icon` for
 a collapsible sidebar section.
@@ -194,21 +194,52 @@ page instead of leaving it, and the list of steps is asked again once the form h
 Icons are a fixed set bundled with the app (`web/src/lib/components/apps/icons.ts`);
 an app naming another icon gets a coloured letter tile until it is added there.
 
-## The desk is for developers
+## Super users, developers and administrators
 
-Developers (superusers) land on the **desk** after login (`/desk/…`): Organizations,
+Three rights that are easily mixed up:
+
+| | Super user | Developer of an organization | Organization administrator |
+|---|---|---|---|
+| For | whoever runs the server, and the very few people they trust fully | a customer's or partner's programmer | the customer's own manager |
+| Organizations | all of them | only where they were made developer | their own |
+| Create, disable, delete organizations; global settings; bridges; server health | yes | no | no |
+| Schedules, audit log | every organization | their organization | no |
+| Mantle, plugin activity, plugin error details, API explorer, database schema | everything | their organization only | no |
+| Load, upload and install apps; model editor; demo data | yes | no | no |
+| Members, roles, the organization's settings | only with a role in it | only with a role in it | yes |
+
+The server checks every one of these; the web app only hides what would be refused. People who sell, support or
+market the service need none of the first two: give them reports, never access to the organizations.
+
+**Super users** (`users.is_super_user`) are listed at `/system-administration/super-users`, where one can be added (by
+username or email) or removed. Both need a [second factor](auth_hardening.md) given in the last few minutes, both are kept in
+the list of changes on that page and in the audit log, and the last active one cannot be removed. On the command line:
+`aether --grant-super-user --username ada` and `--revoke-super-user`. API: `GET/POST /api/ui/super-users` (`{ "login": … }`),
+`DELETE /api/ui/super-users/{user_id}`.
+
+A super user inside an organization they are not a member of sees a bar saying so, and the visit is written to that
+organization's audit log (`kernel.super_user:enter` under *Plugin calls*): once per session, API token or device, and
+again after twelve hours or when they switch back to it. If it cannot be written, they are not let in.
+
+**Developers** (`organization_users.is_developer`) are made by a super user, on the member's page (**Developer access**) or
+with `aether --grant-developer --username dev --org acme`. Leaving the organization, being deactivated in it or the
+organization being disabled ends it. They find their pages under **Developer tools** in the account menu.
+
+## The desk is for super users
+
+Super users land on the **desk** after login (`/desk/…`): Organizations,
 Users (`/system-administration/users` — every account on the instance), installing apps (`/desk/apps`),
-Settings, Bridges and developer tools, in a sidebar layout. The member-facing app
-launcher stays at `/apps` for everyone. Most desk routes are developer-only in the
-web app (other users are sent to `/apps`). **Exception:** organization owners and
-`org_admin` may open **Settings** (`/desk/settings`) for the current organization
-(organization overrides only). A theme that names the `desk` layout is ignored for
-users who are not developers.
+Global settings (`/system-administration/settings`), Bridges and the tools for building plugins, in a sidebar layout. The member-facing app
+launcher stays at `/apps` for everyone. Most desk routes are for super users only (other users are sent to `/apps`); a developer gets
+the ones in the table above, limited to their organization. **Exception:** organization owners and
+`org_admin` may open **Organization settings** (`/desk/settings`) for the current organization
+(its own values only; see [Settings](settings.md)). A theme that names the `desk` layout is ignored for
+users who are not super users.
 
-Home → Navigate and the Apps left sidebar show **Users**, **Roles**, and **Settings**
+Home → Navigate and the Apps left sidebar show **Users**, **Roles**, and **Organization settings**
 only when the session has those org capabilities (`can_manage_users` /
 `can_manage_org`). Org managers open **Users** at `/users` (current organization),
-separate from the developer desk at `/system-administration/users`. Plugin roles such as
+separate from the desk at `/system-administration/users`. Plugin roles such as
 `hr.hr_manager` do not unlock them — grant `org_admin`, `user_manager`, or a custom role that holds
 the permission instead.
 Leave **kinds of leave** are configured in the HRMS **Configurations** app
@@ -221,20 +252,20 @@ Who may list and manage members of an organization:
 
 | Actor | Scope |
 |---|---|
-| Developer | Every platform user (`GET /api/ui/users`) and members of any org |
+| Super user | Every platform user (`GET /api/ui/users`) and members of any org |
 | Organization owner | That org’s members (no extra role needed) |
 | `org_admin` | That org’s members (no extra role needed) |
 | `user_manager` | That org’s members (granted with `--grant-role user_manager`) |
 
 | Action | Who |
 |---|---|
-| List, invite, add existing, deactivate members | Developer, owner, or a role with `members.manage` |
-| Create / edit / delete custom roles (`custom.*`), set their organization permissions, grant or revoke roles | Developer, owner, or a role with `roles.manage` |
-| Set password / send reset magic link | Owner or developer |
-| Kick (soft-remove) from org | Owner or developer |
-| Grant/revoke `org_admin` | Owner, developer, or `org_admin` |
+| List, invite, add existing, deactivate members | Super user, owner, or a role with `members.manage` |
+| Create / edit / delete custom roles (`custom.*`), set their organization permissions, grant or revoke roles | Super user, owner, or a role with `roles.manage` |
+| Set password / send reset magic link | Owner or super user |
+| Kick (soft-remove) from org | Owner or super user |
+| Grant/revoke `org_admin` | Owner, super user, or `org_admin` |
 
-Org managers use `/users` and `/roles` (current organization). Developers use
+Org managers use `/users` and `/roles` (current organization). Super users use
 Desk → Users and Desk → Roles. Opening a member shows
 Overview, Roles, and Password. Opening a role shows holders and grant/revoke.
 
@@ -269,7 +300,7 @@ neither can be changed. A custom role holds whatever an administrator ticks on i
 permissions**), stored in `role_permissions` in the organization's database. The sidebar, the pages and every
 endpoint check the permission, never a role name, so a "Role manager" is a custom role with only
 `roles.manage`. Nobody can give a role a permission they do not hold themselves, and only the owner,
-developers and `org_admin` can grant or revoke `org_admin`. `GET /api/auth/me` returns `can_manage_users`,
+super users and `org_admin` can grant or revoke `org_admin`. `GET /api/auth/me` returns `can_manage_users`,
 `can_manage_roles`, `can_manage_org` and the person's `permissions`.
 
 APIs: `GET/POST /api/ui/organizations/{db}/roles`, `PATCH/DELETE …/roles/{role}`, `GET/PUT …/roles/{role}/kernel-permissions`,

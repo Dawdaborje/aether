@@ -398,6 +398,7 @@ impl Cache {
                     for org in orgs {
                         let _ =
                             self.kernel_org_invalidate(&org, &Self::warm_setting_resolved_key(key));
+                        let _ = self.kernel_org_invalidate(&org, SETTINGS_CATALOG_KEY);
                     }
                 }
             }

@@ -243,7 +243,7 @@ export interface PluginFunctions {
 	functions: PluginFunction[];
 }
 
-/** What one catalogued version of a plugin can be called with (developers only). */
+/** What one catalogued version of a plugin can be called with (super users, and developers for their own organization's apps). */
 export async function fetchPluginFunctions(
 	name: string,
 	version: string
@@ -304,7 +304,7 @@ export function hasProblems(
 	return Boolean(details && (details.load_failure || details.recent_failures?.length));
 }
 
-/** What one catalogued version asks for and offers (developers only). */
+/** What one catalogued version asks for and offers (super users only). */
 export interface PluginDetails {
 	plugin: string;
 	version: string;

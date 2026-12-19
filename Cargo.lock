@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "aether"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_authentication",
  "aether_core",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "aether_ai"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "aether_auth_bridge"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "aether_authentication"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "aether_core",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "aether_communication"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "aether_core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_ai",
  "aether_communication",
@@ -243,6 +243,7 @@ dependencies = [
  "time",
  "tokio",
  "toml 1.1.5+spec-1.1.0",
+ "tower",
  "twilio",
  "url",
  "wat",
@@ -250,9 +251,10 @@ dependencies = [
 
 [[package]]
 name = "aether_core_api"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_ai",
+ "aether_authentication",
  "aether_communication",
  "aether_core",
  "aether_docs",
@@ -281,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "aether_core_base"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "aether_communication",
@@ -324,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "aether_docs"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ammonia",
  "async-trait",
@@ -341,15 +343,15 @@ dependencies = [
 
 [[package]]
 name = "aether_document"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "aether_flutterwave_integration"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "aether_kernel"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_ai",
  "aether_communication",
@@ -393,6 +395,7 @@ dependencies = [
  "rhai",
  "s3_storage",
  "schemars",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -409,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "aether_localization"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "log",
  "serde",
@@ -419,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "aether_modem_pay_integration"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -430,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "aether_ocr"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -440,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "aether_orm"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "include_dir",
@@ -455,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "aether_paystack_integration"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -466,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "aether_report"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -478,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "aether_security"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "include_dir",
  "serde",
@@ -488,7 +491,7 @@ dependencies = [
 
 [[package]]
 name = "aether_sfu"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -505,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "aether_storage"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -518,11 +521,11 @@ dependencies = [
 
 [[package]]
 name = "aether_stripe_integratio"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "aether_web"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "axum",
  "include_dir",
@@ -548,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "africas_talking"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -680,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "anthropic"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_ai",
  "aether_communication",
@@ -878,7 +881,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auth0"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "async-trait",
@@ -887,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "authentik"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "async-trait",
@@ -1183,7 +1186,7 @@ checksum = "36f64beae40a84da1b4b26ff2761a5b895c12adc41dc25aaee1c4f2bbfe97a6e"
 
 [[package]]
 name = "bravo"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "brotli"
@@ -1598,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "collabora"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -2490,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "docusign"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "dtoa"
@@ -3264,11 +3267,11 @@ dependencies = [
 
 [[package]]
 name = "google_drive"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "google_map"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "group"
@@ -3881,7 +3884,7 @@ dependencies = [
 
 [[package]]
 name = "imap"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -4119,7 +4122,7 @@ dependencies = [
 
 [[package]]
 name = "jitsi"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -4132,7 +4135,7 @@ dependencies = [
 
 [[package]]
 name = "jmap"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -4239,7 +4242,7 @@ dependencies = [
 
 [[package]]
 name = "keycloak"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "async-trait",
@@ -4277,7 +4280,7 @@ dependencies = [
 
 [[package]]
 name = "ldap"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "async-trait",
@@ -4418,7 +4421,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "liteparse"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "aether_ocr",
@@ -4429,7 +4432,7 @@ dependencies = [
 
 [[package]]
 name = "local_storage"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_storage",
  "bytes",
@@ -4581,7 +4584,7 @@ dependencies = [
 
 [[package]]
 name = "mailgun"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "manyhow"
@@ -4650,7 +4653,7 @@ dependencies = [
 
 [[package]]
 name = "mayan_edms"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "maybe-owned"
@@ -4704,7 +4707,7 @@ dependencies = [
 
 [[package]]
 name = "microsoft_extra"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "async-trait",
@@ -4914,7 +4917,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nextcloud"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "nix"
@@ -5185,7 +5188,7 @@ dependencies = [
 
 [[package]]
 name = "oidc"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_auth_bridge",
  "async-trait",
@@ -5203,7 +5206,7 @@ dependencies = [
 
 [[package]]
 name = "ollama"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_ai",
  "aether_communication",
@@ -5236,7 +5239,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "open_street_map"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -5248,7 +5251,7 @@ dependencies = [
 
 [[package]]
 name = "openai_compatible"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_ai",
  "aether_communication",
@@ -5373,7 +5376,7 @@ checksum = "17359afc20d7ab31fdb42bb844c8b3bb1dabd7dcf7e68428492da7f16966fcef"
 
 [[package]]
 name = "payment_integration"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "pbkdf2"
@@ -5636,7 +5639,7 @@ dependencies = [
 
 [[package]]
 name = "postmark"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "potential_utf"
@@ -6283,7 +6286,7 @@ dependencies = [
 
 [[package]]
 name = "resend"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -6761,7 +6764,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3_storage"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_storage",
  "object_store",
@@ -7227,7 +7230,7 @@ dependencies = [
 
 [[package]]
 name = "smtp"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -8351,7 +8354,7 @@ dependencies = [
 
 [[package]]
 name = "termii"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -8865,7 +8868,7 @@ dependencies = [
 
 [[package]]
 name = "twilio"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aether_communication",
  "async-trait",
@@ -9683,7 +9686,7 @@ checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "whatsapp"
-version = "0.5.1"
+version = "0.6.0"
 
 [[package]]
 name = "which"

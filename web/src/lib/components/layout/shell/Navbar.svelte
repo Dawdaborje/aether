@@ -71,7 +71,7 @@
 		{#if authSession.isDeveloper}
 			<span
 				class="hidden rounded-full bg-sidebar-primary/15 px-2.5 py-0.5 text-[10px] font-semibold tracking-[0.14em] text-sidebar-primary uppercase ring-1 ring-sidebar-primary/30 ring-inset sm:inline"
-				>Developer</span
+				>{authSession.isSuperUser ? 'Super user' : 'Developer'}</span
 			>
 		{/if}
 		{#if authSession.isUser}

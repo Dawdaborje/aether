@@ -123,6 +123,10 @@ fn walk(node: &mut Value, inherited: Option<&str>, models: &ModelDefs) {
     }
 
     let current = current.map(str::to_string);
+    // A list with no `source` shows the model's records: without `<columns>`, the model's list columns.
+    if let Some(model) = current.as_deref().and_then(|name| models.get(name)) {
+        add_model_columns(object, model);
+    }
     if let Some(Value::Array(children)) = object.get_mut("children") {
         for child in children {
             walk(child, current.as_deref(), models);
@@ -130,9 +134,35 @@ fn walk(node: &mut Value, inherited: Option<&str>, models: &ModelDefs) {
     }
 }
 
+fn add_model_columns(node: &mut Map<String, Value>, model: &Value) {
+    let kind = node.get("type").and_then(Value::as_str);
+    let view = node.get("viewType").and_then(Value::as_str);
+    let list = kind == Some("list") || (kind == Some("view") && matches!(view, None | Some("list")));
+    if !list || node.contains_key("source") {
+        return;
+    }
+    let children = node.entry("children").or_insert_with(|| Value::Array(Vec::new()));
+    let Some(children) = children.as_array_mut() else {
+        return;
+    };
+    if children.iter().any(|child| child["type"] == "columns") {
+        return;
+    }
+    let listed: Vec<&Value> = match model.pointer("/view/list").and_then(Value::as_array) {
+        Some(names) if !names.is_empty() => names.iter().collect(),
+        _ => model.get("title_field").into_iter().collect(),
+    };
+    let columns: Vec<Value> = listed
+        .into_iter()
+        .filter_map(Value::as_str)
+        .map(|name| serde_json::json!({ "type": "column", "field": name, "sortable": true }))
+        .collect();
+    children.push(serde_json::json!({ "type": "columns", "children": columns }));
+}
+
 /// The fields `card` (and the model's title) names, as hinted column nodes.
 fn card_fields(model: &Value, card: &Value) -> Value {
-    let single = ["title", "subtitle", "image", "badge"]
+    let single = ["title", "subtitle", "image", "badge", "date"]
         .iter()
         .filter_map(|key| card.get(*key));
     let more = card
@@ -386,6 +416,22 @@ mod tests {
         assert_eq!(views[0]["modelCardFields"][0]["modelType"], "string");
         assert_eq!(views[1]["modelLayout"], "rows");
         assert!(views[2].get("modelLayout").is_none());
+    }
+
+    #[test]
+    fn a_list_without_a_source_gets_the_models_columns() {
+        let models = index_models(vec![(
+            "lead".into(),
+            json!({ "name": "lead", "fields": [{ "name": "name", "type": "string" }], "view": { "list": ["name"] } }),
+        )]);
+        let mut tree = json!({ "type": "page", "model": "lead", "children": [
+            { "type": "view", "viewType": "list" },
+            { "type": "view", "viewType": "list", "source": "leads" }
+        ] });
+        annotate_fields(&mut tree, &models);
+        let column = &tree["children"][0]["children"][0]["children"][0];
+        assert_eq!((&column["field"], &column["modelType"]), (&json!("name"), &json!("string")));
+        assert!(tree["children"][1].get("children").is_none());
     }
 
     #[test]

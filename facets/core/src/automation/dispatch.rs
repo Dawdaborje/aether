@@ -19,22 +19,26 @@ use super::place::{Bound, Company};
 use super::{AutomationError, KIND, MAX_DEPTH, setting, variables};
 
 #[derive(Debug, Deserialize, SurrealValue)]
-pub(super) struct Row {
-    key: String,
-    record: String,
-    op: String,
-    model: String,
-    record_before: Option<Value>,
-    record_after: Option<Value>,
-    changed: Vec<String>,
-    actor: Option<String>,
-    on_behalf_of: Option<String>,
+pub(crate) struct Row {
+    pub(crate) key: String,
+    pub(crate) record: String,
+    pub(crate) op: String,
+    /// The table.
+    pub(crate) model: String,
+    pub(crate) record_before: Option<Value>,
+    pub(crate) record_after: Option<Value>,
+    /// Columns.
+    pub(crate) changed: Vec<String>,
+    pub(crate) actor: Option<String>,
+    pub(crate) on_behalf_of: Option<String>,
+    /// The request the write was part of, as in `data_access`.
+    pub(crate) request_id: Option<String>,
     depth: i64,
     chain: Vec<String>,
     /// The one automation a manual run is for.
     automation: Option<String>,
     /// The company whose database the row was found in.
-    scope: Option<String>,
+    pub(crate) scope: Option<String>,
 }
 
 impl Row {
@@ -50,6 +54,7 @@ impl Row {
             changed: Vec::new(),
             actor: Some(actor),
             on_behalf_of: None,
+            request_id: None,
             depth: 0,
             chain: Vec::new(),
             automation: None,
@@ -92,10 +97,12 @@ pub async fn drain(state: &AppState, org_db: &str, limit: usize) -> Result<usize
     let off: Vec<(String, String)> = response.take(1)?;
     let off: HashSet<(String, String)> = off.into_iter().collect();
 
+    let approving = crate::approvals::approving(state, org_db).await.map_err(AutomationError::Other)?;
+    let elsewhere = approving.iter().any(|model| model.schema.scope.is_some() || model.schema.shared);
     let mut places = vec![(None, db, "")];
-    // shortcut: with any automation, every pass lists the companies and asks each for rows; keep a
+    // shortcut: with any automation or approval, every pass lists the companies and asks each for rows; keep a
     // note of which have some when an organization has many companies.
-    if !definitions.is_empty() {
+    if !definitions.is_empty() || elsewhere {
         let databases = state.databases();
         let keys = crate::company_db::list(databases, org_db).await.map_err(|error| AutomationError::Other(error.to_string()))?;
         for key in keys {
@@ -111,7 +118,7 @@ pub async fn drain(state: &AppState, org_db: &str, limit: usize) -> Result<usize
         let found = data
             .query(format!(
                 "SELECT <string> record::id(id) AS key, record, op, model, record_before, record_after, changed, \
-                 actor, on_behalf_of, depth, chain, automation, created_at FROM automation_outbox {mine}ORDER BY created_at LIMIT $limit;"
+                 actor, on_behalf_of, request_id, depth, chain, automation, created_at FROM automation_outbox {mine}ORDER BY created_at LIMIT $limit;"
             ))
             .bind(("org", org_db.to_string()))
             .bind(("limit", limit as i64))
@@ -125,6 +132,14 @@ pub async fn drain(state: &AppState, org_db: &str, limit: usize) -> Result<usize
         };
         'rows: for mut row in rows {
             row.scope.clone_from(&scope);
+            // Boxed: opening a request calls plugins (who is in a company), which is deep.
+            if let Some(model) = approving.iter().find(|model| model.schema.table == row.model) {
+                // One that cannot be handled now waits for the next pass, and holds nobody else up.
+                if let Err(error) = Box::pin(crate::approvals::on_write(state, org_db, model, &row)).await {
+                    log::warn!("{org_db}: the approval of {} waits: {error}", row.record);
+                    continue 'rows;
+                }
+            }
             for stored in definitions.iter().filter(|stored| {
                 stored.model_table == row.model
                     && row.automation.as_ref().is_none_or(|only| *only == format!("{}.{}", stored.plugin, stored.name))
@@ -290,19 +305,34 @@ pub(super) async fn matches(
     let Some(Value::Object(when)) = definition.body.get("when") else {
         return Ok(true);
     };
-    let filter = Filter::parse(when).map_err(|error| error.to_string())?;
     let known = variables(
         schema,
         row.record_before.as_ref(),
         row.record_after.as_ref(),
         row.actor.as_deref(),
     );
-    let filter = crate::data_model::rules::bind(filter, &known);
+    let snapshot = row.record_after.clone().or_else(|| row.record_before.clone()).unwrap_or_else(|| json!({}));
+    holds(data, schema, when, &known, snapshot).await
+}
+
+/// Whether a stored record matches `when`, its `$variables` standing for `known`.
+pub(crate) async fn holds(
+    data: &crate::databases::Db,
+    schema: &ModelSchema,
+    when: &serde_json::Map<String, Value>,
+    known: &HashMap<String, Value>,
+    snapshot: Value,
+) -> Result<bool, String> {
+    let filter = Filter::parse(when).map_err(|error| error.to_string())?;
+    let filter = crate::data_model::rules::bind(filter, known);
+    // Nothing matches a comparison with a variable that has no value.
+    if filter == Filter::Never {
+        return Ok(false);
+    }
     let compiled = compile_filter(&filter, schema, "w").map_err(|error| error.to_string())?;
     if compiled.sql.is_empty() {
         return Ok(true);
     }
-    let snapshot = row.record_after.clone().or_else(|| row.record_before.clone()).unwrap_or_else(|| json!({}));
     let mut query = data
         .query(format!("SELECT VALUE true FROM [$snapshot] WHERE {} LIMIT 1;", compiled.sql))
         .bind(("snapshot", snapshot));

@@ -1964,6 +1964,22 @@ pub(super) async fn plan_create_with<'a>(
             super::integrity::refresh_parents(schema, &mut extra)?;
         }
     }
+    let only_approved = guard::approval_targets(grant);
+    if let (false, Some(schema), Some(workflow)) =
+        (only_approved.is_empty(), &grant.schema, grant.rules.as_ref().and_then(|rules| rules.workflow.as_ref()))
+    {
+        // Nobody creates a record in a state only an approval reaches, administrators included.
+        let column = schema.column_id(&workflow.field)?;
+        validate_field_name(column)?;
+        extra.after.push(format!(
+            "IF array::len((SELECT VALUE id FROM $rows[0].id WHERE {column} IN $d30015)) > 0 {{ THROW $d30016; }};"
+        ));
+        binds.push((
+            "d30016".to_string(),
+            JsonValue::String(format!("aether-denied: a new `{model}` record cannot start in a state only an approval reaches")),
+        ));
+        binds.push(("d30015".to_string(), JsonValue::Array(only_approved.into_iter().map(JsonValue::String).collect())));
+    }
     if let (Some((field, states)), Some(schema)) =
         (guard::workflow_initial(ctx, grant).await?, &grant.schema)
     {
@@ -2235,6 +2251,21 @@ async fn workflow_move(
     let Some(to) = set.get(&column).and_then(JsonValue::as_str) else {
         return Ok(());
     };
+    // Checked before anyone's exemption: administrators and the kernel's jobs are held to it too.
+    if let Some(scope) = guard::approval_scope(grant, ctx, to, "d9a")? {
+        extra.before.push(format!(
+            "IF array::len((SELECT VALUE id FROM type::record($__table, $__key) WHERE {})) = 0 {{ THROW $d30013; }};",
+            scope.sql
+        ));
+        binds.extend(scope.binds);
+        binds.push((
+            "d30013".to_string(),
+            JsonValue::String(format!(
+                "aether-denied: a `{model}` record moves to `{to}` only through its approval: request approval instead"
+            )),
+        ));
+        return Ok(());
+    }
     let Some(scope) = guard::workflow_scope(ctx, grant, to, "d9").await? else {
         return Err(refuse(to));
     };

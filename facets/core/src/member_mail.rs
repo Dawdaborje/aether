@@ -59,12 +59,18 @@ pub async fn queue_email(
 
 /// The origin for links in an organization's emails: its `domain` setting, else the global one,
 /// else a guess from the server's own configuration ([`public_base`]).
+///
+/// An empty `org_db` is someone who is in no organization yet: the global setting alone.
 pub async fn public_base_for(state: &AppState, org_db: &str) -> String {
     let org = crate::tenancy::OrgRef {
         slug: org_db.to_string(),
         db_name: org_db.to_string(),
     };
-    match crate::application::settings::get_org_setting_text(state, &org, DOMAIN_KEY).await {
+    let domain = match org_db {
+        "" => crate::application::settings::get_setting_text(state, DOMAIN_KEY).await,
+        _ => crate::application::settings::get_org_setting_text(state, &org, DOMAIN_KEY).await,
+    };
+    match domain {
         Ok(Some(text)) => {
             if let Some(origin) = origin_from_domain(&text) {
                 return origin;

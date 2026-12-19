@@ -29,10 +29,9 @@ pub async fn me(
         session.user.id.table.as_str(),
         session.user.id.key.to_sql()
     );
-    let is_developer = session.user.is_super_user;
 
     let mut roles: Vec<String> = Vec::new();
-    // A developer manages an organization only through the roles they hold in it.
+    // A super user manages an organization only through the roles they hold in it.
     let mut can_manage = false;
     let mut can_manage_org = false;
     let mut can_manage_roles = false;
@@ -40,6 +39,8 @@ pub async fn me(
     // Developer of the current organization: made one of it (being a developer elsewhere is not enough).
     let mut is_org_dev = false;
     let mut is_owner = false;
+    // A super user inside an organization that is not theirs: the app keeps saying so.
+    let mut visiting = false;
 
     // Prefer the stored session org; fall back to the sole membership (Apps already does).
     let effective_org = match effective_org_database(&state, &session).await {
@@ -72,6 +73,7 @@ pub async fn me(
                 can_manage_roles = permissions.can_manage_roles;
                 kernel_permissions = permissions.permissions;
                 is_org_dev = permissions.is_org_developer;
+                visiting = session.user.is_super_user && !permissions.is_member;
                 roles = permissions.roles;
             }
             Err(error) => log::warn!("me: permissions in `{org_db}`: {error}"),
@@ -86,7 +88,6 @@ pub async fn me(
             "display_name": session.user.display_name,
             "avatar_url": avatar_url_for(session.user.avatar_file.as_deref()),
             "is_super_user": session.user.is_super_user,
-            "is_developer": is_developer,
         },
         "session": {
             "provider": session.provider,
@@ -100,6 +101,7 @@ pub async fn me(
         "can_manage_roles": can_manage_roles,
         "permissions": kernel_permissions,
         "is_org_developer": is_org_dev,
+        "visiting": visiting,
     }));
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -219,7 +221,7 @@ pub async fn get_avatar(
 }
 
 /// A colleague's profile photo: shown beside their messages. Only people who share an organization with the
-/// signed-in person (or a developer) may fetch it.
+/// signed-in person (or a super user) may fetch it.
 pub async fn get_member_avatar(
     State(state): State<AppState>,
     AuthSession(session): AuthSession,

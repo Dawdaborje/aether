@@ -2,6 +2,7 @@
 //! Run one file's tests with `cargo test -p aether_core --test it <file>::`.
 
 mod api_tokens;
+mod approvals;
 mod audit_chain;
 mod automation_runs;
 mod automation_scopes;
@@ -20,6 +21,7 @@ mod scheduler;
 mod schema_status;
 mod scope_jobs;
 mod scope_owned;
+mod settings_levels;
 mod sign_in_challenge;
 mod tenant_scopes;
 mod webhook_commands;

@@ -561,6 +561,8 @@ async fn catalog_for(
         for item in items
             .iter()
             .filter(|i| item_ids.iter().any(|id| id == &i.id))
+            // These have a page of their own, which explains them together.
+            .filter(|i| !i.s_key.starts_with(crate::sign_up::KEY_PREFIX))
         {
             let (value, source) = if let Some(v) = org_overrides.get(&item.s_key) {
                 (v.clone(), "org".to_string())
@@ -619,6 +621,48 @@ async fn catalog_for(
     }
 
     Ok(catalog)
+}
+
+/// Remove an organization's own value, so the global one applies again. Returns what applies now.
+pub async fn clear_org_setting(
+    state: &AppState,
+    key: &str,
+    org: &OrgRef,
+) -> Result<SettingValue, SettingsError> {
+    state
+        .org(&org.db_name)
+        .await?
+        .query("DELETE settings_items WHERE s_key = $key;")
+        .bind(("key", key.to_string()))
+        .await?
+        .check()?;
+    bust_setting_warm(&state.cache, key, Some(org));
+    lookup(state, key, Some(org))
+        .await?
+        .map(masked)
+        .ok_or_else(|| SettingsError::NotFound(key.into()))
+}
+
+/// How many organizations in use have their own value, by setting key.
+pub async fn count_overrides(
+    state: &AppState,
+) -> Result<std::collections::BTreeMap<String, usize>, SettingsError> {
+    use futures::{StreamExt, TryStreamExt};
+    let names = crate::access::org_databases::refresh(state).await?;
+    // shortcut: asks every organization's database on each call, keep the counts in core once there are thousands.
+    let keys: Vec<Vec<String>> = futures::stream::iter(names)
+        .map(|name| async move {
+            let mut found = state.org(&name).await?.query("SELECT VALUE s_key FROM settings_items;").await?.check()?;
+            found.take(0)
+        })
+        .buffer_unordered(8)
+        .try_collect::<Vec<Vec<String>>>()
+        .await?;
+    let mut counts = std::collections::BTreeMap::new();
+    for key in keys.into_iter().flatten() {
+        *counts.entry(key).or_default() += 1;
+    }
+    Ok(counts)
 }
 
 /// Persist a setting value. With org context → org `settings_items`; else global.
@@ -686,6 +730,14 @@ pub async fn set_setting(
             "org.timezone" => value.as_str().is_some_and(|zone| {
                 crate::scheduler::schedule::Recurrence::parse(Some("0 0 * * *"), None, Some(zone)).is_ok()
             }),
+            _ if key.starts_with(crate::sign_up::KEY_PREFIX) => {
+                // Where there are many organizations, who may sign up is the whole server's affair.
+                if org.is_some_and(|org| crate::sign_up::sole_org(state).as_deref() != Some(org.db_name.as_str())) {
+                    return Err(SettingsError::Invalid("sign-up is set for the whole server".into()));
+                }
+                crate::sign_up::check_setting(key, &value).map_err(SettingsError::Invalid)?;
+                true
+            }
             _ => true,
         };
         if !valid {
@@ -705,16 +757,7 @@ pub async fn set_setting(
     if let Some(org) = org {
         let org_db = state.org(&org.db_name).await?;
         if secret && is_blank(&stored) {
-            org_db
-                .query("DELETE settings_items WHERE s_key = $key;")
-                .bind(("key", key.to_string()))
-                .await?
-                .check()?;
-            bust_setting_warm(&state.cache, key, Some(org));
-            return lookup(state, key, Some(org))
-                .await?
-                .map(masked)
-                .ok_or_else(|| SettingsError::NotFound(key.into()));
+            return clear_org_setting(state, key, org).await;
         }
         let mut existing = org_db
             .query(
@@ -769,6 +812,8 @@ pub async fn set_setting(
         }));
     }
 
+    // Clearing the organizations' copies below uses the cached list of them, which may lack a new one.
+    crate::access::org_databases::refresh(state).await?;
     let mut updated = core
         .query("UPDATE gl_settings_items SET s_value = $value WHERE s_key = $key RETURN AFTER;")
         .bind(("key", key.to_string()))

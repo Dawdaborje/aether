@@ -52,7 +52,7 @@ mod tests {
     fn bundle_has_the_sections() {
         let b = bundle();
         assert!(b.docs.len() > 40, "{} docs", b.docs.len());
-        for section in ["guide", "architecture", "plugin", "capabilities"] {
+        for section in ["guide", "architecture", "roadmap", "plugin", "capabilities"] {
             assert!(b.docs.iter().any(|d| d.section == section), "no {section} pages");
         }
         assert!(b.capabilities.len() >= 19);
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn proposals_are_marked() {
-        assert_eq!(doc("architecture/federation").unwrap().status, Status::Proposal);
+        assert_eq!(doc("roadmap/federation").unwrap().status, Status::Proposal);
         assert_eq!(doc("architecture/models").unwrap().status, Status::Stable);
     }
 

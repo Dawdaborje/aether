@@ -7,7 +7,7 @@
 	import { landingPath } from '$lib/auth/landing';
 	import { onMount } from 'svelte';
 
-	// Developer tools are for developers (the superuser account) only.
+	// Super users get every tool; a developer those that look inside their own organization.
 	onMount(() => {
 		if (!authSession.isDeveloper) {
 			void goto(resolve(landingPath(authSession.me?.user)));
@@ -15,9 +15,10 @@
 	});
 
 	type Tool = { name: string; description: string; href: string; icon: string };
-	const groups: { title: string; tools: Tool[] }[] = [
+	const allGroups: { title: string; superUser?: boolean; tools: Tool[] }[] = [
 		{
 			title: 'Build',
+			superUser: true,
 			tools: [
 				{
 					name: 'Models',
@@ -41,7 +42,7 @@
 				{
 					name: 'Schema',
 					description:
-						'The core and organization databases: every migration (applied, pending or changed) and their tables.',
+						'Every migration of the database (applied, pending or changed) and its tables.',
 					href: '/desk/studio/schema',
 					icon: 'database'
 				},
@@ -55,6 +56,7 @@
 			]
 		}
 	];
+	const groups = $derived(allGroups.filter((group) => !group.superUser || authSession.isSuperUser));
 </script>
 
 {#if authSession.isDeveloper}
@@ -62,7 +64,11 @@
 	<div class="w-full max-w-6xl space-y-8 px-4 py-6 md:px-6">
 		<header class="space-y-1">
 			<h1 class="text-2xl font-normal tracking-tight md:text-3xl">Developer tools</h1>
-			<p class="text-sm text-muted-foreground">Build plugins and look inside the running system.</p>
+			<p class="text-sm text-muted-foreground">
+				{authSession.isSuperUser
+					? 'Build plugins and look inside the running system.'
+					: 'Look inside the organization you are a developer of.'}
+			</p>
 		</header>
 
 		{#each groups as group (group.title)}

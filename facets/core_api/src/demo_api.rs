@@ -3,7 +3,7 @@
 //! * `GET  /api/ui/demo?org=<db>` — plugins installed in that org that offer demo generators.
 //! * `POST /api/ui/demo/generate` — run the generator for one model with a `count`.
 //!
-//! Developer-only. The plugin owns what to create; the kernel only discovers and invokes.
+//! Super users only. The plugin owns what to create; the kernel only discovers and invokes.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -19,7 +19,7 @@ use serde_json::json;
 use surrealdb::types::SurrealValue;
 
 use crate::plugin_commands::{self as commands, CommandError, CommandInfo};
-use aether_core::application::settings_api::require_session;
+use aether_core::application::settings_api::require_superuser;
 use aether_core::plugin_manager::model_edit::models_of_version;
 use aether_core::plugin_manager::models::plugin_def::PluginCommandDef;
 use aether_core::state::AppState;
@@ -169,7 +169,7 @@ async fn list_demo(
     headers: HeaderMap,
     Query(query): Query<ListQuery>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let org = query.org.trim();
@@ -250,7 +250,7 @@ async fn generate_demo(
     headers: HeaderMap,
     Json(body): Json<GenerateBody>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let org = body.org.trim();

@@ -46,6 +46,7 @@ pub(crate) const MAX_ROUTE_BYTES: usize = 200;
 /// requests the root page as `/api/ui/pages/` (empty slug).
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/ui/list-records", axum::routing::post(list_records))
         .route("/api/ui/pages", get(get_root_page))
         .route("/api/ui/pages/", get(get_root_page))
         .route("/api/ui/pages/{*slug}", get(get_page))
@@ -97,8 +98,8 @@ impl PageRow {
 pub(crate) struct PageAccess {
     /// The signed-in member, if any. `identify` has already downgraded users who do not belong to the organization.
     user: Option<String>,
-    /// Unrestricted developers open `Developer` screens; everything else needs roles like anyone.
-    is_developer: bool,
+    /// Super users open `SuperUser` and `Developer` screens; everything else needs roles like anyone.
+    is_super_user: bool,
     user_roles: Vec<String>,
     /// Every role defined in the organization (a page that names no roles needs one of its own plugin's).
     org_roles: Vec<String>,
@@ -122,18 +123,18 @@ impl PageAccess {
     }
 
     /// Roles only: what [`Self::may_open`] needs. The page path uses it, so serving a page does not pay for the
-    /// screen flags; [`Self::may_open_screen`] then opens only `Member` and `Developer` screens.
+    /// screen flags; [`Self::may_open_screen`] then opens only `Member` screens, and a super user's.
     pub(crate) async fn for_pages(state: &AppState, identity: &Identity) -> Result<Self, Refusal> {
         let user = match &identity.actor {
             Actor::User(user_id) => Some(user_id.clone()),
             _ => None,
         };
-        let is_developer = identity
+        let is_super_user = identity
             .session
             .as_ref()
             .map(|session| session.user.is_super_user)
             .unwrap_or(false);
-        let mut access = Self { user, is_developer, user_roles: Vec::new(), org_roles: Vec::new(), flags: None };
+        let mut access = Self { user, is_super_user, user_roles: Vec::new(), org_roles: Vec::new(), flags: None };
         if let Some(user_id) = &access.user {
             let org_db = state
                 .org(&identity.org_db)
@@ -170,9 +171,100 @@ impl PageAccess {
             Gate::Member => true,
             Gate::ManageUsers => has(|p| p.can_manage_users),
             Gate::ManageRoles => has(|p| p.can_manage_roles),
-            Gate::OrgDeveloper => has(|p| p.is_org_developer),
+            Gate::Developer => self.is_super_user || has(|p| p.is_org_developer),
             Gate::ManageOrg => has(|p| p.can_manage_org),
-            Gate::Developer => self.is_developer,
+            Gate::SuperUser => self.is_super_user,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ListRecords {
+    /// The address of the page showing the list.
+    route: String,
+    /// The plugin of that list (a contributed tab's is not the page's).
+    plugin: String,
+    model: String,
+    /// `filter`, `q`, `fields`, `order`, `limit`, `offset`: as `db::search` takes them.
+    #[serde(flatten)]
+    search: serde_json::Map<String, Value>,
+}
+
+/// Whether `tree` has a `<view type="list">` of `model` that names no `source`.
+fn declares_model_list(tree: &Value, model: &str, inherited: Option<&str>) -> bool {
+    let own = tree["model"].as_str().filter(|name| !name.is_empty()).or(inherited);
+    let list = tree["type"] == "list" || (tree["type"] == "view" && matches!(tree["viewType"].as_str(), None | Some("list")));
+    if list && own == Some(model) && tree["source"].as_str().is_none_or(str::is_empty) {
+        return true;
+    }
+    tree["children"]
+        .as_array()
+        .is_some_and(|children| children.iter().any(|child| declares_model_list(child, model, own)))
+}
+
+/// `POST /api/ui/list-records`: the rows of a list that has a `model` and no `source`. It is `db::search` in the
+/// context of the page's plugin and as the person, so the plugin's grants, the model's rules and the company apply.
+/// Answered only for a page the person may open and that declares such a list: nothing else becomes readable.
+// shortcut: a list that reaches the page through `<use component>` is not found; declare it on the page.
+async fn list_records(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    uri: Uri,
+    axum::Json(body): axum::Json<ListRecords>,
+) -> Response {
+    let refuse = |status: StatusCode, message: &str| (status, axum::Json(json!({ "error": message }))).into_response();
+    let peer_ip = peer.map(|Extension(ConnectInfo(address))| address.ip());
+    let mut identity = match identify(&state, &headers, peer_ip, &uri).await {
+        Ok(identity) => identity,
+        Err(error) => {
+            let (status, message) = error.http();
+            return refuse(status, message);
+        }
+    };
+    let Actor::User(user) = identity.actor.clone() else {
+        return refuse(StatusCode::UNAUTHORIZED, "not authenticated");
+    };
+    let mut found = match resolve(&state, &mut identity, &body.route).await {
+        Ok(found) => found,
+        Err(refusal) => return refuse(refusal.status, "page not found"),
+    };
+    let tabs = permitted_contributions(&state, &identity, &mut found).await;
+    let declared = std::iter::once(&found.page)
+        .chain(&tabs)
+        .any(|page| page.plugin_name == body.plugin && declares_model_list(&page.component_tree, &body.model, None));
+    if !declared {
+        return refuse(StatusCode::NOT_FOUND, "this page has no such list");
+    }
+    let request = &identity.audit.request_id;
+    let loaded = crate::plugin_manager::api::host_for_user(&state, &identity.org_db, &user, &body.plugin, "records:list", request).await;
+    let (plugin, person) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            return refuse(status, &error.message);
+        }
+    };
+    let mut payload = serde_json::Map::new();
+    for key in ["filter", "q", "fields", "order", "limit", "offset"] {
+        if let Some(value) = body.search.get(key) {
+            payload.insert(key.into(), value.clone());
+        }
+    }
+    // The model's own order, else newest first.
+    payload.entry("order").or_insert_with(|| {
+        let sort = plugin.models.iter().find(|model| model.name == body.model).and_then(|model| model.view.as_ref()?.sort.first());
+        json!(sort.map_or_else(
+            || "-id".to_string(),
+            |key| if key.dir.as_deref() == Some("desc") { format!("-{}", key.field) } else { key.field.clone() },
+        ))
+    });
+    payload.insert("model".into(), json!(body.model));
+    match crate::kernel::kernel_command(&person, "db::search", Value::Object(payload)).await {
+        Ok(mut reply) => axum::Json(reply["data"].take()).into_response(),
+        Err(error) => {
+            log::warn!("list of `{}.{}`: {error}", body.plugin, body.model);
+            refuse(StatusCode::BAD_REQUEST, &error.to_string())
         }
     }
 }
@@ -346,7 +438,7 @@ pub(crate) fn extends_of(tree: &Value) -> Option<Vec<&str>> {
     (!targets.is_empty()).then_some(targets)
 }
 
-/// The contributions this caller may see: those with `roles` they hold (a developer holds all).
+/// The contributions this caller may see: those with `roles` they hold.
 async fn permitted_contributions(
     state: &AppState,
     identity: &Identity,
@@ -513,14 +605,14 @@ async fn page_model_info(state: &AppState, page: &PageRow) -> Result<Option<Mode
         .map(|(_, definition)| ModelInfo::from_definition(definition)))
 }
 
-/// The roles the caller holds, and whether they are a developer (for overlay conditions only).
+/// The roles the caller holds, and whether they are a super user (for overlay conditions only).
 async fn caller_roles(state: &AppState, identity: &Identity) -> (Vec<String>, bool) {
-    let developer = identity
+    let super_user = identity
         .session
         .as_ref()
         .is_some_and(|session| session.user.is_super_user);
     let Actor::User(user_id) = &identity.actor else {
-        return (Vec::new(), developer);
+        return (Vec::new(), super_user);
     };
     let roles = async {
         let org = state.org(&identity.org_db).await.ok()?;
@@ -530,7 +622,7 @@ async fn caller_roles(state: &AppState, identity: &Identity) -> (Vec<String>, bo
     }
     .await
     .unwrap_or_default();
-    (roles, developer)
+    (roles, super_user)
 }
 
 /// Apply the organization's published overlays of the page to its tree: those for everyone,
@@ -549,7 +641,7 @@ async fn apply_overlays(
     let Some(model) = page_model_info(state, &found.page).await? else {
         return Ok(());
     };
-    let (roles, developer) = caller_roles(state, identity).await;
+    let (roles, super_user) = caller_roles(state, identity).await;
     let documents: Vec<&Value> = stored
         .iter()
         .filter(|overlay| {
@@ -562,7 +654,7 @@ async fn apply_overlays(
     }
     let context = OverlayContext {
         roles,
-        developer,
+        super_user,
         params: found.params.clone().into_iter().collect(),
     };
     for problem in overlays::apply(&mut found.page.component_tree, &documents, &model, &context) {
@@ -697,7 +789,7 @@ pub fn preview_overlays(
     };
     let context = OverlayContext {
         roles,
-        developer: false,
+        super_user: false,
         params: Default::default(),
     };
     overlays::apply(&mut page.tree, documents, model, &context)
@@ -887,8 +979,13 @@ pub async fn translator(
     state: &AppState,
     identity: &Identity,
 ) -> Result<aether_localization::Translator, surrealdb::Error> {
-    let org = state.org(&identity.org_db).await?;
-    let installed = installed::list_cached(&state.cache, &identity.org_db, &org).await?;
+    translator_in(state, &identity.org_db).await
+}
+
+/// The text of every plugin enabled in organization `org_db`.
+pub async fn translator_in(state: &AppState, org_db: &str) -> Result<aether_localization::Translator, surrealdb::Error> {
+    let org = state.org(org_db).await?;
+    let installed = installed::list_cached(&state.cache, org_db, &org).await?;
     let installed = installed::enabled_pairs(&installed);
     let core = state.core().await?;
     crate::plugin_manager::i18n::translator_for_cached(Some(&state.cache), &core, &installed).await
@@ -1193,11 +1290,11 @@ mod tests {
         }
     }
 
-    fn access(user: bool, is_developer: bool, roles: &[&str], org_roles: &[&str], flags: Option<MemberPermissions>) -> PageAccess {
+    fn access(user: bool, is_super_user: bool, roles: &[&str], org_roles: &[&str], flags: Option<MemberPermissions>) -> PageAccess {
         let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
         PageAccess {
             user: user.then(|| "users:ann".to_string()),
-            is_developer,
+            is_super_user,
             user_roles: list(roles),
             org_roles: list(org_roles),
             flags,
@@ -1237,7 +1334,7 @@ mod tests {
         assert!(access(true, false, &["crm.sales"], &["crm.sales", "hr.clerk"], None).may_open(&plain));
         assert!(access(true, false, &["hr.clerk"], &["hr.clerk"], None).may_open(&plain), "a plugin without roles is open to members with a role");
         assert!(!access(true, false, &[], &["hr.clerk"], None).may_open(&plain), "a member with no roles sees nothing");
-        // Being a developer opens no plugin page: the roles decide.
+        // Being a super user opens no plugin page: the roles decide.
         assert!(!access(true, true, &[], &["crm.sales"], None).may_open(&sales));
         assert!(access(true, true, &["crm.sales"], &["crm.sales"], None).may_open(&sales));
     }
@@ -1245,7 +1342,7 @@ mod tests {
     #[test]
     fn may_open_screen_checks_every_gate() {
         use crate::system_screens::Gate;
-        let all = [Gate::Member, Gate::ManageUsers, Gate::ManageRoles, Gate::OrgDeveloper, Gate::ManageOrg, Gate::Developer];
+        let all = [Gate::Member, Gate::ManageUsers, Gate::ManageRoles, Gate::Developer, Gate::ManageOrg, Gate::SuperUser];
         let open = |a: &PageAccess| all.iter().filter(|g| a.may_open_screen(**g)).copied().collect::<Vec<_>>();
 
         assert!(open(&access(false, false, &[], &[], None)).is_empty(), "no member, no screen");
@@ -1253,8 +1350,8 @@ mod tests {
         assert_eq!(open(&access(true, false, &[], &[], None)), [Gate::Member], "flags not loaded: nothing beyond members");
         assert_eq!(
             open(&access(true, true, &[], &[], Some(MemberPermissions::default()))),
-            [Gate::Member, Gate::Developer],
-            "a developer opens developer screens only; the rest needs roles"
+            [Gate::Member, Gate::Developer, Gate::SuperUser],
+            "a super user opens the developers' screens and their own; the rest needs roles"
         );
         let flag = |f: fn(&mut MemberPermissions)| {
             let mut p = MemberPermissions::default();
@@ -1263,7 +1360,7 @@ mod tests {
         };
         assert_eq!(flag(|p| p.can_manage_users = true), [Gate::Member, Gate::ManageUsers]);
         assert_eq!(flag(|p| p.can_manage_roles = true), [Gate::Member, Gate::ManageRoles]);
-        assert_eq!(flag(|p| p.is_org_developer = true), [Gate::Member, Gate::OrgDeveloper]);
+        assert_eq!(flag(|p| p.is_org_developer = true), [Gate::Member, Gate::Developer], "nothing of the whole server");
         assert_eq!(flag(|p| p.can_manage_org = true), [Gate::Member, Gate::ManageOrg]);
     }
 
@@ -1333,6 +1430,19 @@ mod tests {
         tab.title = "A".into();
         merge_contributions(&mut tree, vec![tab]);
         assert_eq!(tree["children"][0]["children"][0]["type"], "notebook");
+    }
+
+    #[test]
+    fn only_a_sourceless_list_of_that_model_is_declared() {
+        let page = json!({ "type": "page", "model": "lead", "children": [
+            { "type": "view", "viewType": "list" },
+            { "type": "view", "viewType": "list", "model": "deal", "source": "deals" },
+            { "type": "view", "viewType": "form", "model": "team" }
+        ] });
+        assert!(declares_model_list(&page, "lead", None));
+        assert!(!declares_model_list(&page, "deal", None));
+        assert!(!declares_model_list(&page, "team", None));
+        assert!(!declares_model_list(&page, "secret", None));
     }
 
     #[test]

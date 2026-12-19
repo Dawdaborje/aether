@@ -61,12 +61,15 @@ A list shows its records as a **table** unless the model says more. `view` takes
 
 | Key | Meaning |
 |---|---|
-| `layout` | The layout the list opens in: `table` (default), `rows`, `grid` or `gallery`. |
+| `layout` | The layout the list opens in: `table` (default), `rows`, `list`, `grid`, `gallery`, `feed`, `board` or `timeline`. |
 | `layouts` | The layouts a person can switch between, with a switcher in the list's toolbar. Left out, all of them; `grid` and `gallery` only when there is a `card`. `layout` must be one of them. |
 | `card` | What a card shows in `grid` and `gallery`: `title` (default: the first column, else the model's title), `subtitle`, `image` (an `image` or `file` field), `badge` (a `select` or `bool` field) and up to 4 more `fields`. Every name is a field of the model. |
 
 - `table` is the columns of the list; `rows` is the same table with tighter rows; `grid` is cards with a picture, a
   title, a badge and a few fields; `gallery` is large pictures with the title beneath.
+- `list` is one line per record, `feed` is wide cards in one column, `board` is a column per `badge` value (of the
+  records on the page) and `timeline` groups by the card's `date` (a `date` or `datetime` field), newest first.
+  A model without a `card` gets one made from the list's columns; to name any of these layouts in `view`, declare it.
 - A person's own choice for the model wins over the model's `layout`; it is kept with their preferences, like the Columns
   menu. A page can set its own with `layout="…"` and `layouts="…"` on its `<view type="list">` (see [Pages](../plugin/pages.md)).
 - Cards show the same rows as the table: the search, filters, order, paging, row buttons,
@@ -81,7 +84,7 @@ A list shows its records as a **table** unless the model says more. `view` takes
 can be renamed too), `link` (a record id of another model, its `target`: of the same plugin, or of another plugin, see below), `json`,
 `decimal` and `many2many`, described next.
 A field can be `required`, have a `default`, and be indexed (`"index": "plain"`, `"unique"` or `"fulltext"`).
-`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words; ordering by relevance is planned, see [Full-text search](fulltext_search.md) and [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
+`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words; ordering by relevance is planned, see [Full-text search](../roadmap/fulltext_search.md) and [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
 The tables are schemafull: the database enforces the types as well.
 
 ### Decimal: exact numbers
@@ -323,7 +326,7 @@ A model's *name* cannot be changed in the editor, because plugin code, pages and
 refer to it; its label can. A new model also needs an `access_models` entry in `plugin.toml` before
 the plugin can use it.
 
-API (developers only): `GET /api/ui/models`, `POST /api/ui/models/{plugin}/plan`,
+API (super users only, except `GET /api/ui/schema`, which answers a developer for their own organization): `GET /api/ui/models`, `POST /api/ui/models/{plugin}/plan`,
 `PUT /api/ui/models/{plugin}` with `{ model, write_file, apply_to }`.
 
 ## Not yet

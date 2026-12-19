@@ -12,17 +12,38 @@ use surrealdb::types::ToSql;
 use crate::access::identity::SESSION_COOKIE;
 use crate::access::organizations::membership_db_names;
 use crate::application::settings::{
-    SettingValue, SettingsError, get_effective_settings, get_org_effective_settings,
-    get_org_setting, get_setting, list_catalog, list_org_catalog, set_setting,
+    SettingValue, SettingsError, clear_org_setting, count_overrides, get_effective_settings,
+    get_org_effective_settings, get_org_setting, get_setting, list_catalog, list_org_catalog,
+    set_setting,
 };
 use crate::org_admin::can_manage_admin_role;
 use crate::state::{AppState, Databases};
 use crate::tenancy::{OrgRef, resolve_org_slug};
 
+/// Which settings a request is about. It is always the caller's choice (`?scope=`), never worked out
+/// from the organization their session happens to be in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// What every organization uses until it sets its own value. For super users.
+    Global,
+    /// The current organization's own values. For its owner and administrators.
+    #[default]
+    Organization,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LevelQuery {
+    #[serde(default)]
+    pub scope: Level,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct KeysQuery {
     /// Comma-separated keys: `?keys=auth.primary_method,auth.enabled_methods`
     pub keys: Option<String>,
+    #[serde(default)]
+    pub scope: Level,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,20 +59,20 @@ fn org_ref_from_db(db_name: &str) -> OrgRef {
     }
 }
 
-/// Developer-only gate (also used by the organizations admin API).
-pub async fn require_session(
+/// Only a super user: whoever is trusted with the whole server. Returns their user id.
+pub async fn require_superuser(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<(), (StatusCode, Json<JsonValue>)> {
+) -> Result<String, (StatusCode, Json<JsonValue>)> {
     match load_session(state.databases(), headers).await? {
         SessionActor {
-            is_developer: true, ..
-        } => Ok(()),
+            is_super_user: true, user_id, ..
+        } => Ok(user_id),
         SessionActor {
             is_active: true, ..
         } => Err((
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "developer access required" })),
+            Json(json!({ "error": "super user access required" })),
         )),
         _ => Err((
             StatusCode::UNAUTHORIZED,
@@ -60,7 +81,7 @@ pub async fn require_session(
     }
 }
 
-/// Any signed-in, active user (not developer-only): for assets every member's UI shows,
+/// Any signed-in, active user (not only super users): for assets every member's UI shows,
 /// such as plugin and workspace logos.
 pub async fn require_active_user(
     state: &AppState,
@@ -77,8 +98,57 @@ pub async fn require_active_user(
     }
 }
 
-/// A developer for the organization `db_name`: an unrestricted developer, or a member that an
-/// unrestricted developer made a developer of that organization (see `org_admin::is_org_developer`).
+/// Which organizations' developer tools the caller may use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeveloperOf {
+    /// A super user.
+    Every,
+    /// A developer of these organizations (never empty).
+    Only(Vec<String>),
+}
+
+impl DeveloperOf {
+    pub fn includes(&self, db_name: &str) -> bool {
+        match self {
+            Self::Every => true,
+            Self::Only(names) => names.iter().any(|name| name == db_name),
+        }
+    }
+}
+
+/// The organizations the caller is a developer of, for a page that lists several; refused when there are none.
+pub async fn require_developer(
+    databases: &Databases,
+    headers: &HeaderMap,
+) -> Result<DeveloperOf, (StatusCode, Json<JsonValue>)> {
+    let actor = load_session(databases, headers).await?;
+    if !actor.is_active {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid session" })),
+        ));
+    }
+    if actor.is_super_user {
+        return Ok(DeveloperOf::Every);
+    }
+    match crate::org_admin::developer_organizations(databases, &actor.user_id).await {
+        Ok(names) if names.is_empty() => Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "developer access required" })),
+        )),
+        Ok(names) => Ok(DeveloperOf::Only(names)),
+        Err(err) => {
+            log::error!("developer organizations of `{}`: {err}", actor.user_id);
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "database error" })),
+            ))
+        }
+    }
+}
+
+/// A developer of the organization `db_name`: a member a super user made one (see
+/// `org_admin::is_org_developer`), or a super user.
 pub async fn require_org_developer(
     databases: &Databases,
     headers: &HeaderMap,
@@ -95,7 +165,7 @@ pub async fn require_org_developer(
         databases,
         db_name,
         &actor.user_id,
-        false,
+        actor.is_super_user,
     )
     .await
     {
@@ -116,7 +186,7 @@ pub async fn require_org_developer(
 
 struct SessionActor {
     user_id: String,
-    is_developer: bool,
+    is_super_user: bool,
     is_active: bool,
     org_database_id: Option<String>,
 }
@@ -155,13 +225,13 @@ async fn load_session(
                 session.user.id.table.as_str(),
                 session.user.id.key.to_sql()
             ),
-            is_developer: session.user.is_super_user,
+            is_super_user: session.user.is_super_user,
             is_active: true,
             org_database_id: session.org_database_id,
         }),
         Ok(Some(_)) => Ok(SessionActor {
             user_id: String::new(),
-            is_developer: false,
+            is_super_user: false,
             is_active: false,
             org_database_id: None,
         }),
@@ -219,32 +289,40 @@ async fn resolve_settings_org(
     }
 }
 
-/// With no organization selected (the global defaults) only developers may. Within an organization
-/// only its owner / `org_admin` may (their writes become organization overrides); being a developer
-/// grants nothing there.
-async fn require_settings_access(
-    databases: &Databases,
-    actor: &SessionActor,
-    org: Option<&OrgRef>,
-) -> Result<(), (StatusCode, Json<JsonValue>)> {
+/// The organization whose settings the request is about, or `None` for the global ones, once the
+/// caller is known to manage that level. Global settings are for super users. An organization's are
+/// for its owner and `org_admin`; being a super user grants nothing there.
+async fn authorize(
+    state: &AppState,
+    headers: &HeaderMap,
+    path: &str,
+    level: Level,
+) -> Result<Option<OrgRef>, (StatusCode, Json<JsonValue>)> {
+    let actor = load_session(state.databases(), headers).await?;
     if !actor.is_active {
         return Err((
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid session" })),
         ));
     }
-    let Some(org) = org else {
-        if actor.is_developer {
-            return Ok(());
-        }
+    if level == Level::Global {
+        return if actor.is_super_user {
+            Ok(None)
+        } else {
+            Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({ "error": "super user access required" })),
+            ))
+        };
+    }
+    let Some(org) = resolve_settings_org(state, headers, path, &actor).await else {
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "organization required" })),
         ));
     };
-    match can_manage_admin_role(databases, &org.db_name, &actor.user_id).await
-    {
-        Ok(true) => Ok(()),
+    match can_manage_admin_role(state.databases(), &org.db_name, &actor.user_id).await {
+        Ok(true) => Ok(Some(org)),
         Ok(false) => Err((
             StatusCode::FORBIDDEN,
             Json(json!({ "error": "organization admin access required" })),
@@ -261,11 +339,10 @@ async fn require_settings_access(
 
 async fn catalog(
     State(state): State<AppState>,
+    Query(query): Query<LevelQuery>,
     headers: HeaderMap,
 ) -> Result<Json<JsonValue>, (StatusCode, Json<JsonValue>)> {
-    let actor = load_session(state.databases(), &headers).await?;
-    let org = resolve_settings_org(&state, &headers, "/api/settings/catalog", &actor).await;
-    require_settings_access(state.databases(), &actor, org.as_ref()).await?;
+    let org = authorize(&state, &headers, "/api/settings/catalog", query.scope).await?;
     let groups = match &org {
         Some(org) => list_org_catalog(&state, org).await,
         None => list_catalog(&state).await,
@@ -288,12 +365,10 @@ async fn catalog(
 async fn get_one(
     State(state): State<AppState>,
     Path(key): Path<String>,
-    req: Request<axum::body::Body>,
+    Query(query): Query<LevelQuery>,
+    headers: HeaderMap,
 ) -> Result<Json<SettingValue>, (StatusCode, Json<JsonValue>)> {
-    let headers = req.headers().clone();
-    let actor = load_session(state.databases(), &headers).await?;
-    let org = resolve_settings_org(&state, &headers, &format!("/api/settings/{key}"), &actor).await;
-    require_settings_access(state.databases(), &actor, org.as_ref()).await?;
+    let org = authorize(&state, &headers, &format!("/api/settings/{key}"), query.scope).await?;
     let value = match &org {
         Some(org) => get_org_setting(&state, org, &key).await,
         None => get_setting(&state, &key).await,
@@ -317,12 +392,9 @@ async fn get_one(
 async fn get_many(
     State(state): State<AppState>,
     Query(query): Query<KeysQuery>,
-    req: Request<axum::body::Body>,
+    headers: HeaderMap,
 ) -> Result<Json<Vec<SettingValue>>, (StatusCode, Json<JsonValue>)> {
-    let headers = req.headers().clone();
-    let actor = load_session(state.databases(), &headers).await?;
-    let org = resolve_settings_org(&state, &headers, "/api/settings", &actor).await;
-    require_settings_access(state.databases(), &actor, org.as_ref()).await?;
+    let org = authorize(&state, &headers, "/api/settings", query.scope).await?;
     let Some(keys_raw) = query.keys.filter(|s| !s.is_empty()) else {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -353,15 +425,54 @@ async fn get_many(
 async fn put_one(
     State(state): State<AppState>,
     Path(key): Path<String>,
+    Query(query): Query<LevelQuery>,
     headers: HeaderMap,
     Json(body): Json<UpdateBody>,
 ) -> Result<Json<SettingValue>, (StatusCode, Json<JsonValue>)> {
-    let actor = load_session(state.databases(), &headers).await?;
-    let org = resolve_settings_org(&state, &headers, &format!("/api/settings/{key}"), &actor).await;
-    // Developers may write global defaults (no org) or org overrides.
-    // Org owner / org_admin may only write with an organization selected.
-    require_settings_access(state.databases(), &actor, org.as_ref()).await?;
-    match set_setting(&state, &key, body.value, org.as_ref()).await {
+    let org = authorize(&state, &headers, &format!("/api/settings/{key}"), query.scope).await?;
+    saved(set_setting(&state, &key, body.value, org.as_ref()).await)
+}
+
+/// Remove the organization's own value, so the global one applies again.
+async fn delete_one(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Query(query): Query<LevelQuery>,
+    headers: HeaderMap,
+) -> Result<Json<SettingValue>, (StatusCode, Json<JsonValue>)> {
+    match authorize(&state, &headers, &format!("/api/settings/{key}"), query.scope).await? {
+        Some(org) => saved(clear_org_setting(&state, &key, &org).await),
+        None => Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "a global setting cannot be removed, only changed" })),
+        )),
+    }
+}
+
+/// How many organizations have their own value for each setting: `{ "<key>": 2 }`. Settings nobody
+/// changed are left out.
+async fn overrides(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<JsonValue>, (StatusCode, Json<JsonValue>)> {
+    authorize(&state, &headers, "/api/settings/overrides", Level::Global).await?;
+    match count_overrides(&state).await {
+        Ok(counts) => Ok(Json(json!(counts))),
+        Err(err) => {
+            log::error!("settings overrides failed: {err}");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "failed to count the organizations' own settings" })),
+            ))
+        }
+    }
+}
+
+/// The answer to a change of one setting.
+fn saved(
+    result: Result<SettingValue, SettingsError>,
+) -> Result<Json<SettingValue>, (StatusCode, Json<JsonValue>)> {
+    match result {
         Ok(value) => Ok(Json(value)),
         Err(SettingsError::NotFound(k)) => Err((
             StatusCode::NOT_FOUND,
@@ -393,5 +504,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(get_many))
         .route("/catalog", get(catalog))
-        .route("/{*key}", get(get_one).put(put_one))
+        .route("/overrides", get(overrides))
+        .route("/{*key}", get(get_one).put(put_one).delete(delete_one))
 }

@@ -201,15 +201,15 @@ pub fn page_model(tree: &Value) -> Option<String> {
 #[derive(Debug, Clone, Default)]
 pub struct Context {
     pub roles: Vec<String>,
-    /// A developer holds every role.
-    pub developer: bool,
+    /// A super user holds every role.
+    pub super_user: bool,
     /// The page's route values.
     pub params: HashMap<String, String>,
 }
 
 impl Context {
     fn holds(&self, role: &str) -> bool {
-        self.developer || self.roles.iter().any(|held| held == role)
+        self.super_user || self.roles.iter().any(|held| held == role)
     }
 }
 

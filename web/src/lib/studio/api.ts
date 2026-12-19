@@ -9,13 +9,13 @@ export interface MigrationRow {
 
 export interface DatabaseSchema {
 	label: string;
+	namespace: string;
 	database: string;
 	migrations: MigrationRow[];
 	tables: string[];
 }
 
 export interface Schema {
-	namespace: string;
 	databases: DatabaseSchema[];
 }
 
@@ -24,9 +24,9 @@ async function failure(res: Response, fallback: string): Promise<Error> {
 	return new Error(body?.error ?? `${fallback} (${res.status}).`);
 }
 
-/** The core and organization databases: migrations and tables (developers only). */
-export async function fetchSchema(): Promise<Schema> {
-	const res = await apiFetch('/api/ui/schema');
+/** Migrations and tables: the organization's database, and for super users the core one too. */
+export async function fetchSchema(org: string): Promise<Schema> {
+	const res = await apiFetch(`/api/ui/schema?org=${encodeURIComponent(org)}`);
 	if (!res.ok) throw await failure(res, 'Could not read the schema');
 	return (await res.json()) as Schema;
 }

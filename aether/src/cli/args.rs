@@ -122,6 +122,10 @@ pub struct Args {
     /// When writing a log file, do not also write to stderr
     pub no_log_stdout: bool,
 
+    #[arg(long = "no-db-log", action = clap::ArgAction::SetTrue)]
+    /// Do not log what the database says, apart from its errors. Same as `[logging] database = false`.
+    pub no_db_log: bool,
+
     #[arg(long = "db-log-file", value_name = "PATH")]
     /// Write SurrealDB's log lines to this file instead of the main log. Overrides `[logging] db_filename`.
     pub db_log_file: Option<String>,
@@ -149,7 +153,7 @@ pub struct Args {
         action = clap::ArgAction::SetTrue,
         conflicts_with = "migrate"
     )]
-    /// Bootstrap the platform: apply core migrations, seed settings, and create the initial developer account
+    /// Bootstrap the platform: apply core migrations, seed settings, and create the initial super user
     pub init: bool,
 
     #[arg(
@@ -159,7 +163,7 @@ pub struct Args {
         default_missing_value = "all",
         conflicts_with = "init"
     )]
-    /// Apply pending migrations (no seed, no developer account): `all` (the default) brings the
+    /// Apply pending migrations (no seed, no super user): `all` (the default) brings the
     /// core database and every organization database up to date, `core` only the core database
     pub migrate: Option<MigrateTarget>,
 
@@ -410,12 +414,20 @@ pub struct Args {
     pub list_roles: bool,
 
     #[arg(long, action = clap::ArgAction::SetTrue)]
-    /// Make the user named by `--username` a developer: of the organization `--org` only (they see its
-    /// schedules), or, without `--org`, an unrestricted developer of the whole system
+    /// Make the user named by `--username` a super user: trusted with the whole server and every organization
+    pub grant_super_user: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue)]
+    /// Stop the user named by `--username` being a super user (the last one stays)
+    pub revoke_super_user: bool,
+
+    #[arg(long, action = clap::ArgAction::SetTrue)]
+    /// Make the user named by `--username` a developer of the organization `--org` (its schedules, audit log
+    /// and developer tools, and nothing of another organization)
     pub grant_developer: bool,
 
     #[arg(long, action = clap::ArgAction::SetTrue)]
-    /// Take developer access away from the user named by `--username`: in `--org`, or the unrestricted kind without it
+    /// Take developer access in the organization `--org` away from the user named by `--username`
     pub revoke_developer: bool,
 
     #[arg(long)]
@@ -428,15 +440,15 @@ pub struct Args {
     pub password: Option<String>,
 
     #[arg(long)]
-    /// Initial developer username used by `--init` (default: `admin`)
+    /// Initial super user's username used by `--init` (default: `admin`)
     pub admin_username: Option<String>,
 
     #[arg(long)]
-    /// Initial developer email used by `--init` (default: `admin@localhost`)
+    /// Initial super user's email used by `--init` (default: `admin@localhost`)
     pub admin_email: Option<String>,
 
     #[arg(long)]
-    /// Initial developer password used by `--init`; generated when omitted
+    /// Initial super user's password used by `--init`; generated when omitted
     pub admin_password: Option<String>,
 
     #[arg(long, value_name = "USERNAME")]

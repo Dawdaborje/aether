@@ -65,7 +65,7 @@ class AppsStore {
 		if (res.status === 409) {
 			this.problem = 'organization';
 		} else if (res.status === 404) {
-			// A developer who belongs to no organization has not entered one yet,
+			// A super user who belongs to no organization has not entered one yet,
 			// or there is no organization at all.
 			this.problem = orgStore.organizations.length === 0 ? 'none-exist' : 'organization';
 		} else {

@@ -324,23 +324,39 @@ signed-in person. An administrator sees and steers all of them; anyone else only
 | `automation::runs { plugin?, name?, outcome?, limit? }` | `automation::read` | the run log |
 | `automation::run { plugin, name, record }` | `automation::run` | presses a `manual` one on a record the caller can read; a saved one only by its creator or an administrator |
 | `automation::simulate { plugin, name, record? \| filter?, limit? }` or `{ draft, record?, … }` | `automation::read` | what it would do, doing nothing. `draft` is what `save` takes, checked the same and not written. One's own or a draft; a shipped or another person's needs an administrator |
-| `automation::sources {}` | `automation::read` | `{ admin, sources }`: every model of an installed plugin the caller reads, as `{ plugin, model, label, scoped, shared, can_change, fields: [{ name, label, type, options, settable }], roles: [{ name, label }], actions: [{ name, label, input }] }`, without the fields they may not see |
+| `automation::sources { plugins?, model? }` | `automation::read` | `{ admin, sources }`: every model of an installed plugin the caller reads, as `{ plugin, model, label, scoped, shared, can_change }`; with `plugins` (a list of names) only those plugins' models. With `model` (`"plugin.model"`) that model only, also with `fields: [{ name, label, type, options, settable }]` (not those the caller may not see), `roles: [{ name, label }]` and `actions: [{ name, label, input }]`. The list without `model` is kept for each person for a minute, so a role or company they gain or lose can take that long to show |
 | `automation::enable`, `disable { plugin, name }` | `automation::manage` | per organization |
 | `automation::retry { run }` | `automation::manage` | queues a dead run once more; administrators only |
 
+## approval::*
+
+Requests to approve a workflow move; see [Approvals](approvals.md). All need `approval::answer` and act for the person
+calling, never as the plugin. In Rhai and Lua: `approval::answer(#{ ... })`, `approval.answer({ ... })`.
+
+| Command | Does |
+|---|---|
+| `approval::pending { mine?, count? }` | `{ requests }` waiting on the caller; with `mine: true` those they asked for. `count: true` answers `{ count }` only |
+| `approval::of { plugin, model, id }` | `{ requests, askable }` of a record the caller can read: its requests with steps and answers, and the moves they can ask approval for |
+| `approval::answer { request, decision, reason?, version? }` | `decision` is `approve` or `reject`; rejecting needs a `reason`. With `version` (from the request) an answer about a record that has changed since is refused |
+| `approval::delegate { request, to }` | hands the caller's place on this request to another member |
+| `approval::withdraw { request, reason? }` | closes it; the requester or an administrator |
+| `approval::recheck { request }` | works the current step's approvers out again; administrators |
+| `approval::request { plugin, model, id, transition }` | asks for a move named in `askable` |
+| `approval::away { to, until }` | `to` approves for the caller until then (RFC 3339). Without `to`: who does now |
+| `approval::back` | ends it |
+
 ## Proposed commands (not built)
 
-Designed in [the gaps roadmap](../architecture/gaps_roadmap.md). None of these exist yet; do not call them.
+Designed in [the gaps roadmap](../roadmap/gaps_roadmap.md). None of these exist yet; do not call them.
 
 | Command | Capability | Design |
 |---|---|---|
 | `mail::reply`, `mail::unmatched` | `mail::reply`, `mail::unmatched` | done: see [Inbound mail](../architecture/inbound_mail.md) |
 | `mail::routes`, `mail::assign` | `mail::manage` | done: see [Inbound mail](../architecture/inbound_mail.md) |
 | `auth::require_recent_mfa`, `auth::mfa_state` | `auth::step_up`, `auth::read` | [Auth hardening](../architecture/auth_hardening.md) |
-| `encryption::status`, `rotate`, `destroy_key` | `encryption::read`, `encryption::manage` | [Field encryption](../architecture/field_encryption.md) |
-| `sharing::share`, `revoke`, `list`, `link` | `sharing::manage` | [Sharing](../architecture/sharing.md) |
-| `approval::pending`, `answer`, `delegate` | `approval::answer` | [Automation](../architecture/automation.md) |
-| `verify::matrix` | `verify::read` | [Verification](../architecture/verification.md) |
-| `document::render` | `document::render` | [Document generation](../architecture/document_generation.md) |
-| `print::render`, `batch`, `templates` | `print::render`, `print::read` | [Print](../architecture/print.md) |
-| `federation::links`, `send`, `inbox`, `answer` | `federation::*` | [Federation](../architecture/federation.md) |
+| `encryption::status`, `rotate`, `destroy_key` | `encryption::read`, `encryption::manage` | [Field encryption](../roadmap/field_encryption.md) |
+| `sharing::share`, `revoke`, `list`, `link` | `sharing::manage` | [Sharing](../roadmap/sharing.md) |
+| `verify::matrix` | `verify::read` | [Verification](../roadmap/verification.md) |
+| `document::render` | `document::render` | [Document generation](../roadmap/document_generation.md) |
+| `print::render`, `batch`, `templates` | `print::render`, `print::read` | [Print](../roadmap/print.md) |
+| `federation::links`, `send`, `inbox`, `answer` | `federation::*` | [Federation](../roadmap/federation.md) |

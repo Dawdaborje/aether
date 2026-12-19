@@ -190,6 +190,16 @@ pub trait SchedulerHandle: Send + Sync {
     ) -> Result<serde_json::Value, String> {
         Err("automations are not available here".into())
     }
+    /// `approval::*`, as the person `user`: the last approval makes the move, which needs the plugin that owns the record.
+    async fn approval(
+        &self,
+        _org: &str,
+        _user: &str,
+        _command: &str,
+        _payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err("approvals are not available here".into())
+    }
 }
 
 /// Calls a bridge on a plugin's behalf, with the organization's settings and credentials.

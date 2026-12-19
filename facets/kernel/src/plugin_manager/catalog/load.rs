@@ -411,6 +411,7 @@ async fn store_new(
         docs: docs.as_ref().and_then(|docs| serde_json::to_value(docs).ok()),
         manuals: package.manuals.as_ref().and_then(|manuals| serde_json::to_value(manuals).ok()),
         data: package.manifest.data.as_ref().and_then(|data| serde_json::to_value(data).ok()),
+        setup: package.setup.as_ref().and_then(|setup| serde_json::to_value(setup).ok()),
         is_builtin: definition.is_builtin,
         is_active: true,
     };

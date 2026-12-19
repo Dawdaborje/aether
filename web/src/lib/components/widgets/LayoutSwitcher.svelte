@@ -12,7 +12,11 @@
 		table: { label: 'Table', icon: 'table' },
 		rows: { label: 'Compact rows', icon: 'list' },
 		grid: { label: 'Grid of cards', icon: 'layout-grid' },
-		gallery: { label: 'Gallery', icon: 'image' }
+		gallery: { label: 'Gallery', icon: 'image' },
+		list: { label: 'List', icon: 'list-checks' },
+		feed: { label: 'Feed', icon: 'newspaper' },
+		board: { label: 'Board', icon: 'kanban' },
+		timeline: { label: 'Timeline', icon: 'history' }
 	};
 </script>
 

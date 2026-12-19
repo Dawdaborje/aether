@@ -28,7 +28,7 @@
 			slug: g.slug,
 			icon: iconFor(g.slug)
 		})),
-		...(authSession.isDeveloper
+		...(authSession.isSuperUser
 			? [
 					{
 						label: 'Appearance',

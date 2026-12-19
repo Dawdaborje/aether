@@ -5,6 +5,7 @@
 //! * `POST   /auth/authorize` **the browser's step**: a person signed in on the web asks for a login code for the app.
 //!   It is the only endpoint here that reads the session cookie, so the CSRF checks apply to it in full.
 //! * `POST   /auth/token` the app trades a code (+ PKCE verifier) for tokens, or a refresh token (+ device proof) for new ones.
+//! * `GET    /start`, `POST /start/join`: what a person can add to their account; also for someone in no organization yet.
 //! * `POST   /auth/revoke` sign this device out. `GET /devices`, `DELETE /devices/{id}` list and remove one's devices.
 //!
 //! Everything but `authorize` ignores cookies completely (NXS-SEC-05) and authenticates with an `aen_` bearer token, a login
@@ -26,10 +27,12 @@ use serde_json::{Value, json};
 
 use aether_core::access::api_token;
 use aether_core::access::audit::Actor;
-use aether_core::access::identity::identify;
+use aether_core::access::identity::{Identity, IdentityError, identify};
 use aether_core::access::recent_mfa::RecentFactor;
 use aether_core::access::nexus_auth::{self as auth, AuthError};
 use aether_core::access::nexus_store::{self as store, NewDevice, NexusSession, Owner, RefreshProof, StoreError, unix_now};
+use aether_core::sign_up::{self, Invited, SignUpError};
+use aether_core::start_ways;
 use aether_core::state::AppState;
 
 use crate::nexus_catalog::{self, Plugin, Workspace};
@@ -51,6 +54,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/nexus/v1/auth/device/request", get(device_request))
         .route("/api/nexus/v1/auth/device/decision", post(device_decision))
         .route("/api/nexus/v1/auth/revoke", post(revoke_self))
+        .route("/api/nexus/v1/start", get(start))
+        .route("/api/nexus/v1/start/join", post(start_join))
         .route("/api/nexus/v1/catalog", get(catalog))
         .route("/api/nexus/v1/pages/{id}", get(page))
         .route("/api/nexus/v1/pages/{id}/data/{source}", get(page_data))
@@ -62,7 +67,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 #[derive(Clone)]
-struct RequestId(String);
+pub(crate) struct RequestId(String);
 
 /// Give every response an `X-Request-Id` (also in error bodies, so a person can quote it) and keep it out of caches
 /// unless the handler says otherwise.
@@ -78,7 +83,7 @@ async fn request_id(mut request: Request, next: Next) -> Response {
 }
 
 /// `{ "error": { code, message, request_id } }`, with the protocol's error codes.
-fn fail(rid: &RequestId, status: StatusCode, message: &str) -> Response {
+pub(crate) fn fail(rid: &RequestId, status: StatusCode, message: &str) -> Response {
     let code = match status.as_u16() {
         400 | 422 => "invalid",
         401 => "unauthenticated",
@@ -104,6 +109,9 @@ async fn core(state: &AppState, rid: &RequestId) -> Result<aether_core::database
 /// Is the native app allowed in this organization? An administrator switches it off with `nexus.enabled = false`.
 /// Off answers 403; a switch that cannot be read answers 503, so the app does not take a short outage for "switched off".
 async fn enabled(state: &AppState, rid: &RequestId, org_db: &str) -> Result<(), Response> {
+    if org_db.is_empty() {
+        return Ok(());
+    }
     match aether_core::application::settings::get_org_setting(state, &aether_core::chatter::org_ref(org_db), "nexus.enabled").await {
         Ok(Some(setting)) if setting.value == Value::Bool(false) => {
             Err(fail(rid, StatusCode::FORBIDDEN, "the app is switched off for this organization"))
@@ -125,8 +133,17 @@ fn within_budget(state: &AppState, headers: &HeaderMap, peer: Option<ConnectInfo
     }
 }
 
-/// The signed-in app behind a request: a live `aen_` token, an app that is still allowed, within its request budget.
+/// The signed-in app behind a request, of someone in an organization. Everything but `/start` and signing out needs one.
 async fn session(state: &AppState, rid: &RequestId, headers: &HeaderMap) -> Result<NexusSession, Response> {
+    let found = any_session(state, rid, headers).await?;
+    if found.owner.org_db.is_empty() {
+        return Err(fail_reason(rid, StatusCode::FORBIDDEN, "join or start an organization first", "no_organization"));
+    }
+    Ok(found)
+}
+
+/// A live `aen_` token, an app that is still allowed, within its request budget. Its person may be in no organization yet.
+pub(crate) async fn any_session(state: &AppState, rid: &RequestId, headers: &HeaderMap) -> Result<NexusSession, Response> {
     let Some(raw) = auth::bearer(headers) else {
         return Err(fail(rid, StatusCode::UNAUTHORIZED, "sign in again"));
     };
@@ -151,19 +168,110 @@ async fn discovery(State(state): State<AppState>, Extension(rid): Extension<Requ
         Ok(id) => id,
         Err(error) => return database_failure(&rid, error),
     };
-    (
-        [(header::CACHE_CONTROL, "public, max-age=30")],
-        Json(json!({
-            "server_id": server_id,
-            "protocol_min": 1,
-            "protocol_max": 1,
-            "auth_methods": ["authorization_code_pkce", "device_code"],
-            "min_client_versions": {},
-            "organizations_selectable": false,
-            "server_time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        })),
-    )
-        .into_response()
+    let mut found = json!({
+        "server_id": server_id,
+        "protocol_min": 1,
+        "protocol_max": 1,
+        "auth_methods": ["authorization_code_pkce", "device_code"],
+        "min_client_versions": {},
+        "organizations_selectable": false,
+        "server_time": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+    });
+    // Left out when nobody can sign up, which is how every older server answers.
+    if let Some(sign_up) = sign_up::rules(&state).await.public() {
+        found["sign_up"] = sign_up;
+    }
+    ([(header::CACHE_CONTROL, "public, max-age=30")], Json(found)).into_response()
+}
+
+fn sign_up_failure(rid: &RequestId, error: SignUpError) -> Response {
+    let (status, message) = error.http();
+    fail(rid, StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), &message)
+}
+
+/// `GET /start`: what this person can add now, and the invitations sent to their address.
+async fn start(State(state): State<AppState>, Extension(rid): Extension<RequestId>, headers: HeaderMap) -> Response {
+    let session = match any_session(&state, &rid, &headers).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    match sign_up::my_invitations(&state, &session.owner.user).await {
+        Ok(invitations) => Json(json!({
+            "has_organization": !session.owner.org_db.is_empty(),
+            "ways": start_ways::cards(&start_ways::offered(&state, &sign_up::rules(&state).await).await),
+            "invitations": invitations,
+        }))
+        .into_response(),
+        Err(error) => sign_up_failure(&rid, error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum JoinBody {
+    Code(String),
+    Invitation(String),
+}
+
+/// `POST /start/join` with `{ "code" }` or `{ "invitation" }`.
+async fn start_join(State(state): State<AppState>, Extension(rid): Extension<RequestId>, headers: HeaderMap, Json(body): Json<JoinBody>) -> Response {
+    let session = match any_session(&state, &rid, &headers).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let user = &session.owner.user;
+    // The same budget as on the web: two doors do not double the tries.
+    if !api_token::allow(&format!("join:{user}"), PERSON_TRIES_PER_MINUTE) {
+        return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait a minute.");
+    }
+    let invited = match &body {
+        JoinBody::Code(code) => Invited::Code(code),
+        JoinBody::Invitation(id) => Invited::Listed(id),
+    };
+    match sign_up::join(&state, user, invited).await {
+        Ok(org) => entered(&state, &rid, &session, &org, false).await,
+        Err(error) => sign_up_failure(&rid, error),
+    }
+}
+
+/// The person is now in `org`. `next` says what the app does: `open` it, `sign_in` again (the organization asks for a
+/// second factor, which only the browser can give), or `add_profile` (this sign-in belongs to another organization).
+/// `apps_failed`: a new business is there, but not every app it was to start with.
+pub(crate) async fn entered(state: &AppState, rid: &RequestId, session: &NexusSession, org: &str, apps_failed: bool) -> Response {
+    let name = match sign_up::org_name(state, org).await {
+        Ok(name) => name.unwrap_or_else(|| org.to_string()),
+        Err(error) => return sign_up_failure(rid, error),
+    };
+    let next = if session.owner.org_db == org {
+        "open"
+    } else if !session.owner.org_db.is_empty() {
+        "add_profile"
+    } else {
+        match needs_factor(state, org, &session.owner.user).await {
+            Ok(true) => "sign_in",
+            Ok(false) => {
+                let core = match core(state, rid).await {
+                    Ok(core) => core,
+                    Err(response) => return response,
+                };
+                match store::place_device(&core, session, org).await {
+                    Ok(true) => "open",
+                    Ok(false) => "sign_in",
+                    Err(error) => return database_failure(rid, error),
+                }
+            }
+            Err(error) => return database_failure(rid, error),
+        }
+    };
+    Json(json!({ "organization": { "id": org, "name": name }, "next": next, "apps_failed": apps_failed })).into_response()
+}
+
+async fn needs_factor(state: &AppState, org: &str, user: &str) -> Result<bool, String> {
+    use aether_core::access::mfa;
+    let core = state.core().await.map_err(|e| e.to_string())?;
+    let policy = aether_core::access::mfa_policy::mfa_policy_for(state, org, user).await.map_err(|e| e.to_string())?;
+    let enrolled = mfa::enrolled(&core, user).await.map_err(|e| e.to_string())?;
+    Ok(mfa::step_up(policy.as_deref(), enrolled) != mfa::Need::Nothing)
 }
 
 /// What decides which pages a person may open: their roles, and the installed plugins with their workspaces.
@@ -815,24 +923,14 @@ async fn authorize(
     Json(body): Json<AuthorizeBody>,
 ) -> Response {
     let peer = peer.map(|Extension(p)| p);
-    let identity = match identify(&state, &headers, peer.as_ref().map(|ConnectInfo(a)| a.ip()), &uri).await {
-        Ok(identity) => identity,
-        Err(error) => {
-            let (status, message) = error.http();
-            return fail(&rid, status, message);
-        }
+    let (identity, user) = match web_person(&state, &rid, &headers, peer, &uri).await {
+        Ok(found) => found,
+        Err(response) => return response,
     };
-    let user = match (&identity.actor, &identity.session) {
-        (Actor::User(user), Some(_)) => user.clone(),
-        _ => return fail(&rid, StatusCode::UNAUTHORIZED, "sign in to connect the app"),
+    let org_db = match may_connect(&state, &rid, identity.as_ref(), &user, body.mfa_code.as_deref()).await {
+        Ok(org_db) => org_db,
+        Err(response) => return response,
     };
-    if let Err(response) = enabled(&state, &rid, &identity.org_db).await {
-        return response;
-    }
-    // The organization's second-factor policy (NXS-SEC-37): the app is no way around it.
-    if let Some(response) = second_factor(&state, &rid, &identity, &user, body.mfa_code.as_deref()).await {
-        return response;
-    }
     if body.state.as_ref().is_some_and(|s| s.len() > 256) {
         return fail(&rid, StatusCode::BAD_REQUEST, "state is too long");
     }
@@ -840,7 +938,7 @@ async fn authorize(
         Ok(core) => core,
         Err(response) => return response,
     };
-    let owner = Owner { user, org_db: identity.org_db.clone() };
+    let owner = Owner { user, org_db };
     let code = match store::create_code(&core, &owner, &body.code_challenge, &body.redirect_uri, unix_now()).await {
         Ok(code) => code,
         Err(StoreError::Invalid(message)) => return fail(&rid, StatusCode::BAD_REQUEST, &message),
@@ -958,17 +1056,38 @@ async fn device_start(
 }
 
 /// A person signed in on the web (a session cookie, as for `authorize`), and the organization the request is for.
-async fn web_person(state: &AppState, rid: &RequestId, headers: &HeaderMap, peer: Option<ConnectInfo<SocketAddr>>, uri: &Uri) -> Result<(aether_core::access::identity::Identity, String), Response> {
-    let identity = identify(state, headers, peer.map(|ConnectInfo(a)| a.ip()), uri).await.map_err(|error| {
-        let (status, message) = error.http();
-        fail(rid, status, message)
-    })?;
+///
+/// No identity is returned for someone who is in no organization but may join or start one: their app gets that far only.
+async fn web_person(state: &AppState, rid: &RequestId, headers: &HeaderMap, peer: Option<ConnectInfo<SocketAddr>>, uri: &Uri) -> Result<(Option<Identity>, String), Response> {
+    let identity = match identify(state, headers, peer.map(|ConnectInfo(a)| a.ip()), uri).await {
+        Ok(identity) => identity,
+        Err(error) => {
+            if matches!(error, IdentityError::OrgNotFound { logged_in: true })
+                && let Some(user) = sign_up::newcomer(state, headers).await.map_err(|error| database_failure(rid, error))?
+            {
+                return Ok((None, user));
+            }
+            let (status, message) = error.http();
+            return Err(fail(rid, status, message));
+        }
+    };
     match (&identity.actor, &identity.session) {
         (Actor::User(user), Some(_)) => {
             let user = user.clone();
-            Ok((identity, user))
+            Ok((Some(identity), user))
         }
         _ => Err(fail(rid, StatusCode::UNAUTHORIZED, "sign in to connect the app")),
+    }
+}
+
+/// May this person connect an app: the organization allows it and they gave the factor it asks for. Returns the organization.
+async fn may_connect(state: &AppState, rid: &RequestId, identity: Option<&Identity>, user: &str, mfa_code: Option<&str>) -> Result<String, Response> {
+    let Some(identity) = identity else { return Ok(String::new()) };
+    enabled(state, rid, &identity.org_db).await?;
+    // The organization's second-factor policy (NXS-SEC-37): the app is no way around it.
+    match second_factor(state, rid, identity, user, mfa_code).await {
+        Some(response) => Err(response),
+        None => Ok(identity.org_db.clone()),
     }
 }
 
@@ -1039,19 +1158,18 @@ async fn device_decision(
     if !api_token::allow(&format!("nexus:device_try:{user}"), PERSON_TRIES_PER_MINUTE) {
         return fail(&rid, StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute");
     }
+    let mut org_db = String::new();
     if body.approve {
-        if let Err(response) = enabled(&state, &rid, &identity.org_db).await {
-            return response;
-        }
-        if let Some(response) = second_factor(&state, &rid, &identity, &user, body.mfa_code.as_deref()).await {
-            return response;
-        }
+        org_db = match may_connect(&state, &rid, identity.as_ref(), &user, body.mfa_code.as_deref()).await {
+            Ok(org_db) => org_db,
+            Err(response) => return response,
+        };
     }
     let core = match core(&state, &rid).await {
         Ok(core) => core,
         Err(response) => return response,
     };
-    let approver = Owner { user, org_db: identity.org_db.clone() };
+    let approver = Owner { user, org_db };
     match aether_core::access::nexus_device::decide(&core, &body.user_code, body.approve.then_some(&approver), unix_now()).await {
         Ok(true) => Json(json!({ "done": true })).into_response(),
         Ok(false) => fail(&rid, StatusCode::NOT_FOUND, "there is no such code, or it ran out"),
@@ -1121,6 +1239,10 @@ async fn token(
         Err(StoreError::Reused(owner)) => {
             // The device is already signed out; the person's audit trail says so (NXS-SEC-07).
             log::warn!("nexus: a refresh token was reused, its device was signed out ({})", rid.0);
+            if owner.org_db.is_empty() {
+                // No organization yet, so no audit trail to write in.
+                return fail(&rid, StatusCode::UNAUTHORIZED, "sign in again");
+            }
             let context = aether_core::access::audit::AuditContext {
                 actor: Actor::User(owner.user.clone()),
                 request_id: rid.0.clone(),
@@ -1143,7 +1265,7 @@ async fn token(
 
 /// Sign this device out.
 async fn revoke_self(State(state): State<AppState>, Extension(rid): Extension<RequestId>, headers: HeaderMap) -> Response {
-    let session = match session(&state, &rid, &headers).await {
+    let session = match any_session(&state, &rid, &headers).await {
         Ok(session) => session,
         Err(response) => return response,
     };

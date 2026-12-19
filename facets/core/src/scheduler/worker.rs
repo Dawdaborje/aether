@@ -84,7 +84,7 @@ pub async fn number_setting(state: &AppState, org: &OrgRef, key: &str, default: 
     default
 }
 
-async fn bool_setting(state: &AppState, org: &OrgRef, key: &str, default: bool) -> bool {
+pub async fn bool_setting(state: &AppState, org: &OrgRef, key: &str, default: bool) -> bool {
     for scope in [Scope::Org(org), Scope::Global] {
         if let Ok(Some(value)) = get_setting_plain_in(state, key, scope).await {
             if let Some(flag) = value.as_bool() {
@@ -285,6 +285,12 @@ async fn process_org(
         && let Err(error) = crate::automation::schedule(state, org_db, Utc::now()).await
     {
         log::warn!("{org_db}: scheduled automations could not be checked: {error}");
+    }
+    if sweep
+        && enabled
+        && let Err(error) = Box::pin(crate::approvals::sweep(state, org_db, Utc::now())).await
+    {
+        log::warn!("{org_db}: approval deadlines could not be checked: {error}");
     }
     if enabled
         && let Err(error) = crate::automation::drain(state, org_db, 100).await

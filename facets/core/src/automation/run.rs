@@ -10,7 +10,7 @@ use surrealdb::engine::any::Any;
 use surrealdb::types::SurrealValue;
 
 use crate::data_model::ModelSchema;
-use crate::data_model::automations::{Action, AutomationDef, Recipient, Strategy};
+use crate::data_model::automations::{Action, AutomationDef, Channel, Recipient, Strategy, Text};
 use crate::data_model::rules::qualify;
 use crate::kernel::host::automation::{automation_context, automation_context_for};
 use crate::kernel::{HostError, PluginHostContext, kernel_command};
@@ -48,10 +48,18 @@ struct Stored {
 }
 
 /// How a run ended short of success.
-enum Ended {
+pub(super) enum Ended {
     /// Trying again would give the same answer.
     Refused(String),
     Failed(String),
+}
+
+impl Ended {
+    pub(super) fn message(self) -> String {
+        match self {
+            Ended::Refused(message) | Ended::Failed(message) => message,
+        }
+    }
 }
 
 impl From<surrealdb::Error> for Ended {
@@ -221,7 +229,7 @@ async fn act(
                 .map(|_| None)
                 .map_err(ended),
             ),
-            Action::Notify { to, title, body, link } => ("notify", step.notify(to, title, body, link.as_deref()).await),
+            Action::Notify { to, text, via, link } => ("notify", step.notify(to, text, via, link.as_deref()).await),
             Action::Call { action, with } => ("call", step.call(action, with).await),
             Action::Assign { field, from_role, strategy } => ("assign", step.assign(field, from_role, *strategy).await),
         };
@@ -310,8 +318,8 @@ impl Step<'_> {
     async fn notify(
         &self,
         to: &[Recipient],
-        title: &str,
-        body: &str,
+        text: &Text,
+        via: &[Channel],
         link: Option<&str>,
     ) -> Result<Option<&'static str>, Ended> {
         let db = self.state.org(self.org_db).await.map_err(|error| Ended::Failed(error.to_string()))?;
@@ -322,20 +330,58 @@ impl Step<'_> {
         if actors.is_empty() {
             return Ok(Some("nobody"));
         }
-        if !self.within_cap(actors.len()).await? {
+        // Each channel is a message to each person.
+        if !self.within_cap(actors.len() * via.len()).await? {
             return Ok(Some("messages"));
         }
-        let notice = NewNotification {
-            source: self.row.plugin.clone(),
-            level: Level::Info,
-            title: render(title, self.known),
-            body: Some(render(body, self.known)),
-            link: link.map(|link| render(link, self.known)),
-            payload: None,
-            audience: Audience::Actors { actors },
-            expires_in_secs: None,
-        };
-        self.state.notify(self.org_db, notice).await.map_err(|error| Ended::Failed(error.to_string()))?;
+        let (subject, body) = words(self.state, self.org_db, &self.row.plugin, text, self.known).await?;
+        // In-app first: an email that is refused never takes back a notice already sent.
+        if via.contains(&Channel::App) {
+            let notice = NewNotification {
+                source: self.row.plugin.clone(),
+                level: Level::Info,
+                title: subject.clone(),
+                body: Some(body.clone()),
+                link: link.map(|link| render(link, self.known)),
+                payload: None,
+                audience: Audience::Actors { actors: actors.clone() },
+                expires_in_secs: None,
+            };
+            self.state.notify(self.org_db, notice).await.map_err(|error| Ended::Failed(error.to_string()))?;
+        }
+        if via.contains(&Channel::Email) {
+            return self.email(&actors, &subject, &body).await;
+        }
+        Ok(None)
+    }
+
+    /// Email `subject` and `body` to the address on each person's account, through `communication::send`.
+    async fn email(&self, actors: &[String], subject: &str, body: &str) -> Result<Option<&'static str>, Ended> {
+        let granted = &self.ctx.granted_capabilities;
+        if !["communication::send", "email::send"].iter().all(|cap| granted.contains(*cap)) {
+            return Ok(Some("capability"));
+        }
+        if crate::messaging::check_configured(self.state, self.org_db, "email").await.is_err() {
+            return Ok(Some("email is not set up"));
+        }
+        let core = self.state.core().await.map_err(|error| Ended::Failed(error.to_string()))?;
+        let mut addresses = Vec::new();
+        for actor in actors {
+            if let Some(address) = crate::member_mail::email_for_user(&core, actor).await {
+                addresses.push(address);
+            }
+        }
+        if addresses.is_empty() {
+            return Ok(Some("no email"));
+        }
+        for chunk in addresses.chunks(crate::messaging::message::MAX_RECIPIENTS) {
+            let message = json!({ "type": "email", "to": chunk, "subject": subject, "text": body });
+            match kernel_command(self.ctx, "communication::send", message).await {
+                Ok(_) => {}
+                Err(HostError::Db(error)) => return Err(Ended::Failed(error.to_string())),
+                Err(_) => return Ok(Some("email refused")),
+            }
+        }
         Ok(None)
     }
 
@@ -520,6 +566,40 @@ impl Step<'_> {
     }
 }
 
+/// The record's readable fields as a catalog message's parameters: `record.title` is `{title}`.
+pub(super) fn params(known: &HashMap<String, Value>) -> Map<String, Value> {
+    known
+        .iter()
+        .filter_map(|(key, value)| Some((key.strip_prefix("record.")?.to_string(), value.clone())))
+        .collect()
+}
+
+/// The subject and body a `notify` says: its own text, or its template in the server's language.
+pub(super) async fn words(
+    state: &AppState,
+    org_db: &str,
+    plugin: &str,
+    text: &Text,
+    known: &HashMap<String, Value>,
+) -> Result<(String, String), Ended> {
+    let name = match text {
+        Text::Inline { title, body } => return Ok((render(title, known), render(body, known))),
+        Text::Template(name) => name,
+    };
+    let translator = crate::pages_api::translator_in(state, org_db)
+        .await
+        .map_err(|error| Ended::Failed(error.to_string()))?;
+    let chain = aether_localization::fallback_chain(&[Some(state.config.i18n.default_locale.as_str())]);
+    let params = params(known);
+    // Checked when the plugin loaded; gone only if its catalogs changed since.
+    let say = |part: &str| {
+        translator
+            .translate(plugin, &format!("{name}.{part}"), &params, &chain)
+            .ok_or_else(|| Ended::Refused(format!("the template `{name}` has no `{part}`")))
+    };
+    Ok((say("subject")?, say("body")?))
+}
+
 /// `{{field}}` replaced by the record's value; a field that is not there renders empty.
 pub(super) fn render(template: &str, known: &HashMap<String, Value>) -> String {
     let mut out = String::new();
@@ -540,7 +620,7 @@ pub(super) fn render(template: &str, known: &HashMap<String, Value>) -> String {
 }
 
 /// Everyone who holds `role`.
-async fn holders(db: &Surreal<Any>, role: &str) -> Result<Vec<String>, surrealdb::Error> {
+pub(crate) async fn holders(db: &Surreal<Any>, role: &str) -> Result<Vec<String>, surrealdb::Error> {
     let mut response = db
         .query(
             "SELECT VALUE org_user.core_user_id FROM org_user_roles \
@@ -594,5 +674,20 @@ async fn tell_owner(state: &AppState, org_db: &str, row: &RunRow, owner_role: Op
     };
     if let Err(error) = sent.await {
         log::warn!("{org_db}: a dead automation run of {}.{} was not reported: {error}", row.plugin, row.name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn params_drop_the_record_prefix_and_keep_values() {
+        let known: HashMap<String, Value> =
+            [("record.title", json!("a")), ("record.points", json!(3)), ("now", json!("x"))]
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect();
+        assert_eq!(Value::Object(params(&known)), json!({ "title": "a", "points": 3 }));
     }
 }

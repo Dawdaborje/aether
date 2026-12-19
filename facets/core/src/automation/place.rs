@@ -30,7 +30,7 @@ impl Bound {
 }
 
 /// The company a record of a model kept per company is in.
-pub(super) struct Company {
+pub(crate) struct Company {
     spec: String,
     key: String,
     /// What the plugins see as the current company.
@@ -39,7 +39,7 @@ pub(super) struct Company {
 
 impl Company {
     /// None for a model that is not kept per company.
-    pub(super) async fn of(state: &AppState, org_db: &str, schema: &ModelSchema, key: Option<&str>) -> Option<Self> {
+    pub(crate) async fn of(state: &AppState, org_db: &str, schema: &ModelSchema, key: Option<&str>) -> Option<Self> {
         let (spec, key) = (schema.scope.clone()?, key?.to_string());
         // Boxed, here and below: these go through a whole plugin call, which is deep.
         let entries = Box::pin(scope_entries(state, org_db, &spec)).await;
@@ -48,7 +48,7 @@ impl Company {
     }
 
     /// Serve `ctx` in this company: for what acts as the organization's own.
-    pub(super) fn enter(&self, ctx: &PluginHostContext) {
+    pub(crate) fn enter(&self, ctx: &PluginHostContext) {
         enter_scope(&ctx.rule_cache, &self.spec, &self.key, self.visited.clone());
     }
 
@@ -58,7 +58,7 @@ impl Company {
     }
 
     /// Those of `people` who are let into this company: nobody else hears of its records or is given one.
-    pub(super) async fn members(&self, state: &AppState, org_db: &str, plugin: &str, people: Vec<String>) -> Vec<String> {
+    pub(crate) async fn members(&self, state: &AppState, org_db: &str, plugin: &str, people: Vec<String>) -> Vec<String> {
         let mut kept = Vec::new();
         for person in people {
             let host = Box::pin(host_for_user(state, org_db, &person, plugin, "automation", "automation")).await;
@@ -73,7 +73,7 @@ impl Company {
 }
 
 /// The database records of `schema` are in, for company `key`.
-pub(super) async fn database(
+pub(crate) async fn database(
     state: &AppState,
     org_db: &str,
     schema: &ModelSchema,

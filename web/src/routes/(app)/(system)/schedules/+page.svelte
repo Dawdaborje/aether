@@ -9,7 +9,7 @@
 	// Developers of this organization see its schedules here.
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (!authSession.isOrgDeveloper) {
+		if (!authSession.isDeveloper) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
 	});
@@ -20,7 +20,7 @@
 <div class="w-full space-y-3 px-4 py-4 md:px-6">
 	{#if authSession.isLoading}
 		<p class="text-sm text-muted-foreground">Opening schedules…</p>
-	{:else if !authSession.isOrgDeveloper}
+	{:else if !authSession.isDeveloper}
 		<p class="text-sm text-muted-foreground">
 			Schedules are for developers of this organization.
 		</p>

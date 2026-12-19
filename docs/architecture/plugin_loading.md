@@ -110,7 +110,7 @@ over budget by what is running.
 
 ## Watching it
 
-`GET /api/ui/plugins/runtime` (developers only) shows the memory in use against the
+`GET /api/ui/plugins/runtime` (super users only) shows the memory in use against the
 budget, plugins ready, hits, loads, evictions, refusals, queue rejections, timeouts,
 average load time and whether the disk tier is on. Many evictions with the same plugins
 loading again and again mean the budget is too small.

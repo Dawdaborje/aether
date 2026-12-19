@@ -113,8 +113,9 @@ locale or the recipient.
 
 ### Email and SMS
 
-`communication::send` takes a message instead of finished text, and the worker renders it when it
-sends, in the **recipient's** locale:
+**Not built yet.** Today `communication::send` takes finished text and addresses, and accounts have no language of
+their own, so render the text with `i18n::t` first. The design: `communication::send` takes a message instead of
+finished text, and the worker renders it when it sends, in the **recipient's** locale:
 
 ```rhai
 communication::send(#{

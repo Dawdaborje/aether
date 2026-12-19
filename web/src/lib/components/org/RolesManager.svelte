@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { TableSkeleton } from '$lib/components/ui/skeleton';
 	import { page } from '$app/state';
-	import { textParam } from '$lib/url/filterParams';
+	import { choiceParam, textParam } from '$lib/url/filterParams';
 	import { syncFilters } from '$lib/url/syncFilters.svelte';
 	import { errorMessage, reportError } from '$lib/errors/report';
 	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
@@ -17,8 +17,10 @@
 		renderComponent
 	} from '$lib/components/ui/data-table';
 	import DataTableBadgeCell from '$lib/components/ui/data-table/data-table-badge-cell.svelte';
+	import DataTableTruncateCell from '$lib/components/ui/data-table/data-table-truncate-cell.svelte';
 	import { Empty } from '$lib/components/ui/empty';
 	import { Input } from '$lib/components/ui/input';
+	import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
 	import { createOrganizationRole, fetchOrganizationRoles, type OrgRole } from '$lib/org/api';
 	import { kindLabel, matchesSearch, roleKind } from './roleDisplay';
 
@@ -51,7 +53,9 @@
 	}));
 	let working = $state(false);
 	let query = $state(textParam(page.url.searchParams, 'q'));
-	syncFilters(() => ({ q: query }));
+	const kinds = ['system', 'plugin', 'custom'] as const;
+	let kindFilter = $state<string>(choiceParam(page.url.searchParams, 'kind', ['', ...kinds], ''));
+	syncFilters(() => ({ q: query, kind: kindFilter }));
 	let creating = $state(false);
 	let slug = $state('');
 	let label = $state('');
@@ -60,9 +64,10 @@
 
 	const visible = $derived(
 		(roles ?? []).filter((role) => {
-			return matchesSearch(
-				[role.name, role.label, role.description, kindLabel(roleKind(role.name, role.is_system))],
-				query
+			const kind = roleKind(role.name, role.is_system);
+			return (
+				(!kindFilter || kind === kindFilter) &&
+				matchesSearch([role.name, role.label, role.description, kindLabel(kind)], query)
 			);
 		})
 	);
@@ -97,7 +102,8 @@
 		{
 			id: 'description',
 			header: 'Description',
-			cell: ({ row }) => row.original.description || '—'
+			cell: ({ row }) =>
+				renderComponent(DataTableTruncateCell, { text: row.original.description || '—' })
 		}
 	]);
 
@@ -212,6 +218,17 @@
 			<p class="text-xs text-muted-foreground">
 				{visible.length} of {roles.length} roles · click a row to manage holders
 			</p>
+			<NativeSelect
+				class="ml-auto"
+				aria-label="Kind of role"
+				value={kindFilter}
+				onchange={(e) => (kindFilter = e.currentTarget.value)}
+			>
+				<NativeSelectOption value="">All kinds</NativeSelectOption>
+				{#each kinds as kind (kind)}
+					<NativeSelectOption value={kind}>{kindLabel(kind)}</NativeSelectOption>
+				{/each}
+			</NativeSelect>
 			<label class="relative block w-full max-w-xs">
 				<input
 					type="search"
@@ -223,7 +240,7 @@
 			</label>
 		</div>
 		{#if visible.length === 0}
-			<p class="text-sm text-muted-foreground">Nothing matches “{query.trim()}”.</p>
+			<p class="text-sm text-muted-foreground">No roles match these filters.</p>
 		{:else}
 			<DataTable {table} onRowClick={openRole} />
 			<DataTablePagination {table} />

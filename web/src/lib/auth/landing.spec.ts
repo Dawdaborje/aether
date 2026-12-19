@@ -34,23 +34,23 @@ describe('gotoLanding', () => {
 	});
 
 	it('sends a developer to the desk and passes the navigation options on', async () => {
-		await gotoLanding({ is_developer: true }, { replaceState: true });
+		await gotoLanding({ is_super_user: true }, { replaceState: true });
 		expect(goto).toHaveBeenCalledWith('/web/desk/apps', { replaceState: true });
 	});
 
 	it('sends a member to the app launcher', async () => {
-		await gotoLanding({ is_developer: false }, { replaceState: true });
+		await gotoLanding({ is_super_user: false }, { replaceState: true });
 		expect(goto).toHaveBeenCalledWith('/web/apps', { replaceState: true });
 	});
 
 	it("sends a member to the theme's home page when it names one", async () => {
 		theme.shell = { home: { route: '/crm' } };
-		await gotoLanding({ is_developer: false }, { replaceState: true });
+		await gotoLanding({ is_super_user: false }, { replaceState: true });
 		expect(goto).toHaveBeenCalledWith('/web/crm', { replaceState: true });
 	});
 
 	it('keeps the history entry unless asked to replace it', async () => {
-		await gotoLanding({ is_developer: true });
+		await gotoLanding({ is_super_user: true });
 		expect(goto).toHaveBeenCalledWith('/web/desk/apps', {});
 	});
 });

@@ -146,7 +146,6 @@ pub async fn login(
                 "email": user.email,
                 "display_name": user.display_name,
                 "is_super_user": user.is_super_user,
-                "is_developer": user.is_super_user,
             }
         })),
     ))

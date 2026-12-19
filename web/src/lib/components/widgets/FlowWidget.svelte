@@ -6,6 +6,7 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
 	import { NativeSelect, NativeSelectOption } from '$lib/components/ui/native-select';
+	import { SearchPicker } from '$lib/components/ui/search-picker';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import type { PageNode } from '$lib/dsl/types';
 	import {
@@ -251,8 +252,18 @@
 								{field.label}
 							</label>
 						{:else}
-							<label class="text-sm font-medium" for={id}>{field.label}</label>
-							{#if field.type === 'choice'}
+							<label id="{id}-label" class="text-sm font-medium" for={id}>{field.label}</label>
+							{#if field.type === 'choice' && field.search}
+								<SearchPicker
+									{id}
+									disabled={readOnly}
+									items={(field.options ?? []).map((o) => ({ id: o.value, label: o.label }))}
+									value={String(field.value ?? '')}
+									placeholder="Choose…"
+									entityLabel="choices"
+									onchange={(value) => change(field, value)}
+								/>
+							{:else if field.type === 'choice'}
 								<NativeSelect
 									{id}
 									name={field.name}

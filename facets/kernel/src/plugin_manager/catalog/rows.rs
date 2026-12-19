@@ -52,6 +52,8 @@ pub(super) struct NewPlugin {
     pub(super) manuals: Option<serde_json::Value>,
     /// The manifest's `[data]` (who the plugin's data belongs to), see `plugin_manager::company_models`.
     pub(super) data: Option<serde_json::Value>,
+    /// The manifest's `[setup]` with its files read in, see `models::setup_def`.
+    pub(super) setup: Option<serde_json::Value>,
     pub(super) is_builtin: bool,
     pub(super) is_active: bool,
 }

@@ -54,10 +54,10 @@ class ScreenSearch {
 			palette: appsStore.palette,
 			manage: [
 				...manageNavItems(
-					authSession.isDeveloper,
+					authSession.isSuperUser,
 					authSession.canManageUsers,
 					authSession.canManageOrg,
-					authSession.isOrgDeveloper,
+					authSession.isDeveloper,
 					authSession.canManageRoles
 				),
 				// Plugin pages stay findable in search.

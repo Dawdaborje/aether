@@ -75,7 +75,7 @@ trail](../architecture/access.md) and [Pages and data](pages.md) for showing a p
 Reusable UI fragments live under `components/`; see [UI components](components.md).
 Plugins can add a viewer for their own file types; see [Document viewers](viewers.md).
 Rules that act on records (on a write, on a schedule, by hand) go in `automations/<model>.json`; see
-[Automations](automations.md).
+[Automations](automations.md). A workflow move can wait for people to agree; see [Approvals](approvals.md).
 End-user help goes in a `manuals/` folder: manuals and glossary terms that open from the pages they are for; see
 [Manuals and glossary](manuals.md).
 Theme plugins may also ship `layouts/<name>.json` and `errors/<name>.json`; see
@@ -96,6 +96,8 @@ it may listen to) and `bridges` (integrations it may call with `bridge::call`, s
 (see [AI](../architecture/ai.md)); asking a model, and OCR, are the commands `ai::complete` and `ocr::parse`.
 `[[api]]` entries offer models through a REST API for scripts and other systems, at `/api/v1/<plugin>/<model>`,
 with API tokens and a generated OpenAPI description (see [API tokens, record API and webhooks](../architecture/api_and_webhooks.md)).
+`[setup]` says how a plugin is offered to somebody starting a business, what it asks them and which function gets the
+answers (see [Sign-up](../architecture/sign_up.md)).
 `[[inbound]]` entries are addresses outside systems call, checked by signature or key before the plugin runs (same page).
 `[[nexus.operations]]` entries are the plugin functions the native app (MyAether, code name Nexus) may call, besides the models offered in `[[api]]`; without any, it may call none. Each has a `name` pages call it by, the `function` it runs, `writes = true` for one that changes data (default: a read), `input` (name -> `string`, `text`, `int`, `decimal`, `bool` or `date`; at most 32) and `result`, the only fields of the answer the app is shown (at most 64; a read must list them). The function runs as the person, with roles, capabilities, record rules and audit as for any call. A write needs an `Idempotency-Key`, so a retry does not run it twice; a read whose `result` has `id` is paged with `limit` and `after`. An administrator turns the app off for the organization with the setting `nexus.enabled = false`.
 
@@ -129,6 +131,22 @@ its `[workspace.plugins]` table, like `cargo new` does for a Cargo workspace, an
 `[plugin.meta] workspace` is set to the workspace name.
 
 # Plugin
+
+## Which Aether versions a plugin works with
+
+A plugin can name the Aether versions it works with. It is optional: left out, any version loads it.
+
+```toml
+[plugin]
+name = "crm"
+version = "1.2.0"
+aether = ">=0.5.1, <0.6"   # a version range: `>=`, `<=`, `<`, `^`, `~`, joined by commas
+```
+
+The kernel checks it whenever it reads the manifest (validating, loading, upgrading) and refuses a plugin outside the
+range: "the plugin needs Aether >=0.5.1, <0.6, this is 0.5.0". Aether older than 0.5.1 ignores the key.
+
+This is not `[plugin.api] version`, which records the kernel contract the plugin was written against and is not checked.
 
 ## `app_dir`
 
@@ -216,7 +234,7 @@ file, 1 MB in all.
 |---|---|
 | `public` | Anyone who can reach the site. |
 | `authenticated` | Any signed-in user. This is the default: publishing is a choice. |
-| `org` | Members of an organization that has the plugin installed (developers see all). |
+| `org` | Members of an organization that has the plugin installed (super users see all). |
 
 A page the reader may not see is a plain "not found", the same as a page that does not exist, and is left out
 of the menu, search and `llms.txt`. When a newer version of the plugin has no `[docs]` table, the plugin is

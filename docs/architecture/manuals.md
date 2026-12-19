@@ -34,7 +34,7 @@ only the markdown renderer and sanitizer in `aether_docs`.
 ## Non-goals
 
 - Editing manuals in the app (stored as records, written by admins). Possible later; this design must not block it.
-- Guided tours (see [Guided tours](guided_tours.md)). Manuals are reading material, not overlays on the page.
+- Guided tours (see [Guided tours](../roadmap/guided_tours.md)). Manuals are reading material, not overlays on the page.
 - Manuals on signed-out screens (`(authentication)` routes: login, sign-up). The icon is for the signed-in app
   `(app)` *(call)*.
 - Public docs-site or MCP exposure of manuals.
@@ -150,16 +150,16 @@ test builds them, so a broken kernel manual fails `cargo test`, not the server.
 `facets/core/src/system_screens.rs`:
 
 ```rust
-pub enum Gate { Member, ManageUsers, ManageRoles, OrgDeveloper, ManageOrg, Developer }
+pub enum Gate { Member, ManageUsers, ManageRoles, Developer, ManageOrg, SuperUser }
 
 /// Keep in step with `allowed` in web/src/routes/(app)/(system)/+layout.svelte.
 pub const SCREENS: &[(&str /* route prefix */, Gate)] = &[
     ("/apps", Gate::Member), ("/assistant", Gate::Member), ("/profile", Gate::Member),
     ("/manuals", Gate::Member),
     ("/users", Gate::ManageUsers), ("/roles", Gate::ManageRoles),
-    ("/schedules", Gate::OrgDeveloper), ("/desk/settings", Gate::ManageOrg),
-    ("/desk", Gate::Developer), ("/organizations", Gate::Developer), ("/bridges", Gate::Developer),
-    ("/settings", Gate::Developer), ("/studio", Gate::Developer),
+    ("/schedules", Gate::Developer), ("/desk/settings", Gate::ManageOrg),
+    ("/desk", Gate::SuperUser), ("/organizations", Gate::SuperUser), ("/bridges", Gate::SuperUser),
+    ("/settings", Gate::SuperUser), ("/studio", Gate::SuperUser),
 ];
 pub fn screen_for(path: &str) -> Option<Gate>   // longest matching prefix, on segment boundaries
 ```
@@ -175,11 +175,11 @@ existing `blockRegistry` / `BLOCK_TYPES` precedent.
 All checks are on the server. One access check, used by pages and manuals alike:
 
 **Refactor first.** The tail of `resolve_with` in `facets/core/src/pages_api.rs` (public page, logged-in member,
-roles via `crate::roles::allows_in_plugin`, developer bypass) becomes a reusable check:
+roles via `crate::roles::allows_in_plugin`, super user bypass) becomes a reusable check:
 
 ```rust
 /// Everything needed to answer "may this caller open this page?", fetched once per request.
-pub struct PageAccess { /* actor, is_developer, user_roles, org_roles, gate flags */ }
+pub struct PageAccess { /* actor, is_super_user, user_roles, org_roles, gate flags */ }
 impl PageAccess {
     pub async fn for_identity(state: &AppState, identity: &Identity) -> Result<Self, Refusal>;
     pub fn may_open(&self, page: &PageRow) -> bool;        // plugin pages

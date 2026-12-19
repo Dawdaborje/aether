@@ -18,6 +18,7 @@ pub mod roles;
 pub mod secrets;
 pub mod services;
 pub mod session_cache;
+pub mod super_users;
 pub mod notifications;
 pub mod realtime;
 pub mod scheduler;

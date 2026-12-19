@@ -104,6 +104,10 @@
 			working={change.isPending || query.isPending}
 			onGrant={(role) => run(() => grantMemberRole(db, userId, role, scopeOf(company.id)))}
 			onRevoke={(role) => run(() => revokeMemberRole(db, userId, role, scopeOf(company.id)))}
+			onGrantAll={(roles) =>
+				run(async () => {
+					for (const role of roles) await grantMemberRole(db, userId, role, scopeOf(company.id));
+				})}
 		/>
 		{#if elsewhere.length > 0}
 			<h3 class="text-sm font-semibold">In companies you do not work in</h3>

@@ -67,7 +67,8 @@ export type OrgMantleStats = {
 };
 
 export type MantleStatsResponse = {
-	system: MantleSystemStats;
+	/** The whole server's cache; null for a developer, who only gets their own organization. */
+	system: MantleSystemStats | null;
 	/** How many organizations the cache knows; the list itself is paged (`fetchMantleOrgs`). */
 	org_count: number;
 };

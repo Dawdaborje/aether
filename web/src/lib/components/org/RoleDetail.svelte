@@ -321,7 +321,7 @@
 					</div>
 				{:else}
 					<p class="text-sm text-muted-foreground">
-						Only an administrator or developer may grant or revoke the administrator role.
+						Only an administrator or super user may grant or revoke the administrator role.
 					</p>
 				{/if}
 

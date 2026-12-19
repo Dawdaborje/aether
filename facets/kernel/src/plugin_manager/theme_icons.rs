@@ -110,6 +110,45 @@ pub fn sanitize(svg: &str, source: &Path) -> Result<Value, String> {
     Ok(Value::Object(icons))
 }
 
+/// The most an icon of its own may weigh.
+const MAX_ONE: usize = 32 * 1024;
+
+/// Names drawing programs leave on shapes. They draw nothing, so they are dropped rather than refused.
+fn forget_names(node: &mut Node) {
+    node.attributes.retain(|(key, _)| !(key == "id" || key == "class" || key.starts_with("data-")));
+    node.children.iter_mut().for_each(forget_names);
+}
+
+/// One icon from an SVG file of its own, written out again from what passed the same checks. Run on its own answer it
+/// changes nothing. Size, class and the like on the `<svg>` itself are left behind; what draws the icon sets those.
+pub fn one(svg: &str) -> Result<String, String> {
+    if svg.len() > MAX_ONE {
+        return Err(format!("the icon is larger than {} KB", MAX_ONE / 1024));
+    }
+    if svg.contains('\0') || svg.contains("<!ENTITY") {
+        return Err("the icon has characters that are not allowed".into());
+    }
+    let mut root = compile_xml(svg.trim(), Path::new("icon.svg")).map_err(|error| error.to_string())?;
+    if root.tag != "svg" {
+        return Err("the icon must be an SVG file".into());
+    }
+    forget_names(&mut root);
+    root.attributes.retain(|(key, _)| key == "viewBox" || PRESENTATION.contains(&key.as_str()));
+    root.attributes.push(("id".into(), "icon".into()));
+    let mut icons = Map::new();
+    add_symbol(&root, &mut icons).map_err(|error| error.trim_start_matches("icon `icon`: ").to_string())?;
+    let icon = &icons["icon"];
+    let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{}\"", icon["view_box"].as_str().unwrap_or_default());
+    if icon["attrs"]["fill"].is_null() {
+        // Takes the colour of the text around it, not black.
+        out.push_str(" fill=\"currentColor\"");
+    }
+    for (key, value) in icon["attrs"].as_object().into_iter().flatten() {
+        out.push_str(&format!(" {key}=\"{}\"", value.as_str().unwrap_or_default()));
+    }
+    Ok(format!("{out}>{}</svg>", icon["body"].as_str().unwrap_or_default()))
+}
+
 fn add_symbol(symbol: &Node, icons: &mut Map<String, Value>) -> Result<(), String> {
     let name = symbol
         .attribute("id")
@@ -324,8 +363,29 @@ mod tests {
     }
 
     #[test]
+    fn one_icon_is_written_out_again_and_then_stays_the_same() -> Result<(), String> {
+        let drawn = one(
+            r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="32" class="x" onload="alert(1)" viewBox="0 0 32 32"><title>Shop</title><path d="M4 4h8"/></svg>"##,
+        )?;
+        assert_eq!(drawn, r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="currentColor"><path d="M4 4h8"/></svg>"#);
+        assert_eq!(one(&drawn)?, drawn);
+        for bad in ["", "shop", "<svg viewBox=\"0 0 8 8\"/>", "<svg viewBox=\"0 0 8 8\"><script/></svg>", "<svg><path d=\"M0 0\"/></svg>"] {
+            assert!(one(bad).is_err(), "accepted: {bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn limits_size() {
         let big = format!("<svg>{}</svg>", " ".repeat(MAX_BYTES));
         assert!(check(&big).is_err());
+    }
+
+    #[test]
+    fn leftover_names_are_dropped_but_not_what_acts() {
+        let icon = |extra: &str| one(&format!(r#"<svg viewBox="0 0 8 8"><g id="a"><path class="b" data-icon-path="inner" d="M0 0h8" {extra}/></g></svg>"#));
+        let clean = icon("").unwrap();
+        assert!(!["id=", "class=", "data-"].iter().any(|name| clean.contains(name)), "{clean}");
+        assert!(icon(r#"onclick="x()""#).is_err() && icon(r#"style="fill:url(#a)""#).is_err());
     }
 }

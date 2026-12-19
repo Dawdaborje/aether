@@ -94,6 +94,7 @@ See [Events](../architecture/events.md).
 
 | Attribute / child | Meaning |
 |---|---|
+| *(no `source`)* | With `model=` and no `source`, Aether reads the records itself, under the plugin's grants and the person's rules, with paging, search and filters. Without `<columns>` it shows the model's `view.list`, sorted by `view.sort` (else newest first). Declare the list on the page itself, not inside a component. |
 | `source` | Function that returns the rows: an array, or an object holding one under `rows`, `items` or `data`. Called with the page's route values (`{ "id": "abc" }` for `/notes/{id}`). |
 | `page_size` | When set (e.g. `50`), the list pages on the server: the call also gets `limit`, `offset`, `filter`, and when searching `q` / `search_fields` (alias `text` / `fields`), plus optional `order` / `group_by`. Prefer answering `{ "rows": […], "total": N }` (or use `db::search`). Without `page_size`, free-text still filters loaded rows client-side unless `<filter/>` / `<search/>` forces server mode; then the default page size comes from the `ui.list.page_size` setting (global default **10**, org override allowed) and the table offers a rows-per-page control. |
 | `default_order` | Initial `order` when paging (`title` or `-updated_at`). |
@@ -681,6 +682,86 @@ Call payload (plus route params): `{ "start", "end", "scale": "month" }`.
 `key`, `name`, `mime` and `size`. `height` is in pixels (120 to 1200, default 480). A file field on a form opens the
 same viewer in a side panel that steps through the record's files, with a link to the full page at `/view/<key>`.
 
+## Pages people design themselves: `<blocks>`, `<block_designer>`
+
+For pages the user of a plugin designs: a sign-in page, a landing page, a shop window. The design is **data**: a look and
+lists of blocks. Words are drawn as words, never as HTML, and links, colours, fonts and pictures are checked in the browser
+too. There is no block for custom HTML, CSS or scripts. The plugin must still check a design before it keeps it: the browser's
+checks protect the visitor, not your data.
+
+### `<blocks>`: the page
+
+```xml
+<page route="/shop" title="Shop" public="true" menu="false" layout="bare" shell="none" query="error">
+  <blocks name="home" source="shop_page" picture="shop_picture" fragment="time,out"/>
+</page>
+```
+
+| Attribute | Meaning |
+|---|---|
+| `source` | The function that answers the page. It gets the page's route values, `query` (when the page declares any) and `page` (the `name`). |
+| `name` | Which page to ask for. |
+| `picture` | The function that answers one picture: `{ id }` → `{ "type": "image/png", "data": "<base64>" }` (png, jpeg, webp). Each is asked for once. |
+| `fragment` | Values read after the `#` of the address, such as `#time=60`. They are used in the browser and never sent to the server. |
+
+`source` answers `{ theme, blocks, values, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
+When a function fails, its message is shown on the page itself: write it for visitors.
+
+`theme`: `accent`, `text`, `card` (colours as `#rrggbb`), `font` (`plex`, `noto`, `system`, `serif`, `rounded`, `mono`), `radius`
+(pixels) and `background`: `{ "kind": "color", "color" }` or `{ "kind": "image", "image", "dim" }` (`dim`: 0 to 90 percent darker).
+
+Each block has a `type` and an `id` that is unique on the page. An unknown type draws nothing.
+
+| `type` | Fields |
+|---|---|
+| `heading`, `text` | `text`, `size` (`s`, `m`, `l`), `align` (`left`, `center`, `right`), `color` |
+| `image` | `image` (a picture's id), `alt`, `size`, `align` |
+| `button` | `text`, `link`, `style` (`filled`, `outline`), `width` (`full`, `auto`), `color`. Not drawn when the link is not safe. |
+| `columns` | `left`, `right`: lists of blocks |
+| `table` | `cells`: rows of words, all of the same length; `header`: the first row is a heading |
+| `space`, `line` | `size` for a space |
+| `form` | `function`, `button`, `fields`: `[{ name, label, type }]` (`text`, `code`, `tel`). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
+| `cards` | `items`: `[{ title, detail, note, link }]`, `layout` (`cards`, `list`), `empty` |
+| `code` | `text`, drawn large and selected with one tap |
+| `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` with `bar: true` for a bar. Not drawn without a value. |
+| `alert` | `text` or `from`. Not drawn when empty. |
+
+`from` and `of` name a value of `values` or of the fragment. A `link` is `{ kind, value }`: `web` (https), `phone`, `whatsapp`, `route`
+(a page of this app) or `local` (http on a private address, such as the router the visitor is behind). `from` in place of
+`value` takes the address from a value.
+
+### `<block_designer>`: the designer
+
+```xml
+<page route="/shop/designer" title="Designer" roles="designer" shell="none">
+  <block_designer source="get_design" preview="preview_design" save="save_design" publish="publish_design"
+                  picture="get_picture" add_picture="add_picture" restore="restore_design"
+                  save_element="save_element" remove_element="remove_element"/>
+</page>
+```
+
+Blocks are dragged onto a phone, or added with a click and moved with buttons. The plugin decides what can be used: its design
+may hold elements of its own (a price list, say) that its functions turn into the blocks above.
+
+| Function | Gets | Answers |
+|---|---|---|
+| `source` | the page's values | `{ design, base, published_at, pages, kinds, look, pictures, elements, versions }` |
+| `preview` | `{ design, page }` | what `<blocks>` takes, with **one block for each element and the same `id`** |
+| `save`, `publish` | `{ design, base, overwrite }` | `{ base }`, for publish also `{ published_at, versions }`; or `{ "conflict": true }` when the draft is no longer the one of `base` and `overwrite` is not set |
+| `restore` | `{ id }` of a version | `{ design }` |
+| `add_picture` | `{ name, data }` (base64, at most 400 KB) | `{ id, name }` |
+| `save_element`, `remove_element` | `{ name, blocks }`, `{ id }` | the saved `{ id, name, blocks }` |
+
+- `design`: `{ theme, pages: { <name>: [blocks] } }`; anything else in it is kept as it is.
+- `base`: when the draft was last saved, or null.
+- `pages`: `[{ name, label }]`. `pictures`: `[{ id, name }]`. `versions`: `[{ id, created_at }]`.
+- `kinds`: `[{ type, label, icon, pages, needed, start, settings }]`. `pages` limits where it may stand, `needed` names the pages
+  that cannot lose it, `start` holds the settings of a new one.
+- `settings` and `look`: `[{ name, label, type, options, min, max, kinds, help }]` with `type` `text`, `longtext`, `number`, `color`,
+  `choice`, `boolean`, `picture` (`max`: longest side in pixels), `link` (`kinds`: `[{ value, label, options, hint }]`),
+  `table` (`rows`, `columns`: its largest size, `max`: letters in a cell; the value is the `cells` of a `table` block) or
+  `background` (for the look).
+
 ## Pages that fill the window: `shell`, `panes`, optional route values and `query`
 
 Most pages are one scrolling sheet under a title bar. An app made of several regions (a channel list, the messages, a
@@ -867,7 +948,7 @@ added, `add` (its `kind`). It answers:
 ```
 
 Nodes are drawn by `rank` and moved only among their own; a `fixed` one cannot be removed. A field's `type` is `text`,
-`longtext`, `number` (sent as typed), `choice`, `choices` or `boolean`; `reload: true` calls `source` again when it
+`longtext`, `number` (sent as typed), `choice`, `choices` or `boolean`; `search: true` gives a `choice` a search box; `reload: true` calls `source` again when it
 changes; `help` is a line under it. A `chain` is `{ "nodes": [ { "id", "kind", "values": { name: value } } ] }`.
 
 `save` and `test` are called with the page's values and `chain`, and answer any of `message`, `redirect`, `report`

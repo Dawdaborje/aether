@@ -27,6 +27,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ("guide", "Guide"),
     ("plugin", "Writing plugins"),
     ("architecture", "Architecture"),
+    ("roadmap", "Roadmap"),
     ("capabilities", "Capabilities"),
 ];
 
@@ -530,7 +531,7 @@ mod tests {
 
     #[tokio::test]
     async fn proposals_are_flagged() {
-        let (_, _, body) = get("", "/architecture/federation").await;
+        let (_, _, body) = get("", "/roadmap/federation").await;
         assert!(body.contains("class=\"banner\""));
         let (_, _, body) = get("", "/architecture/models").await;
         assert!(!body.contains("class=\"banner\""));

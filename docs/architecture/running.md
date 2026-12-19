@@ -116,7 +116,7 @@ username and password (see [Organizations](organizations.md)). `aether --init` d
 from the command line. Until setup has finished every other page and API call is refused (see
 [Organizations](organizations.md#while-setup-is-pending)). After upgrading Aether,
 apply new migrations with `aether --migrate` (migrations only — no
-re-seed and no new developer account). It brings the core database and every
+re-seed and no new super user). It brings the core database and every
 organization database up to date; `aether --migrate core` does only the core
 database. Organization databases are otherwise migrated only when the
 organization is created, so an existing organization lacks the tables of newer
@@ -178,20 +178,20 @@ markdown by adding `.md` to its address (`/plugin/pages.md`). `/llms.txt` lists 
 
 ## Loading plugins while the server runs
 
-On Desk Apps (`/desk/apps`), developers can **Reload from disk** (re-reads
+On Desk Apps (`/desk/apps`), super users can **Reload from disk** (re-reads
 `plugin_paths` in `aether.toml` and loads into the catalog) or **Upload zip**
 (a package or workspace archive). That only updates the catalog — install or
 upgrade into organizations stays a separate step. For auto-upgrade of every
 org that already has a plugin when sources change, use `--serve --watch`
 instead (development only).
 
-## The developer account
+## The first super user
 
-The account `--init` creates is the **developer**: it bypasses permission
-checks, lands on the desk after login, and is the only
-account that sees the desk and the developer tools (`/desk/studio`, more to come); see
-[organizations.md](organizations.md). It is stored as a superuser
-(`is_super_user`); the API reports it as `is_developer` too.
+The account `--init` (or the setup page) creates is a **super user** (`is_super_user`): it looks after the whole server,
+bypasses permission checks and lands on the desk after login. Add others at `/system-administration/super-users` or with
+`aether --grant-super-user --username <name>`, and keep them few. Someone who only works on one organization's apps is made
+a developer of that organization instead: `aether --grant-developer --username <name> --org <organization>`.
+[organizations.md](organizations.md) says what each may do.
 
 ## Developing plugins: `--watch`
 

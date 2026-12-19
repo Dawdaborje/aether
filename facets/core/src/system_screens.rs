@@ -10,11 +10,11 @@ pub enum Gate {
     Member,
     ManageUsers,
     ManageRoles,
-    /// A developer of the current organization.
-    OrgDeveloper,
-    ManageOrg,
-    /// An unrestricted developer.
+    /// A developer of the current organization, or a super user.
     Developer,
+    ManageOrg,
+    /// Someone trusted with the whole server.
+    SuperUser,
 }
 
 /// Keep in step with `allowed` in web/src/routes/(app)/(system)/+layout.svelte.
@@ -25,13 +25,18 @@ pub const SCREENS: &[(&str, Gate)] = &[
     ("/manuals", Gate::Member),
     ("/users", Gate::ManageUsers),
     ("/roles", Gate::ManageRoles),
-    ("/schedules", Gate::OrgDeveloper),
+    ("/schedules", Gate::Developer),
     ("/desk/settings", Gate::ManageOrg),
-    ("/desk", Gate::Developer),
-    ("/organizations", Gate::Developer),
-    ("/bridges", Gate::Developer),
-    ("/settings", Gate::Developer),
-    ("/studio", Gate::Developer),
+    ("/desk", Gate::SuperUser),
+    ("/desk/mantle", Gate::Developer),
+    ("/desk/plugin-activity", Gate::Developer),
+    ("/desk/studio", Gate::Developer),
+    ("/desk/studio/models", Gate::SuperUser),
+    ("/desk/studio/demo", Gate::SuperUser),
+    ("/organizations", Gate::SuperUser),
+    ("/bridges", Gate::SuperUser),
+    ("/settings", Gate::SuperUser),
+    ("/studio", Gate::SuperUser),
 ];
 
 /// The gate of the kernel screen at `path`: the longest matching prefix, on segment boundaries.
@@ -59,15 +64,20 @@ mod tests {
             ("/users", Gate::ManageUsers),
             ("/users/", Gate::ManageUsers),
             ("/roles/admin", Gate::ManageRoles),
-            ("/schedules", Gate::OrgDeveloper),
+            ("/schedules", Gate::Developer),
             ("/desk/settings", Gate::ManageOrg),
             ("/desk/settings/mail", Gate::ManageOrg),
-            ("/desk", Gate::Developer),
-            ("/desk/apps", Gate::Developer),
-            ("/organizations/x", Gate::Developer),
-            ("/bridges", Gate::Developer),
-            ("/settings", Gate::Developer),
-            ("/studio/a/b", Gate::Developer),
+            ("/desk", Gate::SuperUser),
+            ("/desk/apps", Gate::SuperUser),
+            ("/desk/mantle", Gate::Developer),
+            ("/desk/plugin-activity", Gate::Developer),
+            ("/desk/studio/api", Gate::Developer),
+            ("/desk/studio/models/crm", Gate::SuperUser),
+            ("/desk/studio/demo", Gate::SuperUser),
+            ("/organizations/x", Gate::SuperUser),
+            ("/bridges", Gate::SuperUser),
+            ("/settings", Gate::SuperUser),
+            ("/studio/a/b", Gate::SuperUser),
         ] {
             assert_eq!(screen_for(path), Some(gate), "{path}");
         }

@@ -37,6 +37,7 @@
 
 	$effect.pre(() => {
 		scoped.plugin = plugin;
+		scoped.route = parent?.route ?? '';
 		scoped.model = '';
 		scoped.params = mapParams(params, parent?.params ?? {});
 		scoped.record = parent?.record ?? '';

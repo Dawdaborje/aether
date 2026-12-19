@@ -95,7 +95,7 @@ You need the `aether` binary and a running SurrealDB. The [Extism CLI](https://g
 
 ## Status
 
-Version 0.5.1; see the [changelog](CHANGELOG.md) for what each release brings.
+Version 0.6.0; see the [changelog](CHANGELOG.md) for what each release brings, and the [road to 1.0](docs/roadmap/road_to_1_0.md) for what comes next.
 
 Aether began as an experiment by Dawda Borje Kujabi: a way to explore systems programming, capability-based security and plugin architecture. Building it has taught Dawda a great deal, and that experience has given the project a clear vision of what it is and what it stands for.
 
@@ -104,5 +104,13 @@ Aether is a foundation for business software that companies can trust: a small k
 Until 1.0, releases may still change things in ways that are not backwards compatible; the changelog says how to upgrade. From 1.0 on, Aether will be backwards compatible.
 
 The name comes from the Greek *aither*, the pure upper sky: everything in the system passes through the kernel the way light passes through it.
+
+## Credits
+
+Aether owes a great deal to [Odoo](https://www.odoo.com) and [Frappe](https://frappe.io). Most of its ideas come from them, and they are a huge inspiration for why Aether was created and how it works. Thank you to the people and communities who build them.
+
+Aether is an independent project, not affiliated with or endorsed by either.
+
+## License
 
 Released under the [GNU Affero General Public License v3.0](LICENSE).

@@ -1,4 +1,5 @@
-//! Desk HTTP API for the Mantle inspector (`GET /api/desk/mantle/stats`).
+//! Desk HTTP API for the Mantle inspector (`GET /api/desk/mantle/stats`). A super user sees the whole cache; a
+//! developer only what their own organizations have in it.
 
 use axum::{
     Json, Router,
@@ -10,7 +11,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use aether_core::application::settings_api::require_session;
+use aether_core::application::settings_api::{DeveloperOf, require_developer, require_org_developer};
 use aether_core::cache::{HeatModel, HeatPlugin};
 use aether_core::state::AppState;
 
@@ -19,12 +20,6 @@ pub fn routes() -> Router<AppState> {
         .route("/api/desk/mantle/stats", get(stats))
         .route("/api/desk/mantle/orgs", get(org_list))
         .route("/api/desk/mantle/orgs/{org}", get(org_detail))
-}
-
-async fn require_developer(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
-    require_session(state, headers)
-        .await
-        .map_err(|(status, body)| (status, body).into_response())
 }
 
 #[derive(Debug, Serialize)]
@@ -82,6 +77,13 @@ fn known_orgs(state: &AppState) -> Vec<String> {
     names
 }
 
+fn visible_orgs(state: &AppState, of: DeveloperOf) -> Vec<String> {
+    match of {
+        DeveloperOf::Every => known_orgs(state),
+        DeveloperOf::Only(names) => names,
+    }
+}
+
 /// One page of organizations with their cache size, filtered by `q` and sorted. Only the
 /// totals are computed here (one pass over the rollups); the heat of an org is loaded when
 /// its row is opened, so a platform with thousands of orgs stays cheap to list.
@@ -90,12 +92,13 @@ async fn org_list(
     headers: HeaderMap,
     Query(query): Query<OrgListQuery>,
 ) -> Response {
-    if let Err(response) = require_developer(&state, &headers).await {
-        return response;
-    }
+    let of = match require_developer(state.databases(), &headers).await {
+        Ok(of) => of,
+        Err(refusal) => return refusal.into_response(),
+    };
     let needle = query.q.trim().to_lowercase();
     let totals = state.cache.stats().org_totals();
-    let mut rows: Vec<OrgSummary> = known_orgs(&state)
+    let mut rows: Vec<OrgSummary> = visible_orgs(&state, of)
         .into_iter()
         .filter(|org| needle.is_empty() || org.to_lowercase().contains(&needle))
         .map(|org| {
@@ -121,8 +124,8 @@ async fn org_detail(
     headers: HeaderMap,
     Path(org): Path<String>,
 ) -> Response {
-    if let Err(response) = require_developer(&state, &headers).await {
-        return response;
+    if let Err(refusal) = require_org_developer(state.databases(), &headers, &org).await {
+        return refusal.into_response();
     }
     state.cache.heat().ensure_loaded(&org);
     let (bytes, entries) = state.cache.stats().org_bytes(&org);
@@ -196,13 +199,18 @@ async fn org_detail(
 }
 
 async fn stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(response) = require_developer(&state, &headers).await {
-        return response;
+    let of = match require_developer(state.databases(), &headers).await {
+        Ok(of) => of,
+        Err(refusal) => return refusal.into_response(),
+    };
+    // The figures below are of the whole server, so of every other organization too.
+    if let DeveloperOf::Only(names) = &of {
+        return Json(json!({ "system": null, "org_count": names.len() })).into_response();
     }
 
     let snapshot = state.cache.mantle_snapshot();
     let tiers = state.cache.tier_presence();
-    let org_count = known_orgs(&state).len();
+    let org_count = visible_orgs(&state, of).len();
 
     Json(json!({
         "system": {

@@ -75,7 +75,8 @@ async fn effective_schemas(
     org: &Db,
     org_db: &str,
     core: &Db,
-    loaded: &super::runtime::LoadedPlugin,
+    manifest: &crate::plugin_manager::models::plugin_def::PluginManifest,
+    models: &[crate::data_model::ModelDef],
     version: &str,
 ) -> Option<std::sync::Arc<Schemas>> {
     use crate::data_model::link;
@@ -83,11 +84,11 @@ async fn effective_schemas(
     // run many different parent versions.
     static BUILT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Schemas>>>> =
         std::sync::LazyLock::new(Default::default);
-    if !link::needs_foreign(&loaded.models) {
+    if !link::needs_foreign(models) {
         return None;
     }
-    let plugin = &loaded.manifest.plugin.name;
-    let dependencies = &loaded.manifest.plugin.dependencies;
+    let plugin = &manifest.plugin.name;
+    let dependencies = &manifest.plugin.dependencies;
     let mut key = format!("{plugin}@{version}");
     let mut foreign = link::Foreign::new();
     for dependency in dependencies {
@@ -111,14 +112,13 @@ async fn effective_schemas(
     if let Some(built) = BUILT.lock().ok().and_then(|built| built.get(&key).cloned()) {
         return Some(built);
     }
-    let models = match link::effective(plugin, dependencies, &loaded.models, &foreign) {
+    let models = match link::effective(plugin, dependencies, models, &foreign) {
         Ok(models) => models,
         Err(error) => {
             log::error!("`{plugin}`'s models cannot be linked to the plugins it depends on: {error}");
             return None;
         }
     };
-    let manifest = &loaded.manifest;
     let schemas = std::sync::Arc::new(crate::data_model::schemas_isolated(
         &models,
         |model| manifest.data_isolation(model),
@@ -386,7 +386,7 @@ async fn invoke(
         Ok(value) => (jar, Json(value)).into_response(),
         Err(error) => {
             let mut body = json!({ "error": error.message });
-            // A developer is told which function failed and why; everyone else gets the
+            // A developer of this organization (or a super user) is told which function failed and why; everyone else gets the
             // generic message only.
             let mut developer = identity
                 .session
@@ -395,13 +395,10 @@ async fn invoke(
             if !developer
                 && error.detail.is_some()
                 && let crate::access::audit::Actor::User(user_id) = &identity.actor
-                && let Ok(org) = state.org(&identity.org_db).await
-                && let Ok(roles) =
-                    crate::roles::roles_of_cached(&state.cache, &identity.org_db, &org, user_id)
-                        .await
             {
-                // Organization administrators manage the plugins, so they see why one failed.
-                developer = roles.iter().any(|role| role == "org_admin");
+                developer = crate::org_admin::is_org_developer(state.databases(), &identity.org_db, user_id, false)
+                    .await
+                    .unwrap_or(false);
             }
             if developer {
                 body["function"] = json!(format!("{plugin_name}.{function}"));
@@ -437,6 +434,155 @@ fn refuse_anonymous(identity: &Identity) -> CallError {
 pub struct Prepared {
     pub loaded: std::sync::Arc<super::runtime::LoadedPlugin>,
     pub host: PluginHostContext,
+}
+
+/// What `plugin` may do in a call by `identity`: its grants, the model's rules and the kernel services. Needs what
+/// the plugin declares, not its compiled code.
+#[allow(clippy::too_many_arguments)]
+async fn context_of(
+    state: &AppState,
+    identity: &mut Identity,
+    plugin_name: &str,
+    function: &str,
+    trail: Vec<String>,
+    event_depth: u32,
+    version: &str,
+    manifest: &crate::plugin_manager::models::plugin_def::PluginManifest,
+    declared_models: &[crate::data_model::ModelDef],
+    declared_schemas: &Schemas,
+    rules: &std::collections::HashMap<String, std::sync::Arc<crate::data_model::RuleSet>>,
+    public_models: &BTreeSet<String>,
+) -> Result<PluginHostContext, CallError> {
+    let anonymous = !matches!(identity.actor, Actor::User(_) | Actor::System(_));
+    let org = state
+        .org(&identity.org_db)
+        .await
+        .map_err(|error| CallError::database("organization selection", error))?;
+    let core = state
+        .core()
+        .await
+        .map_err(|error| CallError::database("core selection", error))?;
+    let linked = effective_schemas(state, &org, &identity.org_db, &core, manifest, declared_models, version).await;
+    let schemas = linked.as_deref().unwrap_or(declared_schemas);
+    let (granted, mut models) = if anonymous {
+        let models = anonymous_grants(manifest, schemas, public_models);
+        let readable = models.values().any(|grant| grant.can_read);
+        (anonymous_capabilities(manifest, readable), models)
+    } else {
+        (
+            manifest.plugin.capabilities.iter().cloned().collect(),
+            user_grants(manifest, schemas),
+        )
+    };
+    for (name, grant) in models.iter_mut() {
+        // A model the plugin lists in `public_access_models` is opened to visitors on purpose, and a
+        // visitor holds no role a rule could name, so the model's rules would only lock the plugin's
+        // own public functions out. A model a public page merely shows keeps its rules.
+        let opened_to_visitors = anonymous
+            && manifest
+                .plugin
+                .public_access_models
+                .iter()
+                .any(|access| &access.name == name);
+        grant.rules = if opened_to_visitors { None } else { rules.get(name).cloned() };
+    }
+    // A dependency's models are readable here as `plugin.model`, with that model's own rules.
+    // A missing or disabled dependency is skipped; the report command refuses the model then.
+    if let Err(error) = attach_dependency_reads(
+        state,
+        &core,
+        &org,
+        &identity.org_db,
+        &all_dependencies(manifest),
+        &mut models,
+    )
+    .await
+    {
+        log::warn!(
+            "dependency reads for `{plugin_name}` were not attached: {}",
+            error.message
+        );
+    }
+    // The kernel's own jobs are not held to a person's rules, and neither are the small
+    // functions (`rule_var_*`) that answer a rule's variables: they would need the rules they feed.
+    let bypass_rules = matches!(identity.actor, Actor::System(_))
+        || function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX)
+        || function.starts_with(crate::kernel::host::guard::SCOPE_PREFIX);
+    // A person in a browser: what their session knows about their second factor, carried into nested calls too.
+    // Worked out before the context is built, which keeps this future (nested calls stack it) from growing.
+    let (mfa_at, has_factor) = match (&identity.actor, &identity.session) {
+        // A factor that cannot be read is taken to be there, so the person is asked rather than let by.
+        (Actor::User(user), Some(session)) => (
+            session.mfa_at_unix,
+            crate::access::mfa::has_confirmed_factor(&state.cache, &core, user).await.unwrap_or(true),
+        ),
+        _ => (None, false),
+    };
+    let host = PluginHostContext::new(
+        plugin_name,
+        granted,
+        models,
+        org.clone(),
+        DbScope::new(state.databases().org_namespace(&identity.org_db), identity.org_db.clone()),
+        state.notifications.clone(),
+        CallInfo::new(identity.audit.clone(), function),
+    )
+    .with_event_depth(event_depth)
+    .with_factor(mfa_at, has_factor)
+    .with_webhook_events(
+        manifest
+            .events
+            .iter()
+            .filter(|event| event.direction() == "emit")
+            .filter_map(|event| Some((event.name.clone(), event.webhook.clone()?)))
+            .collect(),
+    )
+    .with_realtime_topics(manifest.realtime.clone())
+    .with_mail_routes(manifest.mail_routes.clone())
+    .with_sfu_rooms(manifest.sfu.clone())
+    .with_media_guard(manifest.media_guard.is_some())
+    .with_rules(bypass_rules, identity.rule_cache.clone())
+    .with_bridges(manifest.plugin.bridges.clone())
+    .with_http_hosts(manifest.plugin.http_hosts.clone())
+    .with_plugin_calls(
+        all_dependencies(manifest),
+        trail,
+        std::sync::Arc::new(NestedCalls {
+            state: state.clone(),
+            identity: identity.clone(),
+            event_depth,
+        }),
+    );
+    let host = match state.org_media(&identity.org_db) {
+        Ok(media) => {
+            let core = state.core().await.ok();
+            host.with_services(crate::kernel::HostServices {
+                cache: state.cache.clone(),
+                media,
+                scheduler: Some(std::sync::Arc::new(crate::scheduler::AppScheduler {
+                    state: state.clone(),
+                })),
+                files_root: crate::app_dir::AppDir::new(&state.config.app_dir)
+                    .plugin_files_dir(&identity.org_db, plugin_name)
+                    .ok(),
+                bridges: Some(std::sync::Arc::new(crate::bridges::AppBridges {
+                    state: state.clone(),
+                })),
+                core,
+                public_base: crate::member_mail::public_base_for(&state, &identity.org_db).await,
+                databases: Some(state.databases().clone()),
+                overlays: state.overlays.get().cloned(),
+                secrets: state.secrets().ok().cloned(),
+            })
+        }
+        Err(error) => {
+            // The plugin still runs; only its storage commands fail, and say why.
+            log::warn!("storage is unavailable for `{plugin_name}.{function}`: {error}");
+            host
+        }
+    };
+
+    Ok(host)
 }
 
 /// Work out whether `identity` may use `plugin_name` (installed, enabled, public surface for
@@ -539,126 +685,12 @@ pub async fn prepare_call(
             }
         })?;
 
-    let manifest = &loaded.manifest;
-    let linked = effective_schemas(state, &org, &identity.org_db, &core, &loaded, &installed.version).await;
-    let schemas = linked.as_deref().unwrap_or(&loaded.schemas);
-    let (granted, mut models) = if anonymous {
-        let models = anonymous_grants(manifest, schemas, &public_models);
-        let readable = models.values().any(|grant| grant.can_read);
-        (anonymous_capabilities(manifest, readable), models)
-    } else {
-        (
-            manifest.plugin.capabilities.iter().cloned().collect(),
-            user_grants(manifest, schemas),
-        )
-    };
-    for (name, grant) in models.iter_mut() {
-        // A model the plugin lists in `public_access_models` is opened to visitors on purpose, and a
-        // visitor holds no role a rule could name, so the model's rules would only lock the plugin's
-        // own public functions out. A model a public page merely shows keeps its rules.
-        let opened_to_visitors = anonymous
-            && manifest
-                .plugin
-                .public_access_models
-                .iter()
-                .any(|access| &access.name == name);
-        grant.rules = if opened_to_visitors { None } else { loaded.rules.get(name).cloned() };
-    }
-    // A dependency's models are readable here as `plugin.model`, with that model's own rules.
-    // A missing or disabled dependency is skipped; the report command refuses the model then.
-    if let Err(error) = attach_dependency_reads(
-        state,
-        &core,
-        &org,
-        &identity.org_db,
-        &all_dependencies(manifest),
-        &mut models,
-    )
-    .await
-    {
-        log::warn!(
-            "dependency reads for `{plugin_name}` were not attached: {}",
-            error.message
-        );
-    }
-    // The kernel's own jobs are not held to a person's rules, and neither are the small
-    // functions (`rule_var_*`) that answer a rule's variables: they would need the rules they feed.
-    let bypass_rules = matches!(identity.actor, Actor::System(_))
-        || function.starts_with(crate::kernel::host::guard::VARIABLE_PREFIX)
-        || function.starts_with(crate::kernel::host::guard::SCOPE_PREFIX);
-    // A person in a browser: what their session knows about their second factor, carried into nested calls too.
-    // Worked out before the context is built, which keeps this future (nested calls stack it) from growing.
-    let (mfa_at, has_factor) = match (&identity.actor, &identity.session) {
-        // A factor that cannot be read is taken to be there, so the person is asked rather than let by.
-        (Actor::User(user), Some(session)) => (
-            session.mfa_at_unix,
-            crate::access::mfa::has_confirmed_factor(&state.cache, &core, user).await.unwrap_or(true),
-        ),
-        _ => (None, false),
-    };
-    let host = PluginHostContext::new(
-        plugin_name,
-        granted,
-        models,
-        org.clone(),
-        DbScope::new(state.databases().org_namespace(&identity.org_db), identity.org_db.clone()),
-        state.notifications.clone(),
-        CallInfo::new(identity.audit.clone(), function),
-    )
-    .with_event_depth(event_depth)
-    .with_factor(mfa_at, has_factor)
-    .with_webhook_events(
-        manifest
-            .events
-            .iter()
-            .filter(|event| event.direction() == "emit")
-            .filter_map(|event| Some((event.name.clone(), event.webhook.clone()?)))
-            .collect(),
-    )
-    .with_realtime_topics(manifest.realtime.clone())
-    .with_mail_routes(manifest.mail_routes.clone())
-    .with_sfu_rooms(manifest.sfu.clone())
-    .with_media_guard(manifest.media_guard.is_some())
-    .with_rules(bypass_rules, identity.rule_cache.clone())
-    .with_bridges(manifest.plugin.bridges.clone())
-    .with_http_hosts(manifest.plugin.http_hosts.clone())
-    .with_plugin_calls(
-        all_dependencies(manifest),
-        trail,
-        std::sync::Arc::new(NestedCalls {
-            state: state.clone(),
-            identity: identity.clone(),
-            event_depth,
-        }),
+    let context = context_of(
+        state, identity, plugin_name, function, trail, event_depth, &installed.version, &loaded.manifest,
+        &loaded.models, &loaded.schemas, &loaded.rules, &public_models,
     );
-    let host = match state.org_media(&identity.org_db) {
-        Ok(media) => {
-            let core = state.core().await.ok();
-            host.with_services(crate::kernel::HostServices {
-                cache: state.cache.clone(),
-                media,
-                scheduler: Some(std::sync::Arc::new(crate::scheduler::AppScheduler {
-                    state: state.clone(),
-                })),
-                files_root: crate::app_dir::AppDir::new(&state.config.app_dir)
-                    .plugin_files_dir(&identity.org_db, plugin_name)
-                    .ok(),
-                bridges: Some(std::sync::Arc::new(crate::bridges::AppBridges {
-                    state: state.clone(),
-                })),
-                core,
-                public_base: crate::member_mail::public_base_for(&state, &identity.org_db).await,
-                databases: Some(state.databases().clone()),
-                overlays: state.overlays.get().cloned(),
-                secrets: state.secrets().ok().cloned(),
-            })
-        }
-        Err(error) => {
-            // The plugin still runs; only its storage commands fail, and say why.
-            log::warn!("storage is unavailable for `{plugin_name}.{function}`: {error}");
-            host
-        }
-    };
+    // Boxed: nested calls stack this future.
+    let host = Box::pin(context).await?;
 
     Ok(Prepared { loaded, host })
 }
@@ -1077,6 +1109,33 @@ pub async fn host_for_user(
     host_as(state, org_db, Actor::User(user.to_string()), plugin, function, request_id).await
 }
 
+/// [`host_for_user`] for an installed, enabled plugin whose code is not going to run: what it declares and the
+/// context, without compiling it. For answers that cover every plugin.
+pub async fn declared_for_user(
+    state: &AppState,
+    org_db: &str,
+    user: &str,
+    plugin: &str,
+    version: &str,
+    function: &str,
+    request_id: &str,
+    rule_cache: &aether_core_base::access::RuleCache,
+) -> Result<(std::sync::Arc<super::runtime::Declared>, PluginHostContext), String> {
+    let core = state.core().await.map_err(|error| error.to_string())?;
+    let declared = state.plugin_runtime.declared_cached(&core, plugin, version).await.map_err(|error| error.to_string())?;
+    let mut identity = kernel_identity(org_db, Actor::User(user.to_string()), request_id);
+    // Shared by the plugins of one answer: a variable or company asked of one plugin is asked once.
+    identity.rule_cache = rule_cache.clone();
+    let trail = vec![format!("{plugin}.{function}")];
+    let host = context_of(
+        state, &mut identity, plugin, function, trail, 0, version, &declared.manifest, &declared.models,
+        &declared.schemas, &declared.rules, &BTreeSet::new(),
+    )
+    .await
+    .map_err(|error| error.message)?;
+    Ok((declared, host))
+}
+
 /// The context of `plugin` as the kernel holds it, for its automations: `automation_context` then
 /// narrows it to one automation and its role.
 pub async fn host_for_automation(
@@ -1090,15 +1149,19 @@ pub async fn host_for_automation(
     host_as(state, org_db, actor, plugin, function, request_id).await
 }
 
-async fn host_as(
+/// The context an approval request makes its move in: the kernel's, and the only one let into the state.
+pub async fn host_for_approval(
     state: &AppState,
     org_db: &str,
-    actor: Actor,
     plugin: &str,
-    function: &str,
     request_id: &str,
 ) -> Result<(std::sync::Arc<super::runtime::LoadedPlugin>, PluginHostContext), SystemCallError> {
-    let mut identity = Identity {
+    let actor = Actor::System(crate::kernel::host::guard::APPROVAL_ACTOR.into());
+    host_as(state, org_db, actor, plugin, "approval", request_id).await
+}
+
+fn kernel_identity(org_db: &str, actor: Actor, request_id: &str) -> Identity {
+    Identity {
         org_db: org_db.to_string(),
         session: None,
         actor: actor.clone(),
@@ -1113,7 +1176,18 @@ async fn host_as(
         new_visitor_token: None,
         rule_cache: Default::default(),
         token: None,
-    };
+    }
+}
+
+async fn host_as(
+    state: &AppState,
+    org_db: &str,
+    actor: Actor,
+    plugin: &str,
+    function: &str,
+    request_id: &str,
+) -> Result<(std::sync::Arc<super::runtime::LoadedPlugin>, PluginHostContext), SystemCallError> {
+    let mut identity = kernel_identity(org_db, actor, request_id);
     let trail = vec![format!("{plugin}.{function}")];
     prepare_call(state, &mut identity, plugin, function, trail, 0)
         .await

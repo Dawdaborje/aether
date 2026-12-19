@@ -91,8 +91,31 @@ label = "Automations"
 |---|---|
 | `set` | changes fields of the record; needs `db::mutate` |
 | `assign` | gives a `string` field to a holder of `from: "role:<name>"`, by `round_robin` or `least_loaded`; needs `db::mutate` |
-| `notify` | `to` is `role:<name>`, `user:<id>` or `$record.<field>` (one or a list); `title`, `body` and `link` take `{{field}}` |
+| `notify` | `to` is `role:<name>`, `user:<id>` or `$record.<field>` (one or a list); `title` and `body`, or a `template`; `via` is `["app"]` (the default), `["email"]` or both; `title`, `body` and `link` take `{{field}}` |
 | `call` | runs `<plugin>.<action>`, an `[[automation_action]]` of this plugin or a dependency, with `with` |
+
+### Message templates
+
+A `notify` can name a template instead of writing its text. The template `late` is two keys of the plugin's
+[translation catalogs](../architecture/localization.md), `late.subject` and `late.body`, so it is translated like the
+rest of the plugin's text:
+
+```json
+{ "notify": { "to": "role:lead", "template": "late", "via": ["app", "email"] } }
+```
+
+```json
+{ "late.subject": "Late: {title}", "late.body": "{title} is late" }
+```
+
+- Parameters are the record's fields the run may read, written `{title}`, with the catalogs' `plural` and `select`.
+- The text is written in the server's language (`[i18n] default_locale`); a key missing there comes from the plugin's
+  base language. A template whose keys are not in the base-language catalog is refused when the plugin loads.
+- In-app, the subject is the title. Email is plain text, sent to the address on each person's account; someone with
+  none gets no email. Email needs `communication::send` and `email::send` and an email provider set up; when it
+  cannot be sent the step is traced `refused` (`capability`, `email is not set up`, `no email`) and the run goes on.
+- Each person told on each channel counts one toward the hourly message cap.
+- SMS is not available yet: accounts have no phone number.
 
 A function offered to `call` is declared in `plugin.toml`; `input` is a JSON Schema file, `capability` (optional) is one
 the automation's plugin must have, and `effects` (`money`, `message`) count the call toward the hourly message cap.

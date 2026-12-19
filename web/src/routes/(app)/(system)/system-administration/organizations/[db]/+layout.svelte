@@ -5,6 +5,7 @@
 	import { errorMessage, loadFailure } from '$lib/errors/report';
 	import { page } from '$app/stores';
 	import { resolve } from '$app/paths';
+	import { authSession } from '$lib/auth/session.svelte';
 	import { orgCrumbs } from '$lib/components/layout/crumbs';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import OrgLogo from '$lib/components/org/OrgLogo.svelte';
@@ -30,17 +31,28 @@
 	);
 	const loading = $derived(organizationQuery.isFetching);
 
-	const tabs = $derived([
-		{ id: 'overview', label: 'Overview', href: `/system-administration/organizations/${params.db}/overview` },
-		{ id: 'members', label: 'Members', href: `/system-administration/organizations/${params.db}/members` },
-		{ id: 'roles', label: 'Roles', href: `/system-administration/organizations/${params.db}/roles` },
-		{
-			id: 'schedules',
-			label: 'Schedules',
-			href: `/system-administration/organizations/${params.db}/schedules`
-		},
-		{ id: 'audit', label: 'Audit log', href: `/system-administration/organizations/${params.db}/audit` },
-	]);
+	const tabs = $derived(
+		// Only the tabs this person may open (the rules are in `(system)/+layout.svelte`).
+		[
+			{ id: 'overview', label: 'Overview', href: `/system-administration/organizations/${params.db}/overview` },
+			{ id: 'members', label: 'Members', href: `/system-administration/organizations/${params.db}/members` },
+			{ id: 'roles', label: 'Roles', href: `/system-administration/organizations/${params.db}/roles` },
+			{
+				id: 'schedules',
+				label: 'Schedules',
+				href: `/system-administration/organizations/${params.db}/schedules`
+			},
+			{ id: 'audit', label: 'Audit log', href: `/system-administration/organizations/${params.db}/audit` }
+		].filter(({ id }) =>
+			id === 'overview'
+				? authSession.isSuperUser
+				: id === 'members'
+					? authSession.canManageUsers
+					: id === 'roles'
+						? authSession.canManageRoles
+						: authSession.isDeveloper
+		)
+	);
 
 	const activeTab = $derived.by(() => {
 		const path = $page.url.pathname;

@@ -92,11 +92,11 @@ pub enum OrganizationError {
     #[error("not allowed to manage users in this organization")]
     Forbidden,
 
-    #[error("only an administrator or developer may grant or revoke the administrator role")]
+    #[error("only the owner or an administrator may grant or revoke the administrator role")]
     CannotManageAdminRole,
 
-    #[error("only the organization owner or a developer may do that")]
-    OwnerOrDeveloperRequired,
+    #[error("only the organization owner may do that")]
+    OwnerRequired,
 
     #[error("the organization owner cannot be removed or deactivated")]
     CannotTargetOwner,
@@ -366,14 +366,14 @@ struct MembershipRow {
 /// Transfer organization ownership. The previous owner keeps `org_admin`; the new
 /// owner is granted it. Every transfer is appended to `org_ownership_transfers`.
 ///
-/// Only the current owner may transfer, unless `actor_is_developer` (an unrestricted developer
+/// Only the current owner may transfer, unless `actor_is_super_user` (a super user
 /// hands any organization to one of its members). `to_login` is a username, an email or a user
 /// record id (`users:…`). Returns the new owner's user id.
 pub async fn transfer_ownership(
     databases: &crate::databases::Databases,
     organization_db_name: &str,
     actor_user_id: &str,
-    actor_is_developer: bool,
+    actor_is_super_user: bool,
     to_login: &str,
     note: Option<&str>,
 ) -> Result<String, OrganizationError> {
@@ -399,7 +399,7 @@ pub async fn transfer_ownership(
     let from_user_id = owner_id
         .ok_or_else(|| OrganizationError::OrganizationNotFound(organization_db_name.to_string()))?;
 
-    if from_user_id != actor_user_id && !actor_is_developer {
+    if from_user_id != actor_user_id && !actor_is_super_user {
         return Err(OrganizationError::NotOwner);
     }
 
@@ -534,6 +534,27 @@ pub async fn assign_user_by_id(
     display_name: &str,
     organization_db_name: &str,
 ) -> Result<(), OrganizationError> {
+    place_user(databases, user_id, display_name, organization_db_name, true).await
+}
+
+/// [`assign_user_by_id`] for someone who lets themself in (signing up, an invitation): roles they held in an earlier
+/// membership do not come back, because nobody decided that they should.
+pub async fn admit_user_by_id(
+    databases: &crate::databases::Databases,
+    user_id: &str,
+    display_name: &str,
+    organization_db_name: &str,
+) -> Result<(), OrganizationError> {
+    place_user(databases, user_id, display_name, organization_db_name, false).await
+}
+
+async fn place_user(
+    databases: &crate::databases::Databases,
+    user_id: &str,
+    display_name: &str,
+    organization_db_name: &str,
+    revive_roles: bool,
+) -> Result<(), OrganizationError> {
     let db = &*databases.platform().await?;
     let user_id = user_id.to_string();
     let user_login = display_name;
@@ -579,10 +600,11 @@ pub async fn assign_user_by_id(
         .await?;
     db.query(
         "UPDATE type::record('org_users', $key) SET deleted_at = NONE, deleted_by = NONE, is_active = true; \
-         UPDATE org_user_roles SET deleted_at = NONE, deleted_by = NONE \
-         WHERE org_user = type::record('org_users', $key);",
+         IF $revive { UPDATE org_user_roles SET deleted_at = NONE, deleted_by = NONE \
+         WHERE org_user = type::record('org_users', $key) };",
     )
     .bind(("key", membership_key))
+    .bind(("revive", revive_roles))
     .await?
     .check()?;
 
@@ -623,6 +645,62 @@ pub async fn create_user(
     find_existing_user_id(db, username, email)
         .await?
         .ok_or(OrganizationError::UserCreationReturnedNoId)
+}
+
+/// Create an account someone asked for themself: a username is made from the email address. It is in no organization and
+/// has no role. `hashed_password` is already hashed.
+pub async fn create_account(
+    databases: &crate::databases::Databases,
+    email: &str,
+    name: &str,
+    hashed_password: &str,
+    email_verified: bool,
+) -> Result<String, OrganizationError> {
+    let db = &*databases.platform().await?;
+    let base = username_from_email(email);
+    for attempt in 0..20 {
+        let username = match attempt {
+            0 => base.clone(),
+            1..10 => format!("{base}{attempt}"),
+            // A common name: stop counting up.
+            _ => format!("{base}_{}", rand::random::<u32>()),
+        };
+        let mut taken = db
+            .query("SELECT VALUE id FROM users WHERE username = $username; SELECT VALUE id FROM users WHERE email = $email;")
+            .bind(("username", username.clone()))
+            .bind(("email", email.to_string()))
+            .await?
+            .check()?;
+        if !taken.take::<Vec<surrealdb::types::RecordId>>(1)?.is_empty() {
+            return Err(OrganizationError::AccountAlreadyExists);
+        }
+        if !taken.take::<Vec<surrealdb::types::RecordId>>(0)?.is_empty() {
+            continue;
+        }
+        let now = Datetime::now();
+        let made: Result<Option<CoreUser>, _> = db
+            .create::<Option<CoreUser>>("users")
+            .content(NewCoreUser {
+                username,
+                email: email.to_string(),
+                display_name: name.to_string(),
+                hashed_password: hashed_password.to_string(),
+                is_super_user: false,
+                is_active: true,
+                is_email_verified: email_verified,
+                date_created: now.clone(),
+                date_updated: now,
+            })
+            .await;
+        match made {
+            Ok(Some(user)) => return Ok(record_id_string(&user.id)),
+            Ok(None) => return Err(OrganizationError::UserCreationReturnedNoId),
+            // Someone took the name or the address in between (both are unique): look again, which says which.
+            Err(error) if attempt == 19 => return Err(error.into()),
+            Err(error) => log::warn!("creating an account, trying again: {error}"),
+        }
+    }
+    Err(OrganizationError::UserExists(base))
 }
 
 async fn find_existing_user_id(
@@ -732,7 +810,7 @@ pub struct OrganizationProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_login: Option<String>,
     pub member_count: u64,
-    /// When a developer disabled the organization; absent while it is in use.
+    /// When a super user disabled the organization; absent while it is in use.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disabled_at: Option<String>,
     pub date_created: String,
@@ -774,13 +852,13 @@ pub struct OrgMemberRow {
     /// Role names held in this organization.
     #[serde(default)]
     pub roles: Vec<String>,
-    /// A developer for this organization only (`organization_users.is_developer`); unrestricted
-    /// developers are `users.is_super_user` and are not marked here.
+    /// A developer for this organization only (`organization_users.is_developer`); super
+    /// users are `users.is_super_user` and are not marked here.
     #[serde(default)]
     pub is_developer: bool,
 }
 
-/// A platform user for the developer Users page.
+/// A platform user for the super users' Users page.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlatformUserRow {
     pub user_id: String,
@@ -790,7 +868,7 @@ pub struct PlatformUserRow {
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    pub is_developer: bool,
+    pub is_super_user: bool,
     pub is_active: bool,
     /// Organization database names this user belongs to.
     pub organizations: Vec<String>,
@@ -810,7 +888,7 @@ pub struct OwnershipTransferRow {
     pub date_created: String,
 }
 
-/// Fields a developer may change on an organization's profile.
+/// Fields a super user may change on an organization's profile.
 pub struct OrganizationUpdate<'a> {
     pub name: Option<&'a str>,
     /// Replaces the organization's email; it cannot be cleared.
@@ -951,7 +1029,7 @@ pub async fn get_profile(
     profile_from_row(db, row).await
 }
 
-/// Database names of the organizations a developer has disabled.
+/// Database names of the organizations a super user has disabled.
 pub async fn disabled_db_names(db: &Surreal<Client>) -> Result<Vec<String>, surrealdb::Error> {
     let mut response = db
         .query("SELECT VALUE db_name FROM organizations WHERE disabled_at != NONE;")
@@ -1212,7 +1290,7 @@ pub async fn can_manage_users(
 /// Whether `actor_user_id` holds the kernel permission `permission` in `db_name`.
 ///
 /// The owner always does. Otherwise the actor must be an active member and one of their roles must
-/// carry the permission (see [`crate::roles::permissions_of`]). Being a developer grants nothing here.
+/// carry the permission (see [`crate::roles::permissions_of`]). Being a developer or a super user grants nothing here.
 pub async fn has_permission(
     databases: &crate::databases::Databases,
     db_name: &str,
@@ -1285,10 +1363,12 @@ pub struct MemberPermissions {
     pub can_manage_org: bool,
     /// May create and edit roles and give them to members.
     pub can_manage_roles: bool,
-    /// Every kernel permission their roles carry (all of them for a developer or the owner).
+    /// Every kernel permission their roles carry (all of them for the owner).
     pub permissions: Vec<String>,
     /// [`is_org_developer`].
     pub is_org_developer: bool,
+    /// Belongs to the organization. A super user may be inside one that is not theirs.
+    pub is_member: bool,
     /// Their role names in the organization.
     pub roles: Vec<String>,
 }
@@ -1339,7 +1419,7 @@ pub async fn member_permissions(
     let is_active = active.first().copied().unwrap_or(false);
     crate::roles::ensure_system_roles(org).await?;
     let roles = crate::roles::roles_of_cached(cache, db_name, org, actor_user_id).await?;
-    // Only the owner holds everything; a developer gets an organization's rights from its roles.
+    // Only the owner holds everything; a developer or super user gets an organization's rights from its roles.
     let permissions: Vec<String> = if is_owner {
         crate::roles::permission::CATALOG.iter().map(|(key, _, _)| key.to_string()).collect()
     } else if !links.is_empty() && is_active {
@@ -1354,13 +1434,14 @@ pub async fn member_permissions(
         can_manage_users: holds(crate::roles::permission::MEMBERS_MANAGE),
         can_manage_org: holds(crate::roles::permission::ORG_SETTINGS),
         can_manage_roles: holds(crate::roles::permission::ROLES_MANAGE),
-        is_org_developer: member_developer,
+        is_org_developer: member_developer && is_active,
+        is_member: !links.is_empty(),
         permissions,
         roles,
     })
 }
 
-/// Every platform user (developer Users page).
+/// Every platform user (the super users' Users page).
 pub async fn list_platform_users(
     databases: &crate::databases::Databases,
 ) -> Result<Vec<PlatformUserRow>, OrganizationError> {
@@ -1395,7 +1476,7 @@ pub async fn list_platform_users(
             username: user.username,
             email: user.email,
             display_name: user.display_name,
-            is_developer: user.is_super_user,
+            is_super_user: user.is_super_user,
             is_active: user.is_active,
             organizations,
         });
@@ -1696,9 +1777,9 @@ pub async fn list_ownership_transfers(
     Ok(out)
 }
 
-/// Whether `user_id` is a developer in the organization `db_name`. An unrestricted developer
-/// (`users.is_super_user`) is one in every organization; anyone else only through an active
-/// membership there marked `is_developer`, which an unrestricted developer sets.
+/// Whether `user_id` may use the developer tools of the organization `db_name`. A super user
+/// (`users.is_super_user`) may in every organization; anyone else only through an active
+/// membership there marked `is_developer`, which a super user sets.
 pub async fn is_org_developer(
     databases: &crate::databases::Databases,
     db_name: &str,
@@ -1712,14 +1793,53 @@ pub async fn is_org_developer(
     let mut response = db
         .query(
             "SELECT VALUE is_developer FROM organization_users \
-             WHERE organization_id = $org AND user_id = $user AND deleted_at = NONE LIMIT 1;",
+             WHERE organization_id = $org AND user_id = $user AND deleted_at = NONE \
+             AND $db IN (SELECT VALUE db_name FROM organizations WHERE db_name = $db AND disabled_at = NONE) LIMIT 1;",
         )
         .bind(("org", format!("organizations:{db_name}")))
+        .bind(("db", db_name.to_string()))
         .bind(("user", user_id.to_string()))
         .await?
         .check()?;
     let flags: Vec<Option<bool>> = response.take(0)?;
-    Ok(flags.into_iter().next().flatten().unwrap_or(false))
+    if flags.into_iter().next().flatten() != Some(true) {
+        return Ok(false);
+    }
+    // Deactivated in the organization: what they were there ends too.
+    let mut response = databases
+        .org(db_name)
+        .await?
+        .query("SELECT VALUE is_active FROM org_users WHERE core_user_id = $user AND deleted_at = NONE LIMIT 1;")
+        .bind(("user", user_id.to_string()))
+        .await?
+        .check()?;
+    let active: Vec<bool> = response.take(0)?;
+    Ok(active.first() == Some(&true))
+}
+
+/// The organizations `user_id` is a developer of, by [`is_org_developer`]'s rules for anyone who is not a super user.
+pub async fn developer_organizations(
+    databases: &crate::databases::Databases,
+    user_id: &str,
+) -> Result<Vec<String>, OrganizationError> {
+    let mut response = databases
+        .platform()
+        .await?
+        .query(
+            "SELECT VALUE organization_id FROM organization_users \
+             WHERE user_id = $user AND is_developer = true AND deleted_at = NONE;",
+        )
+        .bind(("user", user_id.to_string()))
+        .await?
+        .check()?;
+    let marked: Vec<String> = response.take(0)?;
+    let mut names = Vec::new();
+    for name in marked.iter().filter_map(|id| id.strip_prefix("organizations:")) {
+        if is_org_developer(databases, name, user_id, false).await? {
+            names.push(name.to_string());
+        }
+    }
+    Ok(names)
 }
 
 /// Make a member a developer of the organization `db_name`, or stop them being one. They must be
@@ -1751,12 +1871,12 @@ pub async fn set_org_developer(
     Ok(())
 }
 
-/// Developer access for the account `login` (username or email), from the command line: in one
-/// organization (`org`), or everywhere (`users.is_super_user`) when no organization is named.
+/// Make the account `login` (username or email) a developer of the organization `db_name`, or stop
+/// that, from the command line. A super user is another thing: see [`crate::super_users`].
 pub async fn set_developer_by_login(
     databases: &crate::databases::Databases,
     login: &str,
-    org: Option<&str>,
+    db_name: &str,
     on: bool,
 ) -> Result<(), OrganizationError> {
     let db = &*databases.platform().await?;
@@ -1770,24 +1890,14 @@ pub async fn set_developer_by_login(
         .into_iter()
         .next()
         .ok_or_else(|| OrganizationError::UserNotFound(login.to_string()))?;
-    match org {
-        Some(db_name) => set_org_developer(databases, db_name, &record_id_string(&user), on)
-            .await
-            .map_err(|error| match error {
-                OrganizationError::NotAMember(_, org) => {
-                    OrganizationError::NotAMember(login.to_string(), org)
-                }
-                other => other,
-            }),
-        None => {
-            db.query("UPDATE $user SET is_super_user = $on;")
-                .bind(("user", user))
-                .bind(("on", on))
-                .await?
-                .check()?;
-            Ok(())
-        }
-    }
+    set_org_developer(databases, db_name, &record_id_string(&user), on)
+        .await
+        .map_err(|error| match error {
+            OrganizationError::NotAMember(_, org) => {
+                OrganizationError::NotAMember(login.to_string(), org)
+            }
+            other => other,
+        })
 }
 
 /// True when the actor is the organization owner.
@@ -1822,7 +1932,7 @@ pub async fn soft_kick_member(
     actor_user_id: &str,
 ) -> Result<(), OrganizationError> {
     if !is_owner(databases, db_name, actor_user_id).await? {
-        return Err(OrganizationError::OwnerOrDeveloperRequired);
+        return Err(OrganizationError::OwnerRequired);
     }
     let profile = get_profile(databases, db_name).await?;
     guard_target(
@@ -1898,7 +2008,7 @@ pub async fn set_member_password(
     actor_user_id: &str,
 ) -> Result<(), OrganizationError> {
     if !is_owner(databases, db_name, actor_user_id).await? {
-        return Err(OrganizationError::OwnerOrDeveloperRequired);
+        return Err(OrganizationError::OwnerRequired);
     }
     let profile = get_profile(databases, db_name).await?;
     if target_user_id == actor_user_id {

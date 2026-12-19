@@ -7,13 +7,14 @@ import {
 	builtInNav,
 	collapseDeskLinks,
 	deskNav,
+	developerNav,
 	isMenuCurrent,
 	manageNavItems,
 	pathUnderApp
 } from './nav';
 
 describe('builtInNav', () => {
-	it('links a non-developer who manages users or roles to Administration', () => {
+	it('links someone who is no super user but manages users or roles to Administration', () => {
 		const admin = (items: { label: string; href?: string }[]) => items.find((i) => i.label === 'Administration');
 		expect(admin(builtInNav(false, true, false, false, false, 'main').items)?.href).toBe(
 			'/system-administration/organizations/main/members'
@@ -25,7 +26,7 @@ describe('builtInNav', () => {
 		expect(admin(builtInNav(true, true, false, false, false, 'main').items)?.href).toBe('/system-administration');
 	});
 
-	it('gives developers no organization pages without the roles for them', () => {
+	it('gives super users no organization pages without the roles for them', () => {
 		const hrefs = builtInNav(true).items.map((item) => item.href);
 		expect(hrefs).not.toContain('/system-administration/users');
 		expect(hrefs).not.toContain('/users');
@@ -47,9 +48,10 @@ describe('builtInNav', () => {
 		]);
 	});
 
-	it('offers Schedules to developers of the current org only', () => {
+	it('offers Schedules and Developer tools to developers of the current org only', () => {
 		expect(builtInNav(false, false, false, true).items.map((item) => item.href)).toEqual([
-			'/schedules'
+			'/schedules',
+			'/desk/studio'
 		]);
 		expect(
 			builtInNav(false, true, true, false).items.some((item) => item.href === '/schedules')
@@ -62,7 +64,7 @@ describe('builtInNav', () => {
 });
 
 describe('manageNavItems', () => {
-	it('lists the platform desk tools for developers', () => {
+	it('lists the desk tools of the whole server for super users', () => {
 		expect(manageNavItems(true).map((item) => item.href)).toEqual([
 			'/desk',
 			'/system-administration',
@@ -95,16 +97,17 @@ describe('manageNavItems', () => {
 		expect(manageNavItems(false, false, true).map((item) => item.href)).toEqual(['/desk/settings']);
 	});
 
-	it('adds Schedules after the rest for an org developer', () => {
+	it('adds the developer pages after the rest for a developer', () => {
 		expect(manageNavItems(false, true, true, true, true).map((item) => item.href)).toEqual([
 			'/users',
 			'/roles',
 			'/desk/settings',
-			'/schedules'
+			'/schedules',
+			'/desk/studio'
 		]);
 	});
 
-	it('adds the organization pages a developer holds the roles for', () => {
+	it('adds the organization pages a super user holds the roles for', () => {
 		const hrefs = manageNavItems(true, true, true, true, true).map((item) => item.href);
 		expect(hrefs).toEqual([
 			'/desk',
@@ -121,6 +124,19 @@ describe('manageNavItems', () => {
 	});
 });
 
+describe('developerNav', () => {
+	it('has only the pages limited to the developer\'s own organization', () => {
+		expect(developerNav('acme').items.map((item) => item.href)).toEqual([
+			'/desk/studio',
+			'/schedules',
+			'/desk/mantle',
+			'/desk/plugin-activity',
+			'/system-administration/organizations/acme/audit'
+		]);
+		expect(developerNav(null).items.some((item) => item.label === 'Audit log')).toBe(false);
+	});
+});
+
 describe('deskNav', () => {
 	it('leaves out the organization pages (they go by roles)', () => {
 		for (const href of ['/system-administration/users', '/desk/settings']) {
@@ -132,7 +148,7 @@ describe('deskNav', () => {
 		expect(deskNav.items.some((item) => item.href?.startsWith('/system-administration'))).toBe(false);
 	});
 
-	it('has the plugin tools, which are the developer\'s, not administration\'s', () => {
+	it('has the plugin tools, which belong to the desk, not to administration', () => {
 		const hrefs = deskNav.items.map((item) => item.href);
 		expect(hrefs).toContain('/desk/plugins');
 		expect(hrefs).toContain('/desk/plugin-activity');
@@ -301,7 +317,8 @@ describe('isMenuCurrent', () => {
 });
 
 describe('adminNav', () => {
-	const everything = { developer: true, users: true, roles: true };
+	const everything = { superUser: true, developer: true, users: true, roles: true, signUp: true };
+	const none = { superUser: false, developer: false, users: false, roles: false, signUp: false };
 
 	it('links the org pages directly on a single organization', () => {
 		const items = adminNav('main', everything).items;
@@ -313,26 +330,37 @@ describe('adminNav', () => {
 			'/system-administration/organizations/main/overview',
 			'/system-administration/organizations/main/members',
 			'/system-administration/organizations/main/roles',
-			'/system-administration/organizations/main/audit'
+			'/system-administration/sign-up',
+			'/system-administration/organizations/main/audit',
+			'/system-administration/super-users',
+			'/system-administration/settings'
 		]);
 	});
 
 	it('shows Users and Roles only to who holds them', () => {
-		const labels = (can: { developer: boolean; users: boolean; roles: boolean }) =>
-			adminNav('main', can).items.map((item) => item.label);
-		expect(labels({ developer: true, users: false, roles: false })).toEqual([
+		const labels = (can: Partial<typeof none>) =>
+			adminNav('main', { ...none, ...can }).items.map((item) => item.label);
+		expect(labels({ superUser: true, developer: true })).toEqual([
 			'Organization',
-			'Audit log'
+			'Audit log',
+			'Super users',
+			'Global settings'
 		]);
-		expect(labels({ developer: true, users: true, roles: false })).toContain('Users');
-		expect(labels({ developer: true, users: true, roles: false })).not.toContain('Roles');
+		expect(labels({ superUser: true, users: true })).toContain('Users');
+		expect(labels({ superUser: true, users: true })).not.toContain('Roles');
 	});
 
-	it('offers a non-developer only the pages their roles open', () => {
-		const labels = adminNav('main', { developer: false, users: true, roles: false }).items.map((i) => i.label);
+	it('offers anyone else only the pages their roles open', () => {
+		const labels = adminNav('main', { ...none, users: true }).items.map((i) => i.label);
 		expect(labels).toEqual(['Users']);
-		expect(adminNav('main', { developer: false, users: false, roles: false }).items).toEqual([]);
-		expect(adminNav(null, { developer: false, users: true, roles: true }).items).toEqual([]);
+		expect(adminNav('main', none).items).toEqual([]);
+		expect(adminNav(null, { ...none, users: true, roles: true }).items).toEqual([]);
+	});
+
+	it('offers a developer of the organization its audit log, and nothing of the whole server', () => {
+		const can = { ...none, developer: true };
+		expect(adminNav('main', can).items.map((i) => i.label)).toEqual(['Audit log']);
+		expect(adminNav(null, can).items).toEqual([]);
 	});
 
 	it('lists what plugins provide after the organization pages', () => {
@@ -343,7 +371,10 @@ describe('adminNav', () => {
 
 	it('links the organizations list when there is no single organization', () => {
 		expect(adminNav(null, everything).items.map((item) => item.href)).toEqual([
-			'/system-administration/organizations'
+			'/system-administration/organizations',
+			'/system-administration/sign-up',
+			'/system-administration/super-users',
+			'/system-administration/settings'
 		]);
 	});
 });
@@ -361,7 +392,7 @@ describe('collapseDeskLinks', () => {
 			'Schedules',
 			'Users',
 			'Roles',
-			'Settings',
+			'Organization settings',
 			'Modules'
 		]);
 		expect(out[0].href).toBe('/desk');

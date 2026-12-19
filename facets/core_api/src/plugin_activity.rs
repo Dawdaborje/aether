@@ -188,10 +188,12 @@ pub struct Row {
     pub error: Option<String>,
 }
 
-/// The newest events of an organization: its own installs and upgrades and every catalog load.
+/// The newest events of an organization: its own installs and upgrades, and with `catalog_loads` every load into the
+/// catalog all organizations share.
 pub async fn list_for_org(
     state: &Databases,
     organization: &str,
+    catalog_loads: bool,
     limit: u32,
     offset: u32,
 ) -> Result<Value, String> {
@@ -201,10 +203,11 @@ pub async fn list_for_org(
         .query(
             "SELECT <string> at AS at, kind, plugin, from_version, to_version, organization, \
              actor_kind, actor_id, actor_name, source, ok, error FROM plugin_activity \
-             WHERE organization = $org OR kind = 'catalog_load' \
+             WHERE organization = $org OR ($catalog_loads AND kind = 'catalog_load') \
              ORDER BY at DESC LIMIT $limit START $offset;",
         )
         .bind(("org", organization.to_string()))
+        .bind(("catalog_loads", catalog_loads))
         .bind(("limit", i64::from(limit)))
         .bind(("offset", i64::from(offset)))
         .await

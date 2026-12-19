@@ -1,32 +1,53 @@
 ---
 title: "Settings"
-description: "Settings live under the desk (/desk/settings). Developers (superusers) can read and change global defaults and any organization's overrides."
+description: "Two levels: Global settings (super users) apply to every organization that has not set its own; Organization settings (its owner and administrators) apply to one."
 section: architecture
 status: stable
 order: 400
 ---
 # Settings
 
-Settings live under the desk (`/desk/settings`). **Developers** (superusers) can
-read and change global defaults and any organization's overrides. The
-**organization owner** and members with `org_admin` can open Settings for the
-current organization and save **organization overrides** only (the API refuses
-them without an organization context). Other members get `403`.
+A setting has a **global** value and, when an organization sets one, that organization's **own** value. Each level has
+its own page, and a page only ever changes its own level:
+
+| Page | Address | For | Changes |
+|---|---|---|---|
+| **Global settings** (under Administration) | `/system-administration/settings` | super users, whichever organizations they belong to | the value used by every organization that has not set its own |
+| **Organization settings** | `/desk/settings` | the organization's owner and `org_admin` | the current organization only |
+
+Being a super user is not a role in an organization: to change an organization's own settings they need `org_admin`
+there, like anyone. They can still choose its theme under Appearance. Everyone else gets `403`.
+
+## The API says which level
+
+Every `/api/settings` request takes `?scope=global` or `?scope=organization`. The server checks the right for that level
+and never works the level out from the session. Without `scope` a request is about the organization, and fails when there is
+none; it never falls back to the global level. Any other value is refused with `400`.
+
+| Request | Does |
+|---|---|
+| `GET /api/settings/catalog`, `GET /api/settings?keys=a,b`, `GET /api/settings/<key>` | read: every group, some settings, one setting |
+| `PUT /api/settings/<key>` | save `{ "value": … }` at that level |
+| `DELETE /api/settings/<key>?scope=organization` | remove the organization's own value, so the global one applies again |
+| `GET /api/settings/overrides` | super users: how many organizations have their own value, by key |
+
+## The pages
 
 The screen is a navigation of groups (General, Notifications, Security & Privacy,
 User Interface, Appearance) beside the selected group's settings, shown as one card of rows. A row
 shows:
 
-- the label, a **source badge** (`Default`, or `Organization` when this
-  organization overrides the global value), the description, and the setting's key;
+- the label, a badge, the description, and the setting's key. On Organization settings the badge is `Own value` or
+  `Global value`; on Global settings it says how many organizations have their own value;
 - the control: a switch for on/off settings (saved the moment it is toggled, and
   put back if the save fails), or a field for text, numbers, lists and JSON. Edits
   show **Save changes** and **Discard** only while the value differs from what is
   saved; invalid values (non-numbers, malformed JSON) are explained and cannot be
-  saved. Lists show their parsed values as chips.
+  saved. Lists show their parsed values as chips;
+- **Use the global value**, on an organization's own value, which removes it.
 
 Groups with more than a few settings get a filter box. **Appearance** is
-special: it manages the organization's theme (see [themes.md](themes.md)).
+only on Organization settings: it manages the organization's theme (see [themes.md](themes.md)).
 
 ## Settings a plugin adds
 
@@ -84,3 +105,5 @@ by `aether --seed` like the rest. Every setting's label and key must be unique a
 [Automations](automation.md) have `automation.max_depth`, `automation.max_per_hour`, `automation.max_run_secs`,
 `automation.max_messages_per_hour`, `automation.max_records_per_run` and `automation.run_keep_days`; their schedules
 run in the time zone of `org.timezone`.
+
+[Sign-up](sign_up.md) has `auth.sign_up.*`, changed on its own page, *Administration > Sign-up*.

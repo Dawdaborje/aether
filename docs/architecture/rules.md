@@ -44,7 +44,10 @@ transaction), so the two never drift apart.
 * **`fields`** limit who may read or set named fields. Reading hides them (and searching or summarising
   by them is refused, since that would show what they hold); setting them is refused. Unlisted fields are open.
 * **Roles** are `<plugin>.<role>`; a bare name means a role of the plugin that owns the file. Roles are
-  declared by plugins (`[[roles]]`) and given by an administrator (`aether --grant-role`).
+  declared by plugins (`[[roles]]`) and given by an administrator (`aether --grant-role`). A role may say
+  it comes with another plugin's role: `granted_with = ["crm.crm_user"]` makes everyone who holds `crm.crm_user`
+  (for the organization or for one company) hold it too, so a suite of plugins is given as one role. One step
+  only: a role that comes with another is not followed further.
 * **`via:<plugin>` and `via:*`** are held by a call that came through another plugin's function (the
   kernel adds them to the roles a rule sees; a client calling the function directly never has them).
   A plugin lists `via:*` on a grant to trust the plugins that call it, which do their own checks of the
@@ -119,6 +122,8 @@ same parts as `restrict`: who (`roles`), what the record must look like before t
 * **Other writes** are not affected: say who may change the other fields of a record in a state with `restrict`
   (`"when": { "state": "draft" }`), exactly as before. Field rules can still limit who writes the state field at all.
 * **Administrators** (`org_admin`) and the kernel's own jobs are not held to the workflow, like any other rule.
+* **`approval`** on a transition makes the move wait for people to agree. Nobody can then make it with a write, not
+  even an administrator: the kernel makes it when the last approval arrives. See [Approvals](approvals.md).
 * **History:** mark the state field `"track": true` on a model with chatter on, and every move is written to the
   record's chatter with who made it and when.
 * **`db::transitions`** (`{ "model": …, "id": … }`, needs `db::query`) lists the moves the caller can make with that

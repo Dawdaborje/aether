@@ -75,13 +75,17 @@ fn unreadable(error: impl std::fmt::Display) -> SendError {
     SendError::transient(format!("settings could not be read: {error}"))
 }
 
+/// The organization's own value. A message with no organization (someone signing up) uses the global settings alone.
+async fn own_setting(state: &AppState, org: &OrgRef, key: &str) -> Result<Option<String>, SendError> {
+    if org.db_name.is_empty() {
+        return Ok(None);
+    }
+    Ok(text(get_setting_plain_in(state, key, Scope::Org(org)).await.map_err(unreadable)?))
+}
+
 /// A setting's value for an organization: its own if filled in, else the global one.
 async fn setting(state: &AppState, org: &OrgRef, key: &str) -> Result<Option<String>, SendError> {
-    if let Some(own) = text(
-        get_setting_plain_in(state, key, Scope::Org(org))
-            .await
-            .map_err(unreadable)?,
-    ) {
+    if let Some(own) = own_setting(state, org, key).await? {
         return Ok(Some(own));
     }
     Ok(text(
@@ -99,16 +103,7 @@ pub async fn resolve_values(
 ) -> Result<Values, SendError> {
     let mut own = HashMap::new();
     for field in spec.account {
-        let value = text(
-            get_setting_plain_in(
-                state,
-                &bridge_setting(spec.key, field.name),
-                Scope::Org(org),
-            )
-            .await
-            .map_err(unreadable)?,
-        );
-        if let Some(value) = value {
+        if let Some(value) = own_setting(state, org, &bridge_setting(spec.key, field.name)).await? {
             own.insert(field.name, value);
         }
     }
@@ -389,6 +384,7 @@ mod tests {
             include_str!("../../../../seeds/settings/audit.json"),
             include_str!("../../../../seeds/settings/api.json"),
             include_str!("../../../../seeds/settings/auth.json"),
+            include_str!("../../../../seeds/settings/sign_up.json"),
             include_str!("../../../../seeds/settings/webhooks.json"),
             include_str!("../../../../seeds/settings/import.json"),
             include_str!("../../../../seeds/settings/meetings.json"),

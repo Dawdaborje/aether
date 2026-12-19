@@ -71,7 +71,7 @@ reason for each publish, and the history with restore. Corners, type, shadows, m
 per-app colours have their own controls (`ThemeTokenGroups.svelte`, `lib/theme/tokenGroups.ts`). **Window sizes** shows
 the app in a narrow (390 px) and a wide (1280 px) frame drawn with the draft: each frame is the app opened with
 `?theme_preview`, which takes its theme from the editor by `postMessage` (same origin and the parent window only,
-`lib/theme/previewFrame.ts`) instead of the server. Choosing the theme stays developer-only; adjusting it needs
+`lib/theme/previewFrame.ts`) instead of the server. Choosing the theme is for super users only; adjusting it needs
 `ui.customize`.
 
 ## Saved views
@@ -187,7 +187,7 @@ record.
 - **Upgrade** (partly built). Because operations name ids and routes, a plugin upgrade that renames or reorders fields
   keeps them working. After an upgrade, an op that no longer applies is skipped and logged; the rest of the overlay
   still applies, and publishing again reports it with its path. The page is never broken by an overlay. Listing affected
-  overlays in the upgrade [pre-flight](verification.md#3-upgrade-pre-flight) is a proposal.
+  overlays in the upgrade [pre-flight](../roadmap/verification.md#3-upgrade-pre-flight) is a proposal.
 - **Export and import** (built). An organization's active overlays export as one JSON file (`kind: "aether.overlays"`,
   ids, not names) and import into another organization with the same plugins. Every overlay is checked as on publish
   and nothing is written unless all pass; an imported overlay with the same page and name as an active one becomes a new

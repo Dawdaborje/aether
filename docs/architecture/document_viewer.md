@@ -70,7 +70,7 @@ The script is an ES module served from the plugin's assets. It never runs in the
 4. An organization setting turns plugin viewers off. A content-security policy for the frame limits network access
    (none by default; a viewer may declare hosts it needs, and an administrator sees them when installing).
 
-This keeps the rule of the [gaps roadmap](gaps_roadmap.md): a plugin adds declared data and sandboxed code, never
+This keeps the rule of the [gaps roadmap](../roadmap/gaps_roadmap.md): a plugin adds declared data and sandboxed code, never
 unchecked code in the app's own origin or in the server.
 
 ### Which viewer opens a file

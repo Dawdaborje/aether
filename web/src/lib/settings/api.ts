@@ -27,20 +27,66 @@ export type SettingsCatalog = {
 	org?: string | null;
 };
 
-export async function fetchSettingsCatalog(): Promise<SettingsCatalog> {
-	const res = await apiFetch('/api/settings/catalog');
+/** Which settings are meant: the ones every organization starts from, or the current organization's own. */
+export type SettingsScope = 'global' | 'organization';
+
+/** Where each level is edited. */
+export const settingsHome = {
+	global: '/system-administration/settings',
+	organization: '/desk/settings'
+} as const;
+
+/** What the settings layout gives the pages inside it. */
+export type SettingsContext = {
+	scope: SettingsScope;
+	groups: CatalogGroup[];
+	setGroups: (groups: CatalogGroup[]) => void;
+	/** On the global level: how many organizations have their own value, by key. */
+	overrides?: Record<string, number>;
+};
+
+export async function fetchSettingsCatalog(scope: SettingsScope): Promise<SettingsCatalog> {
+	const res = await apiFetch(`/api/settings/catalog?scope=${scope}`);
 	if (!res.ok) {
-		throw new Error('Failed to load settings');
+		throw new Error(`The settings could not be loaded (${res.status}).`);
 	}
 	return res.json();
 }
 
-export async function updateSetting(key: string, value: unknown): Promise<CatalogItem> {
-	const res = await apiFetch(`/api/settings/${encodeURIComponent(key)}`, {
+/** How many organizations have their own value for each setting; unchanged settings are left out. */
+export async function fetchSettingOverrides(): Promise<Record<string, number>> {
+	const res = await apiFetch('/api/settings/overrides');
+	if (!res.ok) {
+		throw new Error(`The organizations' own settings could not be counted (${res.status}).`);
+	}
+	return res.json();
+}
+
+export function updateSetting(
+	scope: SettingsScope,
+	key: string,
+	value: unknown
+): Promise<CatalogItem> {
+	return changeSetting(scope, key, {
 		method: 'PUT',
-		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ value })
+	});
+}
+
+/** Remove the organization's own value; the answer is the global one, which applies again. */
+export function useGlobalSetting(key: string): Promise<CatalogItem> {
+	return changeSetting('organization', key, { method: 'DELETE' });
+}
+
+async function changeSetting(
+	scope: SettingsScope,
+	key: string,
+	init: RequestInit
+): Promise<CatalogItem> {
+	const res = await apiFetch(`/api/settings/${encodeURIComponent(key)}?scope=${scope}`, {
+		credentials: 'include',
+		...init
 	});
 	const body = await res.json().catch(() => ({}));
 	if (!res.ok) {

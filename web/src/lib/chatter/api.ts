@@ -61,9 +61,13 @@ export interface Answer<T> {
 	error: string | null;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<Answer<T>> {
+const request = <T>(path: string, init?: RequestInit) =>
+	requestJson<T>(`/api/chatter/${path}`, init);
+
+/** One JSON request to the API; a failure comes back as an answer with its error text. */
+export async function requestJson<T>(url: string, init: RequestInit = {}): Promise<Answer<T>> {
 	try {
-		const res = await apiFetch(`/api/chatter/${path}`, {
+		const res = await apiFetch(url, {
 			...init,
 			headers: { 'Content-Type': 'application/json', ...init.headers }
 		});

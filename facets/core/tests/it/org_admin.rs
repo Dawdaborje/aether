@@ -520,7 +520,6 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
     assign_user(&world.databases, "dev", &acme).await?;
     assign_user(&world.databases, "dev", &globex).await?;
     let dev = user_id(&world, "dev").await?;
-    let ns = &world.namespace;
 
     assert!(
         !is_org_developer(&world.databases, &acme, &dev, false).await?,
@@ -537,7 +536,7 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
     );
     assert!(
         is_org_developer(&world.databases, &globex, &dev, true).await?,
-        "unrestricted: everywhere"
+        "a super user: everywhere"
     );
 
     let members = list_members(&world.databases, &acme).await?;
@@ -561,25 +560,15 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
         "leaving ends it"
     );
 
-    set_developer_by_login(&world.databases, "dev", Some(&globex), true).await?;
+    set_developer_by_login(&world.databases, "dev", &globex, true).await?;
     assert!(
         is_org_developer(&world.databases, &globex, &dev, false).await?,
         "granted by login"
     );
-    set_developer_by_login(&world.databases, "dev", Some(&globex), false).await?;
+    set_developer_by_login(&world.databases, "dev", &globex, false).await?;
     assert!(
         !is_org_developer(&world.databases, &globex, &dev, false).await?,
         "revoked by login"
     );
-
-    set_developer_by_login(&world.databases, "dev", None, true).await?;
-    world.db.use_ns(format!("{ns}core")).use_db("main").await?;
-    let mut response = world
-        .db
-        .query("SELECT VALUE is_super_user FROM users WHERE username = 'dev' LIMIT 1;")
-        .await?
-        .check()?;
-    let flags: Vec<bool> = response.take(0)?;
-    assert_eq!(flags, vec![true], "no --org: unrestricted");
     Ok(())
 }

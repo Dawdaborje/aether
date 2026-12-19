@@ -144,18 +144,24 @@ async fn text_setting(
     }
 }
 
-/// An image address set in General settings: a path on this server or an http(s) address. Anything
-/// else (a `javascript:` or `data:` value, spaces) is ignored, so a setting can never inject script.
+/// An image set in General settings, or nothing when it is not one.
 async fn image_setting(
     state: &AppState,
     key: &str,
     org: Option<&aether_core::tenancy::OrgRef>,
 ) -> Option<String> {
     let value = text_setting(state, key, org).await.ok().flatten()?;
+    image_address(&value).map(str::to_string)
+}
+
+/// A path on this server, an http(s) address, or an uploaded picture kept as a data URL. Anything
+/// else (a `javascript:` or other `data:` value, spaces) is ignored, so a setting can never inject script.
+fn image_address(value: &str) -> Option<&str> {
     let value = value.trim();
     let local = value.starts_with('/') && !value.starts_with("//");
     let remote = value.starts_with("https://") || value.starts_with("http://");
-    ((local || remote) && !value.contains(char::is_whitespace)).then(|| value.to_string())
+    let picture = value.starts_with("data:image/png;base64,");
+    ((local || remote || picture) && !value.contains(char::is_whitespace)).then_some(value)
 }
 
 async fn require_active_session(state: &Databases, headers: &HeaderMap) -> Result<(), Response> {
@@ -237,6 +243,16 @@ async fn prefs(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn image_address_takes_only_images() {
+        for good in ["/logo.svg", "https://x.com/l.png", "data:image/png;base64,AAAA"] {
+            assert_eq!(image_address(good), Some(good));
+        }
+        for bad in ["javascript:alert(1)", "data:text/html;base64,AAAA", "//evil.com/l.png", "/a b"] {
+            assert_eq!(image_address(bad), None);
+        }
+    }
 
     #[test]
     fn normalize_accepts_allowed_sizes() {

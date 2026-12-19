@@ -53,6 +53,7 @@ pub async fn server_id(core: &Surreal<Client>) -> Result<String, StoreError> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
     pub user: String,
+    /// Empty for someone who just signed up and is in no organization yet: such an app may only join or start one.
     pub org_db: String,
 }
 
@@ -328,6 +329,28 @@ pub async fn lookup_access(core: &Surreal<Client>, raw: &str, now: u64) -> Resul
         owner: Owner { user: text(row, "user"), org_db: text(row, "org_db") },
     };
     Ok(usable(core, &session.owner, &session.device).await?.then_some(session))
+}
+
+/// The app of someone who was in no organization follows them into their first one. Its tokens stay good. `false` when the
+/// device was not waiting for one.
+pub async fn place_device(core: &Surreal<Client>, session: &NexusSession, org_db: &str) -> Result<bool, StoreError> {
+    let mut response = core
+        .query(
+            // One block, so all three or none.
+            "{ \
+               LET $moved = (UPDATE nexus_devices SET org_db = $org WHERE id = type::record('nexus_devices', $device) AND user = $user AND org_db = ''); \
+               UPDATE nexus_families SET org_db = $org WHERE device = $device AND user = $user AND org_db = ''; \
+               UPDATE nexus_access SET org_db = $org WHERE device = $device AND user = $user AND org_db = ''; \
+               RETURN count($moved); \
+             };",
+        )
+        .bind(("org", org_db.to_string()))
+        .bind(("device", session.device.clone()))
+        .bind(("user", session.owner.user.clone()))
+        .await?
+        .check()?;
+    let moved: Option<i64> = response.take(0)?;
+    Ok(moved.unwrap_or(0) > 0)
 }
 
 /// What a person sees of a device.

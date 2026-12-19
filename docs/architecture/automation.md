@@ -2,15 +2,15 @@
 title: "Automation: rules that act, assignment, repeats, notifications, approvals"
 description: "A business wants to say \"when a deal is won, notify finance and create an invoice draft\", \"assign new tickets in turn to the support team\", \"repeat this invoice every month\", \"a purchase over 5 000…"
 section: architecture
-status: proposal
+status: stable
 order: 70
 ---
-# Automation: rules that act, assignment, repeats, notifications, approvals (proposal)
+# Automation: rules that act, assignment, repeats, notifications, approvals
 
-**Status: partly built.** Build steps 1 and 2 (triggers, `set`, `notify`, `call`, `assign`, schedules, the run log,
-dry run, saving at run time, per-company data) work; templates, approvals and repeat do not. To write automations,
+**Status: partly built.** Build steps 1 to 3 (triggers, `set`, `notify`, `call`, `assign`, schedules, the run log,
+dry run, saving at run time, per-company data, message templates in-app and by email) and step 4 ([approvals](approvals.md)) work; repeat does not. To write automations,
 follow [the plugin guide](../plugin/automations.md): it describes what exists. The examples below are the design and
-use some parts that do not (`template`, `create`, `event` and `transition` triggers, `$record.team.lead`). The open
+use some parts that do not (`create`, `event` and `transition` triggers, `$record.team.lead`). The open
 choices were decided on 2026-12-08; see the last section.
 
 A business wants to say "when a deal is won, notify finance and create an invoice draft", "assign new tickets in turn
@@ -61,7 +61,7 @@ language for rules, queries, automations and views.
 | `notify` | in-app, email or SMS using a [template](#templates) |
 | `assign` | pick a user: `round_robin`, `least_loaded` (fewest open records matching a filter), `by_field` |
 | `webhook` | send a [webhook](api_and_webhooks.md) |
-| `approve` | start an approval (below) |
+| `approve` | not built: a transition with [`approval`](approvals.md) replaces it |
 | `repeat` | schedule a copy of this record (below) |
 
 Each action runs as a scheduler job under the **plugin's grants and the automation's declared acting role**, never
@@ -108,6 +108,9 @@ or ending is one flag; a missed run is caught up or skipped by a setting (`catch
 
 ## Approvals
 
+**Built 2026-12-18, on its own page: [Approvals](approvals.md).** The summary below is the first sketch; where they
+differ, that page is right.
+
 Approvals extend [workflow](rules.md#workflow-states-and-the-moves-between-them) instead of replacing it. A transition may
 require an approval step:
 
@@ -125,9 +128,36 @@ choose the chain (`when: { amount: { gt: 5000 } }` adds a second step). An appro
 
 ## Templates
 
-Message templates are data: `templates/<name>.json` with per-language subject and body, using the same placeholders as
-[print templates](print.md) (`{{record.name}}`, `{{actor.name}}`, formatted per the recipient's locale). The mail
-and SMS go through `communication::send`, the in-app one through [notifications](notifications.md).
+**Built 2026-12-17.** A template is two keys in the plugin's own
+[translation catalogs](localization.md), not a file of its own, so its text is translated, overridden and checked like
+the rest of the plugin's text:
+
+```json
+{ "notify": { "to": "$record.team.lead", "via": ["app", "email"], "template": "overdue" } }
+```
+
+```json
+{ "overdue.subject": "Overdue: {title}",
+  "overdue.body": "{title} was due {due} and is still {status}." }
+```
+
+- `template: "<name>"` reads `<name>.subject` and `<name>.body`. It replaces the inline `title` and `body`; a step has
+  one or the other. Inline text keeps its `{{field}}` placeholders and works as before.
+- Parameters are the record's fields the automation's role can read, named as in the record (`{title}`), with the ICU
+  `plural` and `select` of the catalogs.
+- `via` lists the channels: `app` (in-app [notification](notifications.md), the default) and `email`. In-app, the
+  subject is the title. Email goes through `communication::send` as plain text, to the address on each recipient's
+  account; a recipient without one gets no email, and when nobody has one the email part is refused (`no email`).
+- The text is written once, in the server's language (`[i18n] default_locale`), falling back to the plugin's base
+  language. Accounts have no language of their own yet; when they do, the same keys are written per recipient.
+- Email needs the plugin to hold `communication::send` and `email::send`, and an email provider to be set up; each
+  email counts one against `automation.max_messages_per_hour`, as each in-app notice does.
+- When the plugin loads (or an automation is saved), a template whose keys are missing from the plugin's base-language
+  catalog is refused, and so is `via: ["sms"]`. A dry run shows the subject, the body and who would get it on each
+  channel, and sends nothing.
+- Not in this step: SMS (accounts have no phone number), a language per recipient, HTML email, attachments, a screen
+  to edit templates, and [print templates](../roadmap/print.md). Separate `templates/<name>.json` files were considered
+  and dropped: they would keep translations in two places.
 
 ## Safety and testing
 
@@ -135,7 +165,7 @@ and SMS go through `communication::send`, the in-app one through [notifications]
   the same (automation, record, state) in one chain is stopped and logged.
 - **Limits**: records per run, actions per hour per organization, per-run time.
 - **Dry run**: `automation::simulate { name, record_or_filter }` shows which records match and what each action would do,
-  and executes nothing. [Verification](verification.md) uses it for change previews.
+  and executes nothing. [Verification](../roadmap/verification.md) uses it for change previews.
 - **Static checks**: a condition naming a missing field, a `set` that the workflow forbids, or an unreachable
   automation is refused when the plugin loads.
 - **Run log**: `automation_runs` with trigger, record, outcome, duration; failures retry like jobs and then notify the owner.
@@ -149,7 +179,7 @@ and SMS go through `communication::send`, the in-app one through [notifications]
 | `automation::run { name, record }` | `automation::run` | trigger a `manual` one |
 | `automation::simulate` | `automation::read` | dry run |
 | `automation::enable` / `disable` | `automation::manage` | per organization |
-| `approval::pending` / `answer` / `delegate` | `approval::answer` | approver side |
+| `approval::*` | `approval::answer` | see [Approvals](approvals.md#commands) |
 
 ## Settings and tables
 
@@ -160,14 +190,14 @@ Settings: `automation.max_depth`, `automation.max_per_hour`, `automation.run_kee
 
 A drag-and-drop flow designer (the JSON is the model; a designer can be a Studio page over it later), arbitrary loops
 or variables (this is not a programming language; use a plugin function via `call`), cross-organization automation
-([Federation](federation.md)).
+([Federation](../roadmap/federation.md)).
 
 ## Build order
 
 1. Outbox for triggers, `set`, `notify`, `call`, run log, dry run.
 2. Schedule triggers and `assign`.
-3. Templates.
-4. Approvals.
+3. Templates (built; email only, SMS waits for phone numbers on accounts).
+4. Approvals (built).
 5. Repeat.
 
 ## Decisions

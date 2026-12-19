@@ -36,6 +36,7 @@
 	import TransferOwnershipDialog from './TransferOwnershipDialog.svelte';
 	import MemberNameCell from './MemberNameCell.svelte';
 	import MemberRolesCell from './MemberRolesCell.svelte';
+	import Invitations from './Invitations.svelte';
 
 	let {
 		db,
@@ -428,6 +429,8 @@
 			<Button size="sm" disabled={working || !email.trim()} onclick={addMember}>Send invite</Button>
 		{/if}
 	</div>
+
+	<Invitations {db} roles={roleCatalog} />
 
 	{#if members === null}
 		<TableSkeleton columns={4} label="Loading members…" />

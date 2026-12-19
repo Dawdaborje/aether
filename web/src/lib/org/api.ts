@@ -13,7 +13,7 @@ export interface OrganizationProfile {
 	owner_user_id?: string | null;
 	owner_login?: string | null;
 	member_count: number;
-	/** When a developer disabled the organization; absent while it is in use. */
+	/** When a super user disabled the organization; absent while it is in use. */
 	disabled_at?: string | null;
 	date_created: string;
 	date_updated: string;
@@ -28,7 +28,7 @@ export interface OrgMember {
 	is_active?: boolean;
 	date_joined: string;
 	roles?: string[];
-	/** Developer of this organization only (unrestricted developers are not marked here). */
+	/** Developer of this organization (super users are not marked here). */
 	is_developer?: boolean;
 }
 
@@ -65,6 +65,8 @@ export interface OrgRole {
 	/** The workspace of that plugin (for example `hrms`, `erp`). */
 	workspace?: string | null;
 	workspace_label?: string | null;
+	/** Roles it comes with: whoever holds one of them holds this one too. */
+	granted_with?: string[];
 }
 
 export interface PlatformUser {
@@ -72,7 +74,7 @@ export interface PlatformUser {
 	username?: string | null;
 	email?: string | null;
 	display_name?: string | null;
-	is_developer: boolean;
+	is_super_user: boolean;
 	is_active: boolean;
 	organizations: string[];
 }
@@ -305,7 +307,7 @@ export async function setMemberActive(
 	return body.members ?? [];
 }
 
-/** Make a member a developer of this organization (Schedules), or stop that. Unrestricted developers only. */
+/** Make a member a developer of this organization, or stop that. Super users only. */
 export async function setMemberDeveloper(
 	db: string,
 	userId: string,
@@ -490,7 +492,7 @@ export async function fetchPluginActivity(
 
 /**
  * Make a member the owner of an organization. `to` is a username, an email or a user id.
- * The previous owner keeps `org_admin`. Developers may transfer any organization; anyone else
+ * The previous owner keeps `org_admin`. Super users may transfer any organization; anyone else
  * must be its owner.
  */
 export async function transferOwnership(db: string, to: string, note?: string): Promise<void> {

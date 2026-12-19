@@ -25,7 +25,7 @@ pub struct OrgChoice {
 pub struct OrgEntry {
     pub db_name: String,
     pub name: String,
-    /// The user belongs to it. A developer can also enter organizations they
+    /// The user belongs to it. A super user can also enter organizations they
     /// do not belong to; those have `member: false`.
     pub member: bool,
     /// `/api/ui/organizations/{db}/logo` when a logo has been uploaded.
@@ -48,7 +48,7 @@ struct MembershipRow {
 }
 
 /// The organizations `session`'s user can enter, with display names: their
-/// memberships, or for a developer every organization. Disabled organizations are left out.
+/// memberships, or for a super user every organization. Disabled organizations are left out.
 pub async fn user_organizations(
     databases: &Databases,
     session: &ValidSession,

@@ -1,6 +1,6 @@
 [package]
 name = "aether_core"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 
 [features]
@@ -60,6 +60,7 @@ notify = "8"
 # Uploaded pictures are checked, shrunk and stripped of metadata (`media_image.rs`).
 
 [dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 aether_core_api = { path = "../core_api" }
 wat = "1"
 tempfile = "3"

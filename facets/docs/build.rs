@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SECTIONS: &[&str] = &["guide", "architecture", "plugin", "capabilities"];
+const SECTIONS: &[&str] = &["guide", "architecture", "roadmap", "plugin", "capabilities"];
 
 /// Text that must never ship inside the binary: personal paths and secrets.
 const FORBIDDEN: &[&str] = &[

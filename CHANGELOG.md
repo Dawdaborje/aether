@@ -5,10 +5,69 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+### Added
+
+- **Sign-up.** People can create their own account, confirmed by a code sent to their address, and join with an invitation.
+  Off until an administrator turns it on under *Administration > Sign-up*, which also lists
+  who waits for an answer. *Members* invites people by link, code or email. People can delete their own account.
+  The app (MyAether) offers the same. See [Sign-up](docs/architecture/sign_up.md).
+- **The start screen is data.** An administrator words the cards people choose from, picks an icon or pastes an SVG,
+  adds types and says which apps each type begins with. Plugins take part with `[setup]` in `plugin.toml`: how they
+  are offered, what they ask, and which function gets the answers. The web and the app draw whatever arrives.
+- **Super users and developers are two things.** A *super user* looks after the whole server; a *developer* belongs to one
+  organization and now gets, besides its schedules and audit log, its part of Mantle, plugin activity, plugin error
+  details, the API explorer and the database schema, and nothing of any other organization. New page *Administration >
+  Super users* to list, add and remove them, behind a fresh second factor; the last one cannot be removed. A super user in an
+  organization they are not a member of sees a bar, and the visit is written to its audit log. Command line:
+  `--grant-super-user` and `--revoke-super-user`; `--grant-developer` and `--revoke-developer` now need `--org`.
+  See [Organizations](docs/architecture/organizations.md).
+- **Global settings** has its own page, *Administration > Global settings* (`/system-administration/settings`), for super
+  users, whichever organizations they belong to. It shows how many organizations have their own value for each setting.
+  *Organization settings* (`/desk/settings`) names the organization, changes only that organization, and has
+  **Use the global value**. `/api/settings` requests say which level they mean with `?scope=global` or
+  `?scope=organization`; without it a request is about the organization and never changes a global setting.
+  See [Settings](docs/architecture/settings.md).
+- **Approvals.** A workflow transition can wait for people to agree: `"approval"` in the rule file names steps, who may
+  approve, how many are needed, a deadline and what happens after it. The kernel makes the move when the last approval
+  arrives and refuses every other write to that state, administrators' included. The requester, the record's creator
+  and its last editor cannot approve; a change to the record voids the answers. People answer under **My approvals**
+  (beside the bell) or on the record's page, can delegate, and can name who approves while they are away. Settings
+  `approval.allow_self` and `approval.email`, both off. See [Approvals](docs/plugin/approvals.md).
+- Automation `notify` can name a **message template**: two keys of the plugin's translation catalogs (`<name>.subject`,
+  `<name>.body`) filled with the record's fields, in the server's language. `via: ["app", "email"]` also sends it by
+  email to each person's account address. Missing keys are refused when the plugin loads or an automation is saved.
+- `<flow>`: a `choice` field with `search: true` is drawn with a search box.
+- `<blocks>` draws a page from a look and a list of blocks a plugin answers, and `<block_designer>` lets people design such
+  pages by dragging blocks onto a phone, with drafts, versions, pictures and saved elements. Designs are data: there is no
+  custom HTML, CSS or script. See [Pages and data](docs/plugin/pages.md).
+- The roles page can be narrowed to system, app or custom roles.
+- **Application logo** and **Favicon** in settings are chosen as pictures, scaled to 256 pixels and kept with the
+  setting. A path or web address saved earlier still works.
+
+### Changed
+
+- **Plugin error details** go to super users and developers of the organization. Administrators of the organization now see only
+  the plain message.
+- `GET /api/auth/me` and the sign-in answer no longer repeat `user.is_super_user` as `user.is_developer`; `me` says
+  `is_org_developer` and `visiting` instead. `GET /api/ui/users` rows have `is_super_user`.
+- Long role descriptions are cut off with `…`; hovering one shows the whole text.
+
 ## [0.5.1] - 2026-12-17
 
 ### Added
 
+- A plugin role can come with another plugin's role: `[[roles]] granted_with = ["crm.crm_user"]`. Whoever holds
+  that role (for the organization or one company) holds this one too, so a suite is given as one role. A user's
+  Roles tab shows such roles as on, "Comes with …".
+- A user's roles page has **Give all** on each workspace: it grants every role of that workspace they lack (never
+  the administrator role), for the organization or for one company.
+- Four more list layouts: `list`, `feed`, `board` and `timeline`. A list whose model declares no `card` gets one
+  from its columns, so the card layouts are offered everywhere.
+- A list with a `model` and no `source` (`<view type="list" model="crm_lead">`) shows the model's records: paged,
+  searched and filtered by Aether under the plugin's grants and the person's rules, with no script.
+- `--no-db-log`, or `database = false` under `[logging]`, keeps only the database's errors in the log. On by default.
+- A plugin can name the Aether versions it works with, `aether = ">=0.5.1, <0.6"` under `[plugin]`. It is optional;
+  outside the range the plugin is refused when its manifest is read.
 - List layouts. A list can be drawn as a table (as before), compact rows, a grid of cards or a gallery, and people
   switch between them with a control in the list's toolbar; their choice is kept per model. A model sets the layout a
   list opens in and the layouts on offer with `view.layout` and `view.layouts`, and what a card shows with `view.card`
@@ -18,6 +77,14 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- The automation editor could time out (HTTP 504). `automation::sources` no longer compiles plugins, keeps what
+  each plugin version offers and each person's list (for a minute), and gives fields, roles and actions only for the
+  one `model` asked about. The list checks only that a rule lets the person read some records, so it no longer asks
+  plugins for their rules' variables (which compiled them all).
+- Automations had no icon in the sidebar: `workflow` is now an icon name.
+- The import dialog's file picker was unstyled. It is now a drop area that also takes a dragged file.
+- Dropdowns showed two arrows on top of each other. A card's action buttons were cut off; two or more now sit in a "⋯" menu.
+- "Compact rows" looked the same as the table. `automation::sources` takes `plugins`, to ask about those only.
 - A plugin that reads a dependency's model no longer has to answer the dependency's rule variables. A bare `$name`
   in a rule is now asked of the plugin that owns the rule, so installing two apps together (Prism with Calendar,
   Mail, Planner or HR) no longer fails with "plugin export `rule_var_…` is missing".

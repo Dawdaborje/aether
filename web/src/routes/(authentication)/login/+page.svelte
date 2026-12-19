@@ -49,7 +49,7 @@
 	let csrf = $state<CsrfError['reason'] | null>(null);
 
 	/** After login: the page they were trying to open, else the landing area for their role. */
-	async function afterLogin(user: { is_developer: boolean } | MfaNeeded) {
+	async function afterLogin(user: { is_super_user: boolean } | MfaNeeded) {
 		const slug = nextSlug(page.url.searchParams.get('next'));
 		if ('mfa' in user) {
 			// Only a validated in-app path travels on to the second-factor page.
@@ -154,6 +154,14 @@
 	const localEnabled = $derived(methods?.enabled_methods?.includes('local') ?? true);
 	const googleEnabled = $derived(methods?.enabled_methods?.includes('google') ?? false);
 	const ssoEnabled = $derived(methods?.enabled_methods?.includes('oidc') ?? false);
+	/** A theme's screen may have its own link to it. */
+	const canRegister = $derived(
+		Boolean(methods?.sign_up) && !JSON.stringify(screen ?? '').includes('"/register"')
+	);
+	const registerHref = $derived.by(() => {
+		const slug = nextSlug(page.url.searchParams.get('next'));
+		return resolve('/register') + (slug === null ? '' : `?next=${encodeURIComponent(`/${slug}`)}`);
+	});
 </script>
 
 <CsrfErrorModal bind:reason={csrf} />
@@ -246,6 +254,13 @@
 		>
 			Sign in with a passkey
 		</Button>
+	{/if}
+	{#if canRegister}
+		<p class="mt-4 text-center text-sm">
+			New here?
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+			<a class="underline" href={registerHref}>Create an account</a>
+		</p>
 	{/if}
 {/snippet}
 

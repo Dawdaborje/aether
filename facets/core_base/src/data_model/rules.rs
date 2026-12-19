@@ -176,6 +176,160 @@ pub struct Transition {
     /// What the record must match (before the move), like a `restrict` row's `when`.
     #[serde(default)]
     pub when: Option<Map<String, Value>>,
+    /// People who must agree before the move; only the approval request makes it then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Approval>,
+}
+
+/// Who must agree to a move, step after step. Written either with `steps` or, for one step, with
+/// `approvers` / `min` / `when` at the top (read as one step named `approval`).
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(try_from = "RawApproval")]
+pub struct Approval {
+    pub steps: Vec<ApprovalStep>,
+    /// How long each step may wait: `30m`, `8h`, `3d`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<String>,
+    #[serde(default)]
+    pub on_timeout: OnTimeout,
+    /// The transition made when someone rejects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_reject: Option<String>,
+}
+
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawApproval {
+    #[serde(default)]
+    steps: Option<Vec<ApprovalStep>>,
+    #[serde(default)]
+    approvers: Option<Vec<Approver>>,
+    #[serde(default)]
+    min: Option<u32>,
+    #[serde(default)]
+    when: Option<Map<String, Value>>,
+    #[serde(default)]
+    timeout: Option<String>,
+    #[serde(default)]
+    on_timeout: OnTimeout,
+    #[serde(default)]
+    on_reject: Option<String>,
+}
+
+impl TryFrom<RawApproval> for Approval {
+    type Error = String;
+
+    fn try_from(raw: RawApproval) -> Result<Self, String> {
+        let shorthand = raw.approvers.is_some() || raw.min.is_some() || raw.when.is_some();
+        let steps = match (raw.steps, shorthand) {
+            (Some(_), true) => {
+                return Err("an approval has either `steps` or `approvers`, not both".into());
+            }
+            (Some(steps), false) => steps,
+            (None, true) => vec![ApprovalStep {
+                name: "approval".into(),
+                approvers: raw.approvers.unwrap_or_default(),
+                min: raw.min.unwrap_or(1),
+                when: raw.when,
+            }],
+            (None, false) => return Err("an approval needs `steps` or `approvers`".into()),
+        };
+        Ok(Self { steps, timeout: raw.timeout, on_timeout: raw.on_timeout, on_reject: raw.on_reject })
+    }
+}
+
+/// One step of an approval: `min` of its `approvers` must agree.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalStep {
+    pub name: String,
+    pub approvers: Vec<Approver>,
+    #[serde(default = "one")]
+    pub min: u32,
+    /// The step applies only when the record matches, checked when the request opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<Map<String, Value>>,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// Who may answer: holders of a role, the user in a `string` field of the record, or one user.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Approver {
+    Role(String),
+    Field(String),
+    User(String),
+}
+
+/// What happens when a step waits past its `timeout`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(try_from = "RawOnTimeout", into = "RawOnTimeout")]
+pub enum OnTimeout {
+    /// Tell the approvers again.
+    #[default]
+    Remind,
+    /// Add these to the step's approvers and tell them.
+    Escalate(Vec<Approver>),
+    /// Close the request as rejected.
+    Reject,
+}
+
+/// `"reject"`, `"remind"`, `{ "remind": true }` or `{ "escalate": [...] }`.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum RawOnTimeout {
+    Word(String),
+    Remind {
+        remind: bool,
+    },
+    Escalate {
+        escalate: Vec<Approver>,
+    },
+}
+
+impl TryFrom<RawOnTimeout> for OnTimeout {
+    type Error = String;
+
+    fn try_from(raw: RawOnTimeout) -> Result<Self, String> {
+        match raw {
+            RawOnTimeout::Word(word) if word == "reject" => Ok(Self::Reject),
+            RawOnTimeout::Word(word) if word == "remind" => Ok(Self::Remind),
+            RawOnTimeout::Word(word) => Err(format!("`on_timeout` cannot be `{word}`")),
+            RawOnTimeout::Remind { .. } => Ok(Self::Remind),
+            RawOnTimeout::Escalate { escalate } => Ok(Self::Escalate(escalate)),
+        }
+    }
+}
+
+impl From<OnTimeout> for RawOnTimeout {
+    fn from(value: OnTimeout) -> Self {
+        match value {
+            OnTimeout::Remind => Self::Remind { remind: true },
+            OnTimeout::Escalate(escalate) => Self::Escalate { escalate },
+            OnTimeout::Reject => Self::Word("reject".into()),
+        }
+    }
+}
+
+/// `30m`, `8h`, `3d` as a duration; anything else (or zero) is `None`.
+pub fn parse_duration(text: &str) -> Option<chrono::Duration> {
+    let unit = text.chars().last()?;
+    let count: i64 = text[..text.len() - unit.len_utf8()].parse().ok().filter(|n| *n > 0)?;
+    match unit {
+        'm' => chrono::Duration::try_minutes(count),
+        'h' => chrono::Duration::try_hours(count),
+        'd' => chrono::Duration::try_days(count),
+        _ => None,
+    }
 }
 
 /// The states of a model and the moves between them. A write that changes the `field` is allowed
@@ -283,6 +437,12 @@ impl RuleSet {
         found
     }
 
+    /// Whether `roles` may do `op` to some records: a rule grants it to them. What its `when` names can only narrow
+    /// which records, so this needs no variable (none of the plugin calls that answer them).
+    pub fn reaches(&self, plugin: &str, op: Operation, roles: &[String]) -> bool {
+        !self.access.iter().any(|rule| rule.operations.contains(&op)) || !self.grants_for(plugin, op, roles).is_empty()
+    }
+
     /// Whether anything limits this operation at all (a model with no rules for it is open).
     pub fn limits(&self, op: Operation) -> bool {
         self.access.iter().any(|rule| rule.operations.contains(&op))
@@ -342,6 +502,48 @@ impl RuleSet {
                 .collect(),
             None => Vec::new(),
         }
+    }
+
+    /// The transition with an approval that moves records into `to`, if there is one.
+    pub fn approval_into(&self, to: &str) -> Option<(&Transition, &Approval)> {
+        self.workflow.as_ref()?.transitions.iter().find_map(|t| {
+            t.approval.as_ref().filter(|_| t.to == to).map(|a| (t, a))
+        })
+    }
+
+    /// The transitions with an approval that a record in `state` waits on.
+    pub fn approvals_from(&self, state: &str) -> Vec<&Transition> {
+        self.workflow
+            .iter()
+            .flat_map(|w| &w.transitions)
+            .filter(|t| t.approval.is_some() && t.from.iter().any(|f| f == state))
+            .collect()
+    }
+
+    /// Approval roles of this plugin (bare names) that it does not declare. A role of another
+    /// plugin (`<plugin>.<role>`) cannot be checked here and is let through.
+    pub fn role_problems(&self, plugin: &str, declared: &[String]) -> Vec<String> {
+        let mut problems = Vec::new();
+        for transition in self.workflow.iter().flat_map(|w| &w.transitions) {
+            let Some(approval) = &transition.approval else { continue };
+            let escalate = match &approval.on_timeout {
+                OnTimeout::Escalate(list) => list.as_slice(),
+                _ => &[],
+            };
+            let approvers = approval.steps.iter().flat_map(|s| &s.approvers).chain(escalate);
+            for approver in approvers {
+                if let Approver::Role(role) = approver {
+                    let own = qualify(plugin, role).strip_prefix(&format!("{plugin}.")).map(str::to_string);
+                    if own.is_some_and(|name| !declared.contains(&name)) {
+                        problems.push(format!(
+                            "{}: the approval of `{}` names the role `{role}`, which the plugin does not declare",
+                            self.model, transition.name
+                        ));
+                    }
+                }
+            }
+        }
+        problems
     }
 
     /// The variables the transitions that `roles` may make need answered first.
@@ -592,6 +794,72 @@ impl RuleSet {
                     problems,
                 );
             }
+            if let Some(approval) = &transition.approval {
+                self.approval_problems(workflow, transition, approval, model, known, problems);
+            }
+        }
+    }
+
+    fn approval_problems(
+        &self,
+        workflow: &Workflow,
+        transition: &Transition,
+        approval: &Approval,
+        model: &ModelDef,
+        known: &dyn Fn(&str) -> bool,
+        problems: &mut Vec<String>,
+    ) {
+        let name = &self.model;
+        let of = &transition.name;
+        let check_approvers = |what: &str, approvers: &[Approver], problems: &mut Vec<String>| {
+            for approver in approvers {
+                if let Approver::Field(field) = approver {
+                    let is_string = model
+                        .live_fields()
+                        .any(|f| f.name == *field && f.kind == super::definition::FieldType::String);
+                    if !is_string {
+                        problems.push(format!(
+                            "{name}: the approval of `{of}` ({what}) names `{field}`, which is not a string field"
+                        ));
+                    }
+                }
+            }
+        };
+        if approval.steps.is_empty() {
+            problems.push(format!("{name}: the approval of `{of}` has no steps"));
+        }
+        for step in &approval.steps {
+            let what = format!("step {}", step.name);
+            if step.approvers.is_empty() {
+                problems.push(format!("{name}: the approval of `{of}` ({what}) has no approvers"));
+            }
+            if step.min == 0 {
+                problems.push(format!("{name}: the approval of `{of}` ({what}) needs `min` of at least 1"));
+            }
+            check_approvers(&what, &step.approvers, problems);
+            if let Some(when) = &step.when {
+                self.check_when(&format!("approval {of}, {what}"), when, known, problems);
+            }
+        }
+        if let OnTimeout::Escalate(list) = &approval.on_timeout {
+            check_approvers("on_timeout", list, problems);
+        }
+        if let Some(timeout) = &approval.timeout
+            && parse_duration(timeout).is_none()
+        {
+            problems.push(format!(
+                "{name}: the approval of `{of}` has the timeout `{timeout}`; write `30m`, `8h` or `3d`"
+            ));
+        }
+        if let Some(target) = &approval.on_reject {
+            let fits = workflow.transitions.iter().any(|t| {
+                t.name == *target && t.approval.is_none() && transition.from.iter().all(|f| t.from.contains(f))
+            });
+            if !fits {
+                problems.push(format!(
+                    "{name}: the approval of `{of}` rejects with `{target}`, which is not a transition out of the same states"
+                ));
+            }
         }
     }
 
@@ -618,7 +886,7 @@ impl RuleSet {
     }
 }
 
-pub(super) fn collect_variables(value: &Value, found: &mut BTreeSet<String>) {
+pub fn collect_variables(value: &Value, found: &mut BTreeSet<String>) {
     match value {
         Value::String(text) => {
             if let Some(name) = variable_name(text) {
@@ -783,6 +1051,19 @@ mod tests {
             set.decide("hr", Operation::Read, &roles(&["custom.other"]), &none).unwrap(),
             Decision::Deny
         );
+    }
+
+    #[test]
+    fn reaching_some_records_needs_no_variable() {
+        let set = leave();
+        // Everyone reaches their own requests, whatever `$hr.employee` turns out to be.
+        assert!(set.reaches("hr", Operation::Read, &roles(&[])));
+        let managers_only = rules(json!({
+            "model": "salary",
+            "access": [{ "name": "hr", "roles": ["hr.hr_manager"], "operations": ["read"] }]
+        }));
+        assert!(!managers_only.reaches("hr", Operation::Read, &roles(&["approver"])));
+        assert!(managers_only.reaches("hr", Operation::Read, &roles(&["hr.hr_manager"])));
     }
 
     fn leave() -> RuleSet {
@@ -1020,6 +1301,130 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn purchase_model() -> ModelDef {
+        let mut model: ModelDef = serde_json::from_value(json!({
+            "name": "purchase",
+            "fields": [
+                { "name": "title", "type": "string" },
+                { "name": "amount", "type": "int" },
+                { "name": "manager", "type": "string" },
+                { "name": "state", "type": "select", "default": "draft",
+                  "options": [{ "value": "draft" }, { "value": "submitted" }, { "value": "approved" }, { "value": "rejected" }] }
+            ]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        super::super::definition::sync_ids(&mut model);
+        model
+    }
+
+    fn purchase(approval: Value) -> RuleSet {
+        rules(json!({ "model": "purchase", "workflow": { "field": "state", "transitions": [
+            { "name": "submit", "from": ["draft"], "to": "submitted" },
+            { "name": "approve", "from": ["submitted"], "to": "approved", "approval": approval },
+            { "name": "reject", "from": ["submitted"], "to": "rejected" },
+            { "name": "reopen", "from": ["rejected"], "to": "draft" }
+        ] } }))
+    }
+
+    fn spec_approval() -> Value {
+        json!({
+            "steps": [
+                { "name": "manager", "approvers": [{ "field": "manager" }], "min": 1 },
+                { "name": "finance", "when": { "amount": { "gt": 5000 } },
+                  "approvers": [{ "role": "finance_manager" }], "min": 2 }
+            ],
+            "timeout": "3d",
+            "on_timeout": { "escalate": [{ "role": "finance_director" }] },
+            "on_reject": "reject"
+        })
+    }
+
+    #[test]
+    fn an_approval_parses_with_steps_and_shorthand() {
+        let set = purchase(spec_approval());
+        let (transition, approval) = set.approval_into("approved").expect("an approval into approved");
+        assert_eq!(transition.name, "approve");
+        assert_eq!(approval.steps.len(), 2);
+        assert_eq!(approval.steps[0].name, "manager");
+        assert_eq!(approval.steps[0].min, 1);
+        assert_eq!(approval.steps[0].approvers, vec![Approver::Field("manager".into())]);
+        assert_eq!(approval.steps[1].name, "finance");
+        assert_eq!(approval.steps[1].min, 2);
+        assert_eq!(approval.steps[1].approvers, vec![Approver::Role("finance_manager".into())]);
+        assert!(approval.steps[1].when.is_some());
+        assert_eq!(approval.on_timeout, OnTimeout::Escalate(vec![Approver::Role("finance_director".into())]));
+        assert_eq!(approval.on_reject.as_deref(), Some("reject"));
+        assert_eq!(approval.timeout.as_deref(), Some("3d"));
+        assert!(set.approval_into("rejected").is_none());
+        let from: Vec<&str> = set.approvals_from("submitted").iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(from, ["approve"]);
+        assert!(set.approvals_from("draft").is_empty());
+
+        let short = purchase(json!({ "approvers": [{ "role": "lead" }] }));
+        let (_, approval) = short.approval_into("approved").expect("shorthand");
+        assert_eq!(approval.steps.len(), 1);
+        assert_eq!(approval.steps[0].name, "approval");
+        assert_eq!(approval.steps[0].min, 1);
+        assert_eq!(approval.on_timeout, OnTimeout::Remind);
+        // What it writes back reads the same.
+        let again: Approval = serde_json::from_value(serde_json::to_value(approval).unwrap()).unwrap();
+        assert_eq!(&again, approval);
+        let spec = purchase(spec_approval());
+        let (_, full) = spec.approval_into("approved").unwrap();
+        let again: Approval = serde_json::from_value(serde_json::to_value(full).unwrap()).unwrap();
+        assert_eq!(&again, full);
+        // `"reject"` and `{ "remind": true }` read too; steps and a shorthand together do not.
+        let reject = purchase(json!({ "approvers": [{ "user": "users:boss" }], "on_timeout": "reject" }));
+        assert_eq!(reject.approval_into("approved").unwrap().1.on_timeout, OnTimeout::Reject);
+        let remind = purchase(json!({ "approvers": [{ "user": "users:boss" }], "on_timeout": { "remind": true } }));
+        assert_eq!(remind.approval_into("approved").unwrap().1.on_timeout, OnTimeout::Remind);
+        assert!(serde_json::from_value::<Approval>(json!({
+            "approvers": [{ "role": "a" }], "steps": [{ "name": "s", "approvers": [{ "role": "a" }] }]
+        }))
+        .is_err());
+        assert!(serde_json::from_value::<Approval>(json!({ "timeout": "3d" })).is_err());
+    }
+
+    #[test]
+    fn approval_problems_are_found_at_load() {
+        let model = purchase_model();
+        let good = purchase(spec_approval());
+        assert!(good.problems(&model).is_empty(), "{:?}", good.problems(&model));
+        let declared = roles(&["finance_manager", "finance_director"]);
+        assert!(good.role_problems("buy", &declared).is_empty(), "{:?}", good.role_problems("buy", &declared));
+        // A role of another plugin cannot be checked here and is let through.
+        let other = purchase(json!({ "approvers": [{ "role": "hr.manager" }] }));
+        assert!(other.role_problems("buy", &declared).is_empty());
+
+        let has = |set: &RuleSet, text: &str| {
+            let problems = set.problems(&model);
+            assert!(problems.iter().any(|p| p.contains(text)), "no `{text}` in {problems:?}");
+        };
+        let unknown = good.role_problems("buy", &roles(&["finance_manager"]));
+        assert!(unknown.iter().any(|p| p.contains("finance_director")), "{unknown:?}");
+        has(&purchase(json!({ "approvers": [{ "field": "amount" }] })), "`amount`");
+        has(&purchase(json!({ "approvers": [{ "field": "ghost" }] })), "`ghost`");
+        has(
+            &purchase(json!({ "approvers": [{ "role": "a" }], "when": { "ghost": 1 } })),
+            "`ghost`",
+        );
+        has(&purchase(json!({ "approvers": [{ "role": "a" }], "on_reject": "nothing" })), "`nothing`");
+        has(&purchase(json!({ "approvers": [{ "role": "a" }], "on_reject": "reopen" })), "`reopen`");
+        has(&purchase(json!({ "approvers": [{ "role": "a" }], "min": 0 })), "min");
+        has(&purchase(json!({ "approvers": [{ "role": "a" }], "timeout": "soon" })), "`soon`");
+        has(&purchase(json!({ "approvers": [] })), "no approvers");
+    }
+
+    #[test]
+    fn parse_duration_reads_minutes_hours_days() {
+        assert_eq!(parse_duration("30m"), Some(chrono::Duration::minutes(30)));
+        assert_eq!(parse_duration("8h"), Some(chrono::Duration::hours(8)));
+        assert_eq!(parse_duration("3d"), Some(chrono::Duration::days(3)));
+        for bad in ["3w", "", "x", "m", "-3d", "0d"] {
+            assert_eq!(parse_duration(bad), None, "{bad}");
+        }
     }
 
     #[test]

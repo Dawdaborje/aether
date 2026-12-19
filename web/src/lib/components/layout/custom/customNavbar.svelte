@@ -10,10 +10,10 @@
 	const nav = $derived(
 		themeStore.theme.nav ??
 			builtInNav(
-				authSession.isDeveloper,
+				authSession.isSuperUser,
 				authSession.canManageUsers,
 				authSession.canManageOrg,
-				authSession.isOrgDeveloper,
+				authSession.isDeveloper,
 				authSession.canManageRoles
 			)
 	);

@@ -20,6 +20,8 @@
 		clearable = false,
 		creatable = false,
 		creating = false,
+		id = undefined,
+		disabled = false,
 		class: className = '',
 		onchange,
 		onCreate
@@ -41,6 +43,9 @@
 		creatable?: boolean;
 		/** True while `onCreate` is in flight. */
 		creating?: boolean;
+		/** For a `<label for>` outside; that label needs the id `{id}-label`. */
+		id?: string;
+		disabled?: boolean;
 		class?: string;
 		onchange?: (id: string) => void;
 		onCreate?: (query: string) => void | Promise<void>;
@@ -114,10 +119,11 @@
 			if (!next) query = '';
 		}}
 	>
-		<Popover.Trigger>
+		<Popover.Trigger {id} {disabled}>
 			{#snippet child({ props })}
 				<Button
 					{...props}
+					aria-labelledby={id ? `${id}-label ${id}` : undefined}
 					type="button"
 					variant="ghost"
 					class="h-10 w-full justify-between gap-2 border-0 border-b border-border-strong bg-field px-4 font-normal hover:bg-field-hover"

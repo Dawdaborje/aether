@@ -69,7 +69,7 @@
 	const platformQuery = createQuery(() => ({
 		queryKey: ['platform', 'users'],
 		queryFn: () => fetchPlatformUsers().catch(() => [] as PlatformUser[]),
-		enabled: browser && authSession.isDeveloper
+		enabled: browser && authSession.isSuperUser
 	}));
 	/** Tabs plugins add to this page. They call the plugins of the organization being worked in, so only for it. */
 	const pluginTabs = createQuery(() => ({
@@ -224,8 +224,11 @@
 						{#if member.is_owner}
 							<Badge>Owner</Badge>
 						{/if}
-						{#if platform?.is_developer}
-							<Badge>Developer</Badge>
+						{#if platform?.is_super_user}
+							<Badge>Super user</Badge>
+						{/if}
+						{#if member.is_developer}
+							<Badge variant="outline">Developer</Badge>
 						{/if}
 						{#if member.is_active === false}
 							<Badge variant="secondary">Inactive in org</Badge>
@@ -259,6 +262,7 @@
 					{canManageAdmin}
 					{working}
 					onGrant={(name) => grantRoles([name])}
+					onGrantAll={grantRoles}
 					onRevoke={(name) =>
 						run(async () => {
 							const target = member;
@@ -354,8 +358,8 @@
 										<dd class="mt-0.5">{platform.is_active ? 'Active' : 'Inactive'}</dd>
 									</div>
 									<div>
-										<dt class="text-muted-foreground">Developer</dt>
-										<dd class="mt-0.5">{platform.is_developer ? 'Yes' : 'No'}</dd>
+										<dt class="text-muted-foreground">Super user</dt>
+										<dd class="mt-0.5">{platform.is_super_user ? 'Yes' : 'No'}</dd>
 									</div>
 									{#if !orgStore.isSingle}
 										<div class="sm:col-span-2 lg:col-span-2">
@@ -378,13 +382,13 @@
 						{/if}
 					</div>
 
-					{#if authSession.isDeveloper}
+					{#if authSession.isSuperUser}
 						<section class="space-y-3">
 							<h2 class="text-sm font-medium tracking-tight">Developer access</h2>
 							<p class="text-sm text-muted-foreground">
 								{member.is_developer
-									? `A developer of ${organization?.name || db}: they can see and run its schedules.`
-									: `Not a developer here. A developer of ${organization?.name || db} can see and run its schedules, and nothing in other organizations.`}
+									? `A developer of ${organization?.name || db}: they see its schedules, audit log, plugin activity, cached data, database tables and error details.`
+									: `Not a developer here. A developer of ${organization?.name || db} sees its schedules, audit log, plugin activity, cached data, database tables and error details, and nothing of other organizations. Give it to a programmer, not to staff who only need reports.`}
 							</p>
 							<Button
 								size="sm"
@@ -521,7 +525,7 @@
 				<Tabs.Content value="password">
 					{#if !canKickOrPassword}
 						<p class="text-sm text-muted-foreground">
-							Only the organization owner or a developer can set or reset passwords.
+							Only the organization owner or a super user can set or reset passwords.
 						</p>
 					{:else}
 						<div class="max-w-md space-y-3">

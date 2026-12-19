@@ -233,7 +233,7 @@ is never sent to another's address.
 
 - A new person gets an account and joins the organization on first sign-in (just-in-time).
 - An existing account is linked by email only when the provider says the address is verified, and the account is a plain
-  member of this organization and no other (not its owner, not a developer).
+  member of this organization and no other (not its owner, not a super user).
 - A provider the organization set up itself signs in only accounts that belong to this organization and no other.
 - Someone removed from the organization is not put back.
 - Roles named in `group_roles` follow the provider at every sign-in; other roles are left alone.

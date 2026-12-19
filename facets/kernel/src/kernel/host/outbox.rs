@@ -11,8 +11,11 @@ use super::context::{ModelGrant, PluginHostContext};
 use super::db::Extra;
 use super::error::HostError;
 
-/// Whether an installed automation watches the table. Read once per call.
-async fn watched(ctx: &PluginHostContext, table: &str) -> Result<bool, HostError> {
+/// Whether an installed automation watches the table, or its workflow has an approval. Read once per call.
+async fn watched(ctx: &PluginHostContext, grant: &ModelGrant) -> Result<bool, HostError> {
+    if !super::guard::approval_targets(grant).is_empty() {
+        return Ok(true);
+    }
     let tables = ctx
         .automated
         .get_or_try_init(|| async {
@@ -25,7 +28,7 @@ async fn watched(ctx: &PluginHostContext, table: &str) -> Result<bool, HostError
             Ok::<_, HostError>(tables.into_iter().collect::<HashSet<_>>())
         })
         .await?;
-    Ok(tables.contains(table))
+    Ok(tables.contains(&grant.table))
 }
 
 /// Add the outbox row of one written record to the write's statements. Called after every other
@@ -37,7 +40,7 @@ pub(super) async fn add(
     extra: &mut Extra,
     binds: &mut Vec<(String, JsonValue)>,
 ) -> Result<(), HostError> {
-    if !watched(ctx, &grant.table).await? {
+    if !watched(ctx, grant).await? {
         return Ok(());
     }
     let (depth, chain) = match &ctx.audit.actor {

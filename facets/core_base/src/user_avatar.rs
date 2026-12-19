@@ -36,7 +36,6 @@ pub struct ProfileUser {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub is_super_user: bool,
-    pub is_developer: bool,
 }
 
 /// Storage-safe folder name for a user record (`users:abc` → `abc`).
@@ -286,7 +285,6 @@ async fn load_profile(
         display_name: row.display_name,
         avatar_url: avatar_url_for(row.avatar_file.as_deref()),
         is_super_user: row.is_super_user,
-        is_developer: row.is_super_user,
     })
 }
 

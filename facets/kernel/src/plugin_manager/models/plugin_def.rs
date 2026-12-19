@@ -64,6 +64,9 @@ pub struct PluginDefinition {
     pub label: String,
     #[serde(default)]
     pub version: String,
+    /// The Aether versions the plugin works with, as a version range such as `">=0.5.1, <0.6"`. Left out, any version.
+    #[serde(default)]
+    pub aether: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -142,6 +145,7 @@ impl Default for PluginDefinition {
             name: String::new(),
             label: String::new(),
             version: String::new(),
+            aether: None,
             description: None,
             long_description: None,
             icon_path: None,
@@ -649,6 +653,9 @@ pub struct PluginManifest {
     /// Who the plugin's data belongs to (`[data]`); see [`PluginDataDef`]. Absent: the organization.
     #[serde(default)]
     pub data: Option<PluginDataDef>,
+    /// What it offers and asks when somebody starts something new (`[setup]`).
+    #[serde(default)]
+    pub setup: Option<super::setup_def::PluginSetupDef>,
 }
 
 impl PluginManifest {
@@ -1822,6 +1829,10 @@ pub struct PluginRoleDef {
     pub label: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// Roles of other plugins (`<plugin>.<role>`) whose holders hold this one too: a suite's plugins name its
+    /// one user role, so a person is given that role once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_with: Vec<String>,
 }
 
 impl PluginRoleDef {
@@ -1833,6 +1844,12 @@ impl PluginRoleDef {
                 "role name `{}`: use 1 to 64 lower-case letters, digits or `_`",
                 self.name
             ));
+        }
+        for other in &self.granted_with {
+            let qualified = other.split_once('.').is_some_and(|(plugin, role)| !plugin.is_empty() && !role.is_empty());
+            if !qualified {
+                return Err(format!("role `{}`: `granted_with` names roles as `<plugin>.<role>`, not `{other}`", self.name));
+            }
         }
         Ok(())
     }
@@ -1984,10 +2001,60 @@ impl PluginCommandDef {
     }
 }
 
+/// Whether Aether `running` is inside the range a plugin's `aether` names.
+fn check_aether(wanted: &str, running: &str) -> Result<(), String> {
+    let range = semver::VersionReq::parse(wanted)
+        .map_err(|e| format!("`{wanted}` is not a version range such as `>=0.5.1, <0.6`: {e}"))?;
+    let version = semver::Version::parse(running).map_err(|e| format!("this build's version `{running}`: {e}"))?;
+    if range.matches(&version) {
+        Ok(())
+    } else {
+        Err(format!("the plugin needs Aether {wanted}, this is {running}"))
+    }
+}
+
+#[cfg(test)]
+mod aether_range_tests {
+    use super::*;
+
+    #[test]
+    fn a_role_comes_with_roles_named_in_full() {
+        let role = |with: &[&str]| PluginRoleDef {
+            name: "crm_user".into(),
+            label: None,
+            description: None,
+            granted_with: with.iter().map(|w| w.to_string()).collect(),
+        };
+        assert!(role(&["crm.crm_user"]).validate().is_ok());
+        assert!(role(&["crm_user"]).validate().is_err());
+        assert!(role(&[".crm_user"]).validate().is_err());
+    }
+
+    #[test]
+    fn a_plugin_loads_only_on_the_versions_it_names() {
+        let range = ">=0.0.1, <=1.0.0";
+        for inside in ["0.0.1", "0.5.1", "1.0.0"] {
+            assert!(check_aether(range, inside).is_ok(), "{inside}");
+        }
+        for outside in ["0.0.0", "1.0.1", "2.0.0"] {
+            assert!(check_aether(range, outside).is_err(), "{outside}");
+        }
+        let manifest = |line: &str| PluginManifest::parse(&format!("[plugin]\nname = \"x\"\n{line}"));
+        assert!(manifest("").is_ok());
+        assert!(manifest("aether = \">=0.0.1\"").is_ok());
+        let refused = manifest("aether = \">=999\"").map(|_| ()).map_err(|e| e.to_string());
+        assert!(refused.is_err_and(|e| e.contains("needs Aether >=999")));
+        assert!(manifest("aether = \"newest\"").is_err());
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ManifestError {
     #[error("{0}")]
     Toml(#[from] toml::de::Error),
+
+    #[error("`[plugin] aether`: {0}")]
+    Aether(String),
 
     #[error(
         "`[[pages]]` is no longer supported: declare each page as an XML file under `pages/` \
@@ -2027,6 +2094,9 @@ pub enum ManifestError {
 
     #[error("`[[automation_action]]`: {0}")]
     AutomationAction(String),
+
+    #[error("`[setup]`: {0}")]
+    Setup(String),
 
     #[error("`[[api]]`: {0}")]
     Api(String),
@@ -2130,6 +2200,10 @@ impl PluginManifest {
     /// contract can grow; the removed `[[pages]]` table is an error.
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
         let mut manifest: Self = toml::from_str(text)?;
+        // First, so a plugin written for a newer Aether says so rather than failing on a key this one does not know.
+        if let Some(wanted) = &manifest.plugin.aether {
+            check_aether(wanted, env!("CARGO_PKG_VERSION")).map_err(ManifestError::Aether)?;
+        }
         if manifest.legacy_pages.is_some() {
             return Err(ManifestError::LegacyPages);
         }
@@ -2315,6 +2389,12 @@ impl PluginManifest {
                 }
             }
         }
+        if let Some(setup) = &manifest.setup {
+            setup.validate().map_err(ManifestError::Setup)?;
+            if let Some(role) = setup.owner_roles.iter().find(|role| !manifest.roles.iter().any(|own| own.name == **role)) {
+                return Err(ManifestError::Setup(format!("`owner_roles` names `{role}`, which is not one of this plugin's `[[roles]]`")));
+            }
+        }
         let mut actions = std::collections::HashSet::new();
         for action in &manifest.automation_action {
             action.validate().map_err(ManifestError::AutomationAction)?;
@@ -2374,6 +2454,13 @@ mod command_tests {
 
     fn parse(extra: &str) -> Result<PluginManifest, ManifestError> {
         PluginManifest::parse(&format!("[plugin]\nname = \"p\"\nversion = \"1\"\n{extra}"))
+    }
+
+    #[test]
+    fn a_business_owner_gets_only_roles_the_plugin_has() {
+        let role = "[[roles]]\nname = \"books_admin\"\n";
+        assert!(parse(&format!("{role}[setup]\nowner_roles = [\"books_admin\"]\n")).is_ok());
+        assert!(matches!(parse(&format!("{role}[setup]\nowner_roles = [\"org_admin\"]\n")), Err(ManifestError::Setup(_))));
     }
 
     #[test]

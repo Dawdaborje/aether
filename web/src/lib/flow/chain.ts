@@ -10,6 +10,8 @@ export type FlowField = {
 	type: 'text' | 'longtext' | 'number' | 'choice' | 'choices' | 'boolean';
 	value: unknown;
 	options?: { value: string; label: string }[];
+	/** A `choice` with a search box, for long lists. */
+	search?: boolean;
 	/** Ask the source again when this changes: other fields depend on it. */
 	reload?: boolean;
 	help?: string;

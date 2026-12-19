@@ -381,16 +381,44 @@ async fn dispatch(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             log::error!("--username must name the user whose developer access changes");
             return Ok(());
         };
+        let Some(org) = &args.org else {
+            log::error!(
+                "--org must name the organization: a developer is one of a single organization. For the whole server use \
+                 --grant-super-user or --revoke-super-user"
+            );
+            return Ok(());
+        };
         let ctx = get_db_context(&args).await;
-        let scope = args.org.as_deref();
-        match aether_core::org_admin::set_developer_by_login(&ctx.databases, login, scope, on).await {
-            Ok(()) => match (on, scope) {
-                (true, Some(org)) => println!("'{login}' is now a developer of '{org}'."),
-                (false, Some(org)) => println!("'{login}' is no longer a developer of '{org}'."),
-                (true, None) => println!("'{login}' is now an unrestricted developer."),
-                (false, None) => println!("'{login}' is no longer an unrestricted developer."),
-            },
+        match aether_core::org_admin::set_developer_by_login(&ctx.databases, login, org, on).await {
+            Ok(()) if on => println!("'{login}' is now a developer of '{org}'."),
+            Ok(()) => println!("'{login}' is no longer a developer of '{org}'."),
             Err(err) => log::error!("Failed to change developer access: {err}"),
+        }
+        return Ok(());
+    }
+
+    if args.grant_super_user || args.revoke_super_user {
+        use aether_core::super_users;
+
+        let on = args.grant_super_user;
+        if on && args.revoke_super_user {
+            log::error!("use either --grant-super-user or --revoke-super-user, not both");
+            return Ok(());
+        }
+        let Some(login) = &args.username else {
+            log::error!("--username must name the user");
+            return Ok(());
+        };
+        let ctx = get_db_context(&args).await;
+        let changed = match super_users::find(&ctx.databases, login).await {
+            Ok(user_id) => super_users::set(&ctx.databases, &user_id, on, None).await,
+            Err(err) => Err(err),
+        };
+        match changed {
+            Ok(true) if on => println!("'{login}' is now a super user. If they are signed in, it counts within five minutes."),
+            Ok(true) => println!("'{login}' is no longer a super user. If they are signed in, it counts within five minutes."),
+            Ok(false) => println!("Nothing to change: '{login}' {}.", if on { "is a super user already" } else { "is not a super user" }),
+            Err(err) => log::error!("Failed to change super users: {err}"),
         }
         return Ok(());
     }
@@ -796,7 +824,7 @@ pub(crate) async fn load_plugins_into_catalog(
     Ok(())
 }
 
-/// Create the single organization `org_name`, owned by the developer account, unless it already
+/// Create the single organization `org_name`, owned by the super user, unless it already
 /// exists. The owner is made a developer of it too.
 pub(crate) async fn provision_single_org(
     databases: &aether_core::databases::Databases,
@@ -817,20 +845,20 @@ pub(crate) async fn provision_single_org(
         println!("  organization: already exists ({})", tenancy.single_org_db_name);
         return Ok(());
     }
-    let developer = aether_orm::find_superuser(db)
+    let super_user = aether_orm::find_superuser(db)
         .await?
-        .ok_or("no developer account to own the organization")?;
-    let login = developer
+        .ok_or("no super user to own the organization")?;
+    let login = super_user
         .username
         .clone()
-        .or(developer.email.clone())
-        .ok_or("the developer account has no username or email")?;
-    // The organization's contact address must look real. The developer's own address is used when
+        .or(super_user.email.clone())
+        .ok_or("the super user has no username or email")?;
+    // The organization's contact address must look real. The super user's own address is used when
     // it does; the default `admin@localhost` does not, so a demo address stands in for it.
     const DEMO_ORG_EMAIL: &str = "admin@example.com";
-    let developer_email = developer.email.clone().filter(|e| aether_core::org_admin::is_valid_email(e));
-    let demo_email = developer_email.is_none();
-    let email = developer_email.unwrap_or_else(|| DEMO_ORG_EMAIL.to_string());
+    let own_email = super_user.email.clone().filter(|e| aether_core::org_admin::is_valid_email(e));
+    let demo_email = own_email.is_none();
+    let email = own_email.unwrap_or_else(|| DEMO_ORG_EMAIL.to_string());
     let request = OrganizationRequest {
         name: org_name,
         email: &email,
@@ -840,8 +868,8 @@ pub(crate) async fn provision_single_org(
     };
     let (db_name, _) = create_organization(databases, &request, storage).await?;
     // The owner is a member from the start but not a developer of it until this says so.
-    aether_core::org_admin::set_developer_by_login(databases, &login, Some(&db_name), true).await?;
-    println!("  organization: created '{org_name}' ({db_name}); '{login}' is its developer");
+    aether_core::org_admin::set_developer_by_login(databases, &login, &db_name, true).await?;
+    println!("  organization: created '{org_name}' ({db_name}); '{login}' owns it");
     if demo_email {
         println!(
             "  {}",

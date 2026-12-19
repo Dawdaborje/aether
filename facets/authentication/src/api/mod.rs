@@ -17,3 +17,4 @@ pub use mfa_challenge::{challenge as mfa_challenge, confirm as mfa_challenge_con
 pub use oauth::{oauth_callback, oauth_start};
 pub use orgs::list_orgs;
 pub mod scim;
+pub mod sign_up;

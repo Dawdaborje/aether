@@ -21,7 +21,7 @@ pub struct Member {
     pub org_db: String,
     /// `user:…`, the core user id.
     pub user_id: String,
-    pub is_developer: bool,
+    pub is_super_user: bool,
     pub request_id: String,
 }
 
@@ -65,7 +65,7 @@ pub async fn member(
             session.user.id.table.as_str(),
             session.user.id.key.to_sql()
         ),
-        is_developer: session.user.is_super_user,
+        is_super_user: session.user.is_super_user,
         request_id: identity.audit.request_id.clone(),
     })
 }

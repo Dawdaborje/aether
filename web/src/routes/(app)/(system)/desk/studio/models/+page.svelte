@@ -44,7 +44,7 @@
 	const client = useQueryClient();
 
 	onMount(() => {
-		if (!authSession.isDeveloper) {
+		if (!authSession.isSuperUser) {
 			void goto(resolve(landingPath(authSession.me?.user)));
 			return;
 		}
@@ -149,7 +149,7 @@
 	}
 </script>
 
-{#if authSession.isDeveloper}
+{#if authSession.isSuperUser}
 	<div class="flex h-full min-h-0 w-full flex-col">
 		<ControlPanel
 			crumbs={[{ label: 'Developer tools', href: '/desk/studio' }, { label: 'Models' }]}

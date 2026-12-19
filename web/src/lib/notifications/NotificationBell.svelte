@@ -2,6 +2,8 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { goto } from '$app/navigation';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+	import ApprovalsButton from '$lib/approvals/ApprovalsButton.svelte';
+	import { authSession } from '$lib/auth/session.svelte';
 	import { navHref } from '$lib/components/layout/nav';
 	import { notificationsStore, type AppNotification } from './notificationsStore.svelte';
 	import { timeAgo } from './time';
@@ -19,6 +21,8 @@
 	}
 </script>
 
+<!-- Here, not a block of its own: every theme that shows the bell then has the approvals beside it. -->
+{#if authSession.isUser}<ApprovalsButton />{/if}
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger
 		aria-label={notificationsStore.unreachable

@@ -21,7 +21,7 @@ test. Here is where to go from here.
 - **Who may see what, by record**: [Record and field rules](../../architecture/rules.md) and
   [Visitors, public pages and the audit trail](../../architecture/access.md).
 - **Import, export and printing**: [Import and export](../../architecture/import_export.md) and
-  [Printing](../../architecture/print.md).
+  [Printing](../../roadmap/print.md).
 
 ## Another language
 

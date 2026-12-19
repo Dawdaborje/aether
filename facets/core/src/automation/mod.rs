@@ -12,14 +12,15 @@ use crate::tenancy::OrgRef;
 
 mod commands;
 mod creator;
-mod place;
-mod dispatch;
-mod run;
+pub(crate) mod place;
+pub(crate) mod dispatch;
+pub(crate) mod run;
 mod schedule;
 mod sources;
 
 pub use commands::command;
 pub use dispatch::drain;
+pub(crate) use dispatch::Row as OutboxRow;
 pub use run::run;
 pub use schedule::schedule;
 
@@ -45,7 +46,7 @@ async fn setting(state: &AppState, org_db: &str, key: &str, default: i64) -> i64
 }
 
 /// What `$record.<field>`, `$old.<field>`, `$now` and `$actor` stand for in one run.
-fn variables(
+pub(crate) fn variables(
     schema: &ModelSchema,
     before: Option<&Value>,
     after: Option<&Value>,

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
 	import AppShell from '$lib/components/layout/AppShell.svelte';
 	import CompanySwitcherModal from '$lib/components/layout/CompanySwitcherModal.svelte';
@@ -105,8 +107,14 @@
 				if (!(err instanceof ServerUnavailableError)) throw err;
 				unavailable = true;
 				attempt += 1;
-				await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+				await new Promise((done) => setTimeout(done, RETRY_MS));
 			}
+		}
+		// In no organization yet: the list of apps would be empty. Other pages (their account, approving the app) are for them too.
+		const homeless = orgStore.loaded && !orgStore.current && !orgStore.memberships.length;
+		if (authSession.isUser && !authSession.isSuperUser && homeless && page.route.id?.endsWith('/apps')) {
+			await goto(resolve('/start'), { replaceState: true });
+			return;
 		}
 		if (authSession.isUser || isPluginPage) {
 			// The theme was requested before the organization was known (the first

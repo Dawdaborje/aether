@@ -1,4 +1,4 @@
-//! The developer's model editor.
+//! The model editor.
 //!
 //! * `GET  /api/ui/models`: every plugin's models, as they are in its newest version.
 //! * `POST /api/ui/models/{plugin}/plan`: what saving an edit would do to organizations.
@@ -11,13 +11,13 @@
 //! the change lives only in the database, and the file is left alone. `apply_to` names the
 //! organizations to move to the new version right away; the rest keep the version they have.
 //!
-//! All developer-only.
+//! All for super users, except `GET /api/ui/schema`: a developer gets their own organization's database there.
 
 use std::path::{Path, PathBuf};
 
 use axum::{
     Json, Router,
-    extract::{Path as UrlPath, State},
+    extract::{Path as UrlPath, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use surrealdb::types::SurrealValue;
 
 use aether_core::app_dir::AppDir;
-use aether_core::application::settings_api::require_session;
+use aether_core::application::settings_api::{require_org_developer, require_superuser};
 use aether_core::data_model::{
     ModelDef,
     apply::{self, Op},
@@ -103,7 +103,7 @@ async fn source_folder(source_path: Option<&str>) -> Option<PathBuf> {
 }
 
 async fn list_models(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let plugins = match latest_plugins(state.databases()).await {
@@ -276,7 +276,7 @@ async fn plan_edit(
     UrlPath(plugin): UrlPath<String>,
     Json(body): Json<PlanBody>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     let mut model = body.model;
@@ -373,7 +373,7 @@ async fn save_edit(
     UrlPath(plugin): UrlPath<String>,
     Json(body): Json<SaveBody>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     let mut model = body.model;
@@ -557,28 +557,44 @@ async fn write_model_file(folder: &Path, model: &ModelDef) -> Value {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct SchemaQuery {
+    /// Organization database name; the installation's own when left out.
+    org: Option<String>,
+}
+
 /// The core and organization databases as they are: each migration shipped with this build
-/// (applied, pending or changed) and the tables. Read-only.
-async fn schema(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
-        return (status, body).into_response();
+/// (applied, pending or changed) and the tables. Read-only. A developer of the organization gets
+/// its database; the platform's is for super users.
+async fn schema(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<SchemaQuery>) -> Response {
+    let org_db = query.org.unwrap_or_else(|| state.config.tenancy.single_org_db_name.clone());
+    if let Err(refusal) = require_org_developer(state.databases(), &headers, &org_db).await {
+        return refusal.into_response();
     }
-    let org_db = state.config.tenancy.single_org_db_name.clone();
+    // Looking at a database that does not exist would create it.
+    if let Err(error) = aether_core::org_admin::get_profile(state.databases(), &org_db).await {
+        log::debug!("schema of `{org_db}`: {error}");
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such organization" }))).into_response();
+    }
+    let mut shown = vec![(
+        "Organization",
+        state.databases().org_namespace(&org_db),
+        aether_core::databases::ORG_DATABASE.to_string(),
+        aether_orm::MigrationSet::Org,
+    )];
+    if require_superuser(&state, &headers).await.is_ok() {
+        shown.insert(
+            0,
+            (
+                "Platform",
+                state.databases().platform_namespace(),
+                aether_core::databases::PLATFORM_DATABASE.to_string(),
+                aether_orm::MigrationSet::Core,
+            ),
+        );
+    }
     let mut databases = Vec::new();
-    for (label, namespace, database, set) in [
-        (
-            "Platform",
-            state.databases().platform_namespace(),
-            aether_core::databases::PLATFORM_DATABASE.to_string(),
-            aether_orm::MigrationSet::Core,
-        ),
-        (
-            "Organization",
-            state.databases().org_namespace(&org_db),
-            aether_core::databases::ORG_DATABASE.to_string(),
-            aether_orm::MigrationSet::Org,
-        ),
-    ] {
+    for (label, namespace, database, set) in shown {
         // `migration_report` moves its session between databases: a session of its own.
         let session = state.fresh_session();
         let migrations =

@@ -45,7 +45,7 @@ fn broken(error: impl std::fmt::Display) -> Response {
 fn refused(error: OrganizationError) -> Response {
     match error {
         OrganizationError::CannotTargetOwner => fail(StatusCode::FORBIDDEN, "the organization's owner cannot be changed"),
-        OrganizationError::OwnerOrDeveloperRequired => fail(StatusCode::CONFLICT, "the organization has no owner"),
+        OrganizationError::OwnerRequired => fail(StatusCode::CONFLICT, "the organization has no owner"),
         other => broken(other),
     }
 }
@@ -319,7 +319,7 @@ pub async fn delete(State(state): State<AppState>, Path((slug, id)): Path<(Strin
     let org = organization(&state, &slug, &headers).await?;
     let found = member(&state, &org, &id).await?;
     let profile = org_admin::get_profile(state.databases(), &org.db_name).await.map_err(refused)?;
-    let owner = profile.owner_user_id.ok_or_else(|| refused(OrganizationError::OwnerOrDeveloperRequired))?;
+    let owner = profile.owner_user_id.ok_or_else(|| refused(OrganizationError::OwnerRequired))?;
     // Removing is the owner's act here; the rows say the provider asked through them.
     org_admin::soft_kick_member(state.databases(), &org.db_name, &found.user_id, &owner).await.map_err(|error| match error {
         OrganizationError::CannotTargetSelf => refused(OrganizationError::CannotTargetOwner),

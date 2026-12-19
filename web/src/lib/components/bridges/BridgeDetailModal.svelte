@@ -8,7 +8,7 @@
 	import { setBridgeEnabled, type Bridge } from '$lib/bridges/api';
 	import { browser } from '$app/environment';
 	import { createMutation, createQuery, useQueryClient } from '@tanstack/svelte-query';
-	import { fetchSettingsCatalog, type CatalogGroup } from '$lib/settings/api';
+	import { fetchSettingsCatalog, settingsHome, type CatalogGroup } from '$lib/settings/api';
 	import BridgeLogo from './BridgeLogo.svelte';
 
 	let {
@@ -26,8 +26,9 @@
 	let error = $state<string | null>(null);
 	const client = useQueryClient();
 	const settingsQuery = createQuery(() => ({
-		queryKey: ['settings', 'catalog'],
-		queryFn: fetchSettingsCatalog,
+		// Bridges are the installation's, so their settings here are the global ones.
+		queryKey: ['settings', 'catalog', 'global'],
+		queryFn: () => fetchSettingsCatalog('global'),
 		enabled: browser && open && !!bridge
 	}));
 	/** The settings group that holds this bridge's settings, when it has any. */
@@ -69,7 +70,7 @@
 	async function openSettings() {
 		if (!settingsGroup) return;
 		open = false;
-		await goto(resolve(`/desk/settings/${settingsGroup.slug}`));
+		await goto(resolve(`${settingsHome.global}/${settingsGroup.slug}`));
 	}
 </script>
 

@@ -359,6 +359,14 @@ pub enum ListLayout {
     Grid,
     /// Large pictures with the title underneath.
     Gallery,
+    /// One line per record with a small picture.
+    List,
+    /// Wide cards in one column.
+    Feed,
+    /// A column of cards per value of the card's `badge`.
+    Board,
+    /// Cards newest first, under the day of the card's `date`.
+    Timeline,
 }
 
 /// What a card shows. Every name is a field of the model.
@@ -377,6 +385,9 @@ pub struct CardDef {
     /// A `select` or `bool` field shown as a badge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<String>,
+    /// A `date` or `datetime` field, for `timeline`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
     /// Further fields, label and value, at most 4.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
@@ -1028,10 +1039,18 @@ impl ModelDef {
     fn layout_problems(&self, view: &ViewDef, problems: &mut Vec<String>) {
         let model = &self.name;
         let field = |name: &str| self.live_fields().find(|field| field.name == name);
-        let wants_cards = |layout: &ListLayout| matches!(layout, ListLayout::Grid | ListLayout::Gallery);
+        let wants_cards = |layout: &ListLayout| !matches!(layout, ListLayout::Table | ListLayout::Rows);
         let named: Vec<&ListLayout> = view.layout.iter().chain(view.layouts.iter()).collect();
         if named.iter().any(|layout| wants_cards(layout)) && view.card.is_none() {
-            problems.push(format!("{model}: the view uses `grid` or `gallery` but has no `card` to draw"));
+            problems.push(format!("{model}: the view uses a card layout but has no `card` to draw"));
+        }
+        if let Some(card) = &view.card {
+            if named.contains(&&ListLayout::Board) && card.badge.is_none() {
+                problems.push(format!("{model}: `board` needs the card's `badge` for its columns"));
+            }
+            if named.contains(&&ListLayout::Timeline) && card.date.is_none() {
+                problems.push(format!("{model}: `timeline` needs the card's `date`"));
+            }
         }
         if let Some(layout) = &view.layout
             && !view.layouts.is_empty()
@@ -1051,6 +1070,7 @@ impl ModelDef {
             ("subtitle", card.subtitle.as_ref(), None),
             ("image", card.image.as_ref(), Some(&[FieldType::Image, FieldType::File][..])),
             ("badge", card.badge.as_ref(), Some(&[FieldType::Select, FieldType::Bool][..])),
+            ("date", card.date.as_ref(), Some(&[FieldType::Date, FieldType::Datetime][..])),
         ];
         for (role, name, kinds) in own {
             let Some(name) = name else { continue };

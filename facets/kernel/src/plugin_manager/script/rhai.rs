@@ -994,6 +994,24 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     }
     engine.register_static_module("automation", automation.into());
 
+    // `approval::pending(#{})`, `approval::answer(#{ request, decision, reason })`, ...
+    let mut approval = Module::new();
+    for (name, command) in [
+        ("pending", "approval::pending"),
+        ("of", "approval::of"),
+        ("answer", "approval::answer"),
+        ("delegate", "approval::delegate"),
+        ("withdraw", "approval::withdraw"),
+        ("recheck", "approval::recheck"),
+        ("request", "approval::request"),
+        ("away", "approval::away"),
+        ("back", "approval::back"),
+    ] {
+        let h = host.clone();
+        approval.set_native_fn(name, move |payload: Map| h.data(command, to_json(&Dynamic::from_map(payload))?));
+    }
+    engine.register_static_module("approval", approval.into());
+
     // `realtime::publish(#{ topic, event, payload })`, `realtime::drop(#{ topic, user })`,
     // `realtime::presence(#{ topic })`.
     let mut realtime = Module::new();

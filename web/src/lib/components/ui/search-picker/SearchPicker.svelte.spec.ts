@@ -20,4 +20,11 @@ describe('SearchPicker', () => {
 		expect(onchange).toHaveBeenCalledWith('a');
 		await vi.waitFor(() => expect(root.textContent).toContain('Acme'));
 	});
+
+	it('takes an outside label and can be switched off', async () => {
+		await render(SearchPicker, { items: [{ id: 'a', label: 'Acme' }], id: 'f', disabled: true });
+		const button = document.querySelector<HTMLButtonElement>('#f')!;
+		expect(button.getAttribute('aria-labelledby')).toBe('f-label f');
+		expect(button.disabled).toBe(true);
+	});
 });

@@ -1,7 +1,7 @@
 //! Plugin documentation from the catalog, for the documentation website (`aether --serve`, `/docs`).
 //!
 //! Visibility is decided here, per viewer: `public` docs are for everyone; `authenticated` docs for any signed-in
-//! user; `org` docs for members of an organization that has the plugin installed. A developer (superuser)
+//! user; `org` docs for members of an organization that has the plugin installed. A super user
 //! sees everything, as everywhere else. Docs a viewer may not read are left out entirely.
 
 use aether_core::access::identity::SESSION_COOKIE;
@@ -24,7 +24,7 @@ const CATALOG_TTL: Duration = Duration::from_secs(20);
 pub struct Viewer {
     pub signed_in: bool,
     /// Sees everything.
-    pub developer: bool,
+    pub super_user: bool,
     /// Plugins installed in an organization the viewer belongs to.
     pub org_plugins: HashSet<String>,
 }
@@ -32,7 +32,7 @@ pub struct Viewer {
 /// The docs `viewer` may read, from `all` (the newest version of each documented plugin).
 pub fn visible_to(all: &[Arc<PluginDocs>], viewer: &Viewer) -> Vec<Arc<PluginDocs>> {
     let may_read = |docs: &PluginDocs| {
-        viewer.developer
+        viewer.super_user
             || match docs.visibility {
                 Visibility::Public => true,
                 Visibility::Authenticated => viewer.signed_in,
@@ -148,10 +148,10 @@ impl CatalogDocs {
         };
         let mut viewer = Viewer {
             signed_in: true,
-            developer: session.user.is_super_user,
+            super_user: session.user.is_super_user,
             org_plugins: HashSet::new(),
         };
-        if need_orgs && !viewer.developer {
+        if need_orgs && !viewer.super_user {
             match aether_core::access::organizations::user_organizations(
                 self.state.databases(),
                 &session,
@@ -263,17 +263,17 @@ mod tests {
         // Defensive: a viewer who is not signed in has no organizations, but even if the set were filled in...
         let odd = Viewer {
             signed_in: false,
-            developer: false,
+            super_user: false,
             org_plugins: HashSet::from(["payroll".to_string()]),
         };
         assert_eq!(names(visible_to(&all(), &odd)), ["open"]);
     }
 
     #[test]
-    fn developers_see_everything() {
+    fn super_users_see_everything() {
         let dev = Viewer {
             signed_in: true,
-            developer: true,
+            super_user: true,
             ..Default::default()
         };
         assert_eq!(visible_to(&all(), &dev).len(), 4);

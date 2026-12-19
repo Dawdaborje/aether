@@ -508,7 +508,7 @@ struct ActivateBody {
 
 /// `POST /api/ui/themes/active` `{ "name": "ocean" }`: make an installed theme
 /// the organization's active one; `{ "name": null }` returns to the built-in
-/// default. Developers only.
+/// default. Super users only.
 async fn activate_theme(
     State(state): State<AppState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
@@ -527,14 +527,14 @@ async fn activate_theme(
             return with_retry_after((status, Json(json!({ "error": message }))).into_response());
         }
     };
-    let is_developer = identity
+    let is_super_user = identity
         .session
         .as_ref()
         .is_some_and(|session| session.user.is_super_user);
-    if !is_developer {
+    if !is_super_user {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "developer access required" })),
+            Json(json!({ "error": "super user access required" })),
         )
             .into_response();
     }

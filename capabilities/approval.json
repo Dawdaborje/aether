@@ -1,0 +1,12 @@
+{
+  "code": "approval",
+  "name": "Approvals",
+  "description": "Approvals of workflow moves: what waits on the signed-in person, and their answers.",
+  "capabilities": [
+    {
+      "code": "answer",
+      "name": "Answer Approvals",
+      "description": "See, answer, hand over, withdraw and ask for approvals as the signed-in person, with no more than they may do themselves. Maps to approval::pending, of, answer, delegate, withdraw, recheck, request, away and back."
+    }
+  ]
+}

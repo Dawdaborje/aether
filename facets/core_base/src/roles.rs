@@ -72,6 +72,8 @@ struct Declared {
     label: Option<String>,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    granted_with: Vec<String>,
 }
 
 /// Create (or refresh) the roles a plugin offers in the organization `db` is on. Roles the
@@ -88,12 +90,13 @@ pub async fn sync_roles(
         let name = format!("{plugin}.{}", role.name);
         let label = role.label.unwrap_or_else(|| role.name.clone());
         db.query(
-            "UPSERT roles SET name = $name, label = $label, description = $description, is_system = true \
-             WHERE name = $name;",
+            "UPSERT roles SET name = $name, label = $label, description = $description, is_system = true, \
+             granted_with = $with WHERE name = $name;",
         )
         .bind(("name", name))
         .bind(("label", label))
         .bind(("description", role.description))
+        .bind(("with", role.granted_with))
         .await?
         .check()?;
     }
@@ -261,7 +264,16 @@ pub async fn scoped_grants(db: &Surreal<Client>, core_user_id: &str) -> Result<V
         .await?
         .check()?;
     let rows: Vec<Row> = response.take(0)?;
-    Ok(rows.into_iter().map(|row| (row.role, row.scope)).collect())
+    let mut grants: Vec<(String, String)> = rows.into_iter().map(|row| (row.role, row.scope)).collect();
+    // A role given for one scope brings the roles that come with it, for that scope.
+    for (role, scope) in grants.clone() {
+        for with in granted_with(db, std::slice::from_ref(&role)).await? {
+            if !grants.iter().any(|(r, s)| r == &with && s == &scope) {
+                grants.push((with, scope.clone()));
+            }
+        }
+    }
+    Ok(grants)
 }
 
 /// Take a role away (soft-delete). Taking a role the person does not have is harmless.
@@ -500,9 +512,24 @@ async fn roles_of_uncached(
         .await?
         .check()?;
     let mut names: Vec<String> = response.take(0)?;
+    names.extend(granted_with(db, &names).await?);
     names.sort();
     names.dedup();
     Ok(names)
+}
+
+/// The roles that come with `held` (a role's `granted_with`). One step: a role that comes with another is not
+/// followed further.
+async fn granted_with(db: &Surreal<Client>, held: &[String]) -> Result<Vec<String>, surrealdb::Error> {
+    if held.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut response = db
+        .query("SELECT VALUE name FROM roles WHERE granted_with CONTAINSANY $held;")
+        .bind(("held", held.to_vec()))
+        .await?
+        .check()?;
+    response.take(0)
 }
 
 /// Like [`roles_of`], but serves from Mantle warm-set when present.
@@ -776,6 +803,9 @@ pub struct RoleSummary {
     pub holders: Vec<RoleHolder>,
     /// Who holds it for one scope only (one company).
     pub scoped_holders: Vec<ScopedHolder>,
+    /// The roles it comes with (`granted_with`): whoever holds one of them holds this one too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_with: Vec<String>,
 }
 
 /// True when `name` is an organization-defined custom role.
@@ -837,6 +867,7 @@ pub async fn create_custom(
         is_system: false,
         holders: Vec::new(),
         scoped_holders: Vec::new(),
+        granted_with: Vec::new(),
     })
 }
 
@@ -954,6 +985,8 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
         description: Option<String>,
         #[serde(default)]
         is_system: Option<bool>,
+        #[serde(default)]
+        granted_with: Option<Vec<String>>,
     }
     #[derive(Deserialize)]
     struct Held {
@@ -965,7 +998,7 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
     }
     let mut response = db
         .query(
-            "SELECT name, label, description, is_system FROM roles ORDER BY name; \
+            "SELECT name, label, description, is_system, granted_with FROM roles ORDER BY name; \
              SELECT role.name AS role, org_user.core_user_id AS user_id, \
                     org_user.display_name AS who, scope \
              FROM org_user_roles \
@@ -1019,6 +1052,7 @@ pub async fn list(db: &Surreal<Client>) -> Result<Vec<RoleSummary>, surrealdb::E
                 label: row.label.unwrap_or_else(|| row.name.clone()),
                 description: row.description,
                 is_system,
+                granted_with: row.granted_with.unwrap_or_default(),
                 name: row.name,
             }
         })

@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::data_model::automations::{Action, AutomationDef, Trigger, parse_saved};
+use crate::data_model::automations::{Action, AutomationDef, Channel, Trigger, missing_templates, parse_saved};
 use crate::kernel::host::automation::automation_context;
 use crate::kernel::{PluginHostContext, kernel_command};
 use crate::plugin_manager::api::{host_for_automation, host_for_user};
@@ -11,7 +11,7 @@ use crate::state::AppState;
 
 use super::dispatch::{self, Row, Stored};
 use super::place::{Bound, Company};
-use super::run::{self, render};
+use super::run;
 use crate::kernel::host::guard::current_scope;
 use super::fill;
 
@@ -31,7 +31,7 @@ pub async fn command(
     payload: &Value,
 ) -> Result<Value, String> {
     if command == "automation::sources" {
-        return super::sources::sources(state, org_db, user).await;
+        return super::sources::sources(state, org_db, user, payload).await;
     }
     if command == "automation::save" {
         return checked(state, org_db, user, payload).await;
@@ -197,6 +197,11 @@ async fn checked(state: &AppState, org_db: &str, user: &str, payload: &Value) ->
         .collect();
     let mut definition = parse_saved(plugin, model, &roles, &installed, Value::Object(body))
         .map_err(|problems| problems.join("; "))?;
+    let translator = crate::pages_api::translator_in(state, org_db).await.map_err(|error| error.to_string())?;
+    let missing = missing_templates(std::slice::from_ref(&definition), |key| translator.lookup(plugin, key, &[]).is_some());
+    if !missing.is_empty() {
+        return Err(missing.join("; "));
+    }
     definition.creator = Some(user.to_string());
     // Bound to the company they are working in; which one is not the payload's to say either.
     let spec = person.models.get(&definition.model).and_then(|grant| grant.schema.as_ref()).and_then(|schema| schema.scope.clone());
@@ -273,7 +278,7 @@ async fn preview(
                         Err(error) => json!({ "kind": "set", "refused": error.to_string() }),
                     }
                 }
-                Action::Notify { to, title, body, .. } => {
+                Action::Notify { to, text, via, .. } => {
                     let db = state.org(org_db).await.map_err(|error| error.to_string())?;
                     let mut actors = run::recipients(&db, &stored.plugin, to, &known)
                         .await
@@ -281,8 +286,29 @@ async fn preview(
                     if let Some(company) = company {
                         actors = company.members(state, org_db, &stored.plugin, actors).await;
                     }
-                    json!({ "kind": "notify", "would": {
-                        "to": actors, "title": render(title, &known), "body": render(body, &known) } })
+                    let channels: Vec<&str> = via
+                        .iter()
+                        .map(|channel| match channel {
+                            Channel::App => "app",
+                            Channel::Email => "email",
+                        })
+                        .collect();
+                    match run::words(state, org_db, &stored.plugin, text, &known).await {
+                        Err(ended) => json!({ "kind": "notify", "refused": ended.message() }),
+                        Ok((title, body)) => {
+                            let mut would = json!({ "to": actors, "via": channels, "title": title, "body": body });
+                            if via.contains(&Channel::Email) {
+                                let core = state.core().await.map_err(|error| error.to_string())?;
+                                // A count, not the addresses: a member may dry-run their own draft.
+                                let mut emails = 0;
+                                for actor in &actors {
+                                    emails += usize::from(crate::member_mail::email_for_user(&core, actor).await.is_some());
+                                }
+                                would["emails"] = json!(emails);
+                            }
+                            json!({ "kind": "notify", "would": would })
+                        }
+                    }
                 }
                 Action::Call { action, with } => {
                     let with: Map<String, Value> =

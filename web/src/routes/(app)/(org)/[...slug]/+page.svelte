@@ -17,6 +17,7 @@
 	setPageState(pageState);
 	$effect.pre(() => {
 		pageState.plugin = data.body?.plugin ?? '';
+		pageState.route = location.pathname;
 		const model = (data.body?.page as { model?: unknown } | undefined)?.model;
 		pageState.model = typeof model === 'string' ? model : '';
 		pageState.params = data.body?.params ?? {};
@@ -60,7 +61,7 @@
 	const rootAction = $derived(
 		!atRoot
 			? undefined
-			: authSession.isDeveloper
+			: authSession.isSuperUser
 				? { label: 'Open the desk', href: resolve('/desk/apps') }
 				: authSession.isUser
 					? { label: 'Open my apps', href: resolve('/apps') }

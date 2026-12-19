@@ -12,6 +12,7 @@
 	$effect.pre(() => {
 		state.plugin = String(tab.plugin ?? '');
 		state.params = params;
+		state.route = location.pathname;
 	});
 </script>
 

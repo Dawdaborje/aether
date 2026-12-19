@@ -22,7 +22,7 @@ use aether_core::access::{
 };
 use aether_core::access::recent_mfa::RecentFactor;
 use aether_core::app_dir::AppDir;
-use aether_core::application::settings_api::{require_active_user, require_session};
+use aether_core::application::settings_api::{require_active_user, require_org_developer, require_superuser};
 use aether_core::magic_link::{self, CreateMagicLink, PURPOSE_PASSWORD_RESET};
 use aether_core::member_mail;
 use aether_core::org_admin::{
@@ -221,7 +221,7 @@ struct PatchRoleBody {
 
 struct ActorSession {
     user_id: String,
-    is_developer: bool,
+    is_super_user: bool,
 }
 
 fn failure(status: StatusCode, message: impl AsRef<str>) -> Response {
@@ -270,11 +270,11 @@ fn map_org_error(error: OrganizationError) -> Response {
         ),
         OrganizationError::CannotManageAdminRole => (
             StatusCode::FORBIDDEN,
-            "Only an administrator or developer may grant or revoke the administrator role.".into(),
+            "Only the owner or an administrator may grant or revoke the administrator role.".into(),
         ),
-        OrganizationError::OwnerOrDeveloperRequired => (
+        OrganizationError::OwnerRequired => (
             StatusCode::FORBIDDEN,
-            "Only the organization owner or a developer may do that.".into(),
+            "Only the organization owner may do that.".into(),
         ),
         OrganizationError::CannotTargetOwner => (
             StatusCode::FORBIDDEN,
@@ -342,7 +342,7 @@ async fn bust_membership_warm(
     let _ = cache.warm_invalidate_roles(org_db, &user_id);
 }
 
-/// Any logged-in active user (not developer-only).
+/// Any logged-in active user (not only super users).
 async fn require_user(state: &Databases, headers: &HeaderMap) -> Result<ActorSession, Response> {
     let cookie = headers
         .get(axum::http::header::COOKIE)
@@ -368,7 +368,7 @@ async fn require_user(state: &Databases, headers: &HeaderMap) -> Result<ActorSes
                 session.user.id.table.as_str(),
                 session.user.id.key.to_sql()
             ),
-            is_developer: session.user.is_super_user,
+            is_super_user: session.user.is_super_user,
         }),
         Ok(Some(_)) => Err(failure(StatusCode::FORBIDDEN, "user inactive")),
         Ok(None) => Err(failure(StatusCode::UNAUTHORIZED, "invalid session")),
@@ -379,7 +379,7 @@ async fn require_user(state: &Databases, headers: &HeaderMap) -> Result<ActorSes
     }
 }
 
-/// The caller, if they hold `permission` in the organization (developers and the owner always do).
+/// The caller, if they hold `permission` in the organization (the owner always does).
 async fn require_can_manage(
     databases: &Databases,
     headers: &HeaderMap,
@@ -439,7 +439,7 @@ async fn actor_permissions(
 }
 
 async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     match list_profiles(state.databases()).await {
@@ -448,13 +448,18 @@ async fn list(State(state): State<AppState>, headers: HeaderMap) -> Response {
     }
 }
 
+/// The organization's own people who work with it (its developers, and whoever manages its members, roles or settings)
+/// read its profile, and super users any.
 async fn get_one(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(db): Path<String>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
-        return (status, response).into_response();
+    if require_org_developer(state.databases(), &headers, &db).await.is_err() {
+        let manages = [roles::permission::MEMBERS_MANAGE, roles::permission::ROLES_MANAGE, roles::permission::ORG_SETTINGS];
+        if let Err(response) = require_any_permission(state.databases(), &headers, &db, &manages).await {
+            return response;
+        }
     }
     match get_profile(state.databases(), &db).await {
         Ok(organization) => Json(json!({ "organization": organization })).into_response(),
@@ -468,7 +473,7 @@ async fn update_one(
     Path(db): Path<String>,
     Json(body): Json<UpdateBody>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     if let Some(name) = &body.name {
@@ -534,7 +539,7 @@ async fn upload_logo(
     Path(db): Path<String>,
     Json(body): Json<LogoBody>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     let app_dir = AppDir::new(&state.config.app_dir);
@@ -557,7 +562,7 @@ async fn clear_logo(
     headers: HeaderMap,
     Path(db): Path<String>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     let app_dir = AppDir::new(&state.config.app_dir);
@@ -595,7 +600,7 @@ struct PlatformUserBody {
     password: String,
 }
 
-/// Create a platform user that belongs to no organization yet (developers only; the user is
+/// Create a platform user that belongs to no organization yet (super users only; the user is
 /// added to organizations from the Organizations page or by invitation).
 async fn create_platform_user(
     State(state): State<AppState>,
@@ -606,10 +611,10 @@ async fn create_platform_user(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    if !actor.is_developer {
+    if !actor.is_super_user {
         return failure(
             StatusCode::FORBIDDEN,
-            "Only a developer can create platform users.",
+            "Only a super user can create platform users.",
         );
     }
     let username = body.username.trim();
@@ -652,7 +657,7 @@ async fn create_platform_user(
 }
 
 async fn platform_users(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     match list_platform_users(state.databases()).await {
@@ -669,19 +674,20 @@ struct ActivityQuery {
     offset: Option<u32>,
 }
 
-/// Who installed or upgraded which plugin here, and who loaded plugins into the catalog.
+/// Who installed or upgraded which plugin here; for a super user also who loaded plugins into the shared catalog.
 async fn plugin_activity_log(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(db): Path<String>,
     Query(query): Query<ActivityQuery>,
 ) -> Response {
-    if let Err(response) = require_can_manage(state.databases(), &headers, &db, roles::permission::MEMBERS_MANAGE).await {
-        return response;
+    if let Err(refusal) = require_org_developer(state.databases(), &headers, &db).await {
+        return refusal.into_response();
     }
     match crate::plugin_activity::list_for_org(
         state.databases(),
         &db,
+        require_superuser(&state, &headers).await.is_ok(),
         query.limit.unwrap_or(100),
         query.offset.unwrap_or(0),
     )
@@ -994,7 +1000,7 @@ async fn send_password_reset(
     .await
     {
         Ok(true) => {}
-        Ok(false) => return map_org_error(OrganizationError::OwnerOrDeveloperRequired),
+        Ok(false) => return map_org_error(OrganizationError::OwnerRequired),
         Err(error) => return map_org_error(error),
     }
     let core = match state.core().await {
@@ -1784,8 +1790,8 @@ async fn scoped_roles(
     }
 }
 
-/// Make a member a developer of this organization (schedules), or stop that. Only an
-/// unrestricted developer may: org owners and admins cannot hand out developer access.
+/// Make a member a developer of this organization (the developer tools, for this
+/// organization only), or stop that. Only a super user may: org owners and admins cannot hand out developer access.
 async fn set_developer(
     databases: &Databases,
     headers: &HeaderMap,
@@ -1797,10 +1803,10 @@ async fn set_developer(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    if !actor.is_developer {
+    if !actor.is_super_user {
         return failure(
             StatusCode::FORBIDDEN,
-            "Only an unrestricted developer may give or take developer access.",
+            "Only a super user may give or take developer access.",
         );
     }
     match set_org_developer(databases, db, user_id, on).await {
@@ -1873,7 +1879,7 @@ async fn ownership_transfers(
     headers: HeaderMap,
     Path(db): Path<String>,
 ) -> Response {
-    if let Err((status, response)) = require_session(&state, &headers).await {
+    if let Err((status, response)) = require_superuser(&state, &headers).await {
         return (status, response).into_response();
     }
     match list_ownership_transfers(state.databases(), &db).await {
@@ -1890,7 +1896,7 @@ async fn transfer(
     uri: Uri,
     Json(body): Json<TransferBody>,
 ) -> Response {
-    // A developer hands a named organization to one of its members from the desk, whatever
+    // A super user hands a named organization to one of its members from the desk, whatever
     // organization their own session is in.
     if let Some(organization) = body
         .organization
@@ -1898,7 +1904,7 @@ async fn transfer(
         .map(str::trim)
         .filter(|v| !v.is_empty())
         && let Ok(actor) = require_user(state.databases(), &headers).await
-        && actor.is_developer
+        && actor.is_super_user
     {
         let to = body.to.trim();
         if to.is_empty() {

@@ -14,12 +14,13 @@ import {
 	adminNav,
 	builtInNav,
 	deskNav,
+	developerNav,
 	pluginNavItems
 } from '../nav';
 import { groupAppMenus } from '../shell/groupAppMenus';
 import { navChildren } from './nav/navChildren.svelte';
 
-/** Which navigation a layout's blocks read: the theme's, the developer desk's, or the management links. */
+/** Which navigation a layout's blocks read: the theme's, the desk's, or the management links. */
 export type NavSource = 'theme' | 'desk' | 'system-administration' | 'manage';
 
 /**
@@ -39,10 +40,21 @@ export class ShellState {
 		uiPrefs.set('sidebar.collapsed', !this.sidebarCollapsed);
 	}
 
-	/** A developer on `/desk/*`: the theme's layout is kept, but it shows the desk's navigation. */
-	inDesk = $derived(
-		authSession.isDeveloper && (page.route.id?.startsWith('/(app)/(system)/desk') ?? false)
-	);
+	/**
+	 * A super user on `/desk/*`, or a developer on one of the pages of their organization: the theme's layout is
+	 * kept, but it shows the desk's navigation.
+	 */
+	inDesk = $derived.by(() => {
+		const id = page.route.id ?? '';
+		const desk = id.startsWith('/(app)/(system)/desk');
+		if (authSession.isSuperUser) return desk;
+		return (
+			authSession.isDeveloper &&
+			((desk && !id.startsWith('/(app)/(system)/desk/settings')) ||
+				id.startsWith('/(app)/(system)/schedules') ||
+				/\/organizations\/\[db\]\/(audit|schedules)$/.test(id))
+		);
+	});
 
 	/** `/system-administration/*`: the theme's layout is kept, but it shows the administration navigation. */
 	inAdministration = $derived(
@@ -116,23 +128,25 @@ export class ShellState {
 }
 
 function rawNavFor(source: NavSource): ThemeNav {
-	if (source === 'desk') return deskNav;
+	if (source === 'desk') return authSession.isSuperUser ? deskNav : developerNav(orgStore.current);
 	if (source === 'system-administration') {
 		return adminNav(
 			orgStore.isSingle ? orgStore.current : null,
 			{
+				superUser: authSession.isSuperUser,
 				developer: authSession.isDeveloper,
 				users: authSession.canManageUsers,
-				roles: authSession.canManageRoles
+				roles: authSession.canManageRoles,
+				signUp: orgStore.isSingle ? authSession.canManageOrg : authSession.isSuperUser
 			},
 			pluginNavItems(appsStore.navLinks)
 		);
 	}
 	const manage = builtInNav(
-		authSession.isDeveloper,
+		authSession.isSuperUser,
 		authSession.canManageUsers,
 		authSession.canManageOrg,
-		authSession.isOrgDeveloper,
+		authSession.isDeveloper,
 		authSession.canManageRoles,
 		orgStore.isSingle ? orgStore.current : null
 	);

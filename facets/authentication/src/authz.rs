@@ -63,12 +63,12 @@ pub fn require_superuser(session: &ValidSession) -> Result<(), (StatusCode, &'st
     if session.user.is_super_user {
         Ok(())
     } else {
-        Err((StatusCode::FORBIDDEN, "developer access required"))
+        Err((StatusCode::FORBIDDEN, "super user access required"))
     }
 }
 
-/// Platform permission check. Developers (superusers) always pass.
-/// Full RBAC graph resolution is deferred — non-developers are denied for now
+/// Platform permission check. Super users always pass.
+/// Full RBAC graph resolution is deferred — everyone else is denied for now
 /// unless we later load role→permission edges.
 pub async fn require_permission(
     _state: &AppState,

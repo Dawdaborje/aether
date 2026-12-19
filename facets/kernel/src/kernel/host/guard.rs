@@ -310,6 +310,22 @@ pub async fn decide(
     Ok(rules.decide(owner, op, held, &values)?)
 }
 
+/// Whether the caller may read some records of `grant`'s model, without working out the rules' variables: for lists
+/// of what a person can use, where asking every plugin for its variables would compile them all.
+pub async fn reads_some(ctx: &PluginHostContext, grant: &ModelGrant) -> Result<bool, HostError> {
+    let op = Operation::Read;
+    let Some(rules) = &grant.rules else {
+        return Ok(true);
+    };
+    if !rules.limits(op) || exempt(ctx).await? {
+        return Ok(true);
+    }
+    let owner = grant.rule_owner(&ctx.plugin_name);
+    let held = held_for(ctx, grant).await?;
+    let rules = effective_rules(ctx, rules, owner, op).await?;
+    Ok(rules.reaches(owner, op, &held) && (!grant.schema.as_ref().is_some_and(|schema| schema.owned) || ctx.audit.actor.person().is_some()))
+}
+
 /// A condition to add to a statement, or nothing when the caller may not touch any record.
 pub struct Scope {
     /// Empty when every record is allowed.
@@ -424,6 +440,60 @@ pub async fn workflow_scope(
     }
 }
 
+/// The actor an approval request makes its move as: the only one let into the `to` of a transition with `approval`.
+pub const APPROVAL_ACTOR: &str = "approval";
+
+fn is_approval(ctx: &PluginHostContext) -> bool {
+    matches!(&ctx.audit.actor, crate::access::audit::Actor::System(id) if id == APPROVAL_ACTOR)
+}
+
+/// The states only an approval request moves records into.
+pub fn approval_targets(grant: &ModelGrant) -> Vec<String> {
+    grant
+        .rules
+        .iter()
+        .flat_map(|rules| rules.workflow.iter())
+        .flat_map(|workflow| &workflow.transitions)
+        .filter(|t| t.approval.is_some())
+        .map(|t| t.to.clone())
+        .collect()
+}
+
+/// For a move into the `to` of a transition with `approval`, whoever the caller is (administrators and the
+/// kernel's other jobs included): what the record must match. For the approval request, the transition's
+/// `from` states and `when`; for anyone else, being there already (writing the same state again). `None` when
+/// `to` is an ordinary state.
+pub fn approval_scope(grant: &ModelGrant, ctx: &PluginHostContext, to: &str, prefix: &str) -> Result<Option<Scope>, HostError> {
+    let Some(rules) = &grant.rules else {
+        return Ok(None);
+    };
+    let (Some(workflow), Some((transition, _))) = (&rules.workflow, rules.approval_into(to)) else {
+        return Ok(None);
+    };
+    use crate::data_model::Filter;
+    use crate::data_model::query::Op;
+    let filter = if is_approval(ctx) {
+        let from = Filter::Cmp {
+            field: workflow.field.clone(),
+            op: Op::In,
+            value: JsonValue::Array(transition.from.iter().cloned().map(JsonValue::String).collect()),
+        };
+        // The request has no person to answer a variable for: a comparison with one matches nothing.
+        let when = match &transition.when {
+            Some(when) => crate::data_model::rules::bind(Filter::parse(when)?, &HashMap::new()),
+            None => Filter::always(),
+        };
+        from.and(when)
+    } else {
+        Filter::Cmp { field: workflow.field.clone(), op: Op::Eq, value: JsonValue::String(to.to_string()) }
+    };
+    let Compiled { sql, binds } = match &grant.schema {
+        Some(schema) => compile_filter(&filter, schema.as_ref(), prefix)?,
+        None => compile_filter(&filter, &Unchecked, prefix)?,
+    };
+    Ok(Some(Scope { sql, binds }))
+}
+
 /// The workflow field of the model and the states a new record may start in, when the caller is
 /// held to the workflow. `None` when they are not.
 pub async fn workflow_initial(
@@ -485,7 +555,8 @@ pub async fn workflow_moves(
         };
     let mut out = Vec::new();
     if exempt(ctx).await? {
-        for (index, transition) in workflow.transitions.iter().enumerate() {
+        // A move that needs approval is never a button: only the request makes it.
+        for (index, transition) in workflow.transitions.iter().enumerate().filter(|(_, t)| t.approval.is_none()) {
             let from = crate::data_model::Filter::Cmp {
                 field: workflow.field.clone(),
                 op: crate::data_model::query::Op::In,
@@ -519,6 +590,7 @@ pub async fn workflow_moves(
     for (index, (transition, filter)) in rules
         .available_moves(&ctx.plugin_name, held, &values)?
         .into_iter()
+        .filter(|(transition, _)| transition.approval.is_none())
         .enumerate()
     {
         let Compiled { sql, binds } = compile(&filter, &format!("{prefix}{index}x"))?;

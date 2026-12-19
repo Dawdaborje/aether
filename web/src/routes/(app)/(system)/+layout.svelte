@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { authSession } from '$lib/auth/session.svelte';
+	import { orgStore } from '$lib/org/orgStore.svelte';
 
 	let { children } = $props();
 
@@ -11,11 +12,12 @@
 	// `/apps` is the home launcher for every logged-in member.
 	// `/profile` is self-service account settings for every signed-in user.
 	// `/users` and `/roles` are for org owner / org_admin / user_manager.
-	// `/schedules` is for developers of the current org.
 	// `/desk/settings` is for org owner / org_admin.
-	// Being a developer opens none of those: they go by the roles held, like anyone's.
-	// The rest of `/desk` (Apps, Organizations, Schedules, Mantle, Health, Bridges, Studio) is for
-	// developers only; `/system-administration/users` is for nobody.
+	// Being a super user opens none of those: they go by the roles held, like anyone's.
+	// A developer gets the pages of their own organization: `/schedules`, its audit log and schedules, Mantle,
+	// plugin activity, the API explorer and the schema.
+	// The rest of `/desk` and `/system-administration` is for super users only;
+	// `/system-administration/users` is for nobody.
 	// Legacy desk URLs (`/organizations`, …) stay reachable so they can 308 to `/desk/…`.
 	const onApps = $derived(routeId.startsWith('/(app)/(system)/apps'));
 	// `/manuals` is the end-user help, for every signed-in member; the server decides what each one sees.
@@ -51,7 +53,20 @@
 	const onOrgMembers = $derived(under('/(app)/(system)/system-administration/organizations/[db]/members'));
 	const onOrgRoles = $derived(under('/(app)/(system)/system-administration/organizations/[db]/roles'));
 	const onOrgSchedules = $derived(under('/(app)/(system)/system-administration/organizations/[db]/schedules'));
-	const onOrgManagement = $derived(onOrgMembers || onOrgRoles || onOrgSchedules);
+	const onOrgAudit = $derived(under('/(app)/(system)/system-administration/organizations/[db]/audit'));
+	// Who decides about sign-up: the one organization's administrators, or super users where there are many.
+	const onSignUp = $derived(routeId === '/(app)/(system)/system-administration/sign-up');
+	const onOrgManagement = $derived(onOrgMembers || onOrgRoles);
+	const onDeveloperPage = $derived(
+		onSchedules ||
+			onOrgSchedules ||
+			onOrgAudit ||
+			routeId === '/(app)/(system)/desk/studio' ||
+			under('/(app)/(system)/desk/studio/api') ||
+			under('/(app)/(system)/desk/studio/schema') ||
+			under('/(app)/(system)/desk/mantle') ||
+			under('/(app)/(system)/desk/plugin-activity')
+	);
 	const onLegacyDesk = $derived(
 		[
 			'/(app)/(system)/organizations',
@@ -67,14 +82,15 @@
 			onProfile ||
 			(onUsers && authSession.canManageUsers) ||
 			(onRoles && authSession.canManageRoles) ||
-			(onSchedules && authSession.isOrgDeveloper) ||
-			(onDeskSettings && (authSession.canManageOrg || authSession.isDeveloper)) ||
+			(onDeveloperPage && authSession.isDeveloper) ||
+			(onDeskSettings && (authSession.canManageOrg || authSession.isSuperUser)) ||
+			(onSignUp && (orgStore.isSingle ? authSession.canManageOrg : authSession.isSuperUser)) ||
 			(onOrgMembers && authSession.canManageUsers) ||
 			(onOrgRoles && authSession.canManageRoles) ||
-			(onOrgSchedules && authSession.isDeveloper && authSession.isOrgDeveloper) ||
-			(authSession.isDeveloper &&
+			(authSession.isSuperUser &&
 				!onDeskSettings &&
 				!onClosedDesk &&
+				!onSignUp &&
 				!onOrgManagement &&
 				(onDesk || onAdministration || onLegacyDesk))
 	);

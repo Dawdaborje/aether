@@ -3,14 +3,14 @@
 import { themeStore } from '$lib/theme/themeStore.svelte';
 
 /** The slice of the user object that decides where they land. */
-export type LandingUser = { is_developer: boolean };
+export type LandingUser = { is_super_user: boolean };
 
 /**
- * A developer (superuser) lands on the desk's Apps page; everyone else on the app
+ * A super user lands on the desk's Apps page; everyone else on the app
  * launcher (empty until plugins are installed for their organization).
  */
 export function landingPath(user: LandingUser | null | undefined): '/desk/apps' | '/apps' {
-	return user?.is_developer ? '/desk/apps' : '/apps';
+	return user?.is_super_user ? '/desk/apps' : '/apps';
 }
 
 /**
@@ -31,7 +31,7 @@ export async function gotoLanding(
 	user: LandingUser | null | undefined,
 	options: NavigateOptions = {}
 ): Promise<void> {
-	if (user?.is_developer) {
+	if (user?.is_super_user) {
 		await goto(resolve('/desk/apps'), options);
 		return;
 	}

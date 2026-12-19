@@ -40,7 +40,7 @@ pub struct MigrateResult {
 /// Apply pending migrations: the core database, then, when `organizations` is set, every
 /// organization database listed in `org_databases` (they are otherwise migrated only when the
 /// organization is created). Use `--init` for a first-time bootstrap (migrations + seeds +
-/// developer account).
+/// super user).
 ///
 /// One organization failing does not stop the others; the first failure is returned at the end.
 pub async fn migrate_system(
@@ -145,7 +145,7 @@ pub fn print_migrate_summary(result: &MigrateResult) {
     println!();
 }
 
-/// Bootstrap the platform core DB: apply migrations, seed settings, ensure the developer account
+/// Bootstrap the platform core DB: apply migrations, seed settings, ensure the super user
 /// (stored as a superuser: the kernel skips RBAC checks for it).
 pub async fn initialize_system(
     db: &Surreal<Client>,
@@ -187,7 +187,7 @@ pub async fn initialize_system(
             println!(
                 "{}",
                 format!(
-                    "  developer: already exists ({})",
+                    "  super user: already exists ({})",
                     existing
                         .username
                         .or(existing.email)
@@ -204,7 +204,7 @@ pub async fn initialize_system(
                 .map(str::to_owned)
                 .unwrap_or_else(|| generate_password(20));
             let creds = create_superuser(db, username, email, &password).await?;
-            println!("{}", "  developer: created".green());
+            println!("{}", "  super user: created".green());
             (Some(creds), false)
         }
     };
@@ -246,7 +246,7 @@ pub fn print_bootstrap_summary(result: &BootstrapResult) {
 
     if let Some(creds) = &result.superuser {
         println!();
-        println!("{}", "  Developer credentials (save these):".green().bold());
+        println!("{}", "  Super user credentials (save these):".green().bold());
         println!(
             "  {}  {}",
             "Username:".green(),
@@ -266,7 +266,7 @@ pub fn print_bootstrap_summary(result: &BootstrapResult) {
     } else if result.superuser_already_existed {
         println!(
             "  {}  {}",
-            "Developer:".green().bold(),
+            "Super user:".green().bold(),
             "already present — password not changed".dimmed()
         );
     }

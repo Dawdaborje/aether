@@ -1,4 +1,4 @@
-//! The plugin catalog for developers: what can be installed, and installing it.
+//! The plugin catalog for super users: what can be installed, and installing it.
 //!
 //! `GET /api/ui/catalog` lists every plugin version loaded into the core database
 //! (`aether --load-plugins`) with the organizations that have it. `POST
@@ -7,7 +7,8 @@
 //! /api/ui/catalog/seed` runs each plugin's `on_install` / `on_upgrade` seed commands in
 //! chosen organizations (idempotent master data). `POST /api/ui/catalog/reload` re-reads
 //! `plugin_paths` from the config file and loads into the catalog; `POST
-//! /api/ui/catalog/upload` unpacks a zip and loads it. All are developer-only.
+//! /api/ui/catalog/upload` unpacks a zip and loads it. All are for super users, except
+//! what one organization has installed and the functions of it, which its developers may read.
 //! Reload/upload do not upgrade organizations.
 
 use std::path::PathBuf;
@@ -28,7 +29,7 @@ use surrealdb::types::SurrealValue;
 use crate::plugin_activity::{self, Actor, Entry};
 use crate::plugin_assets;
 use aether_core::app_dir::AppDir;
-use aether_core::application::settings_api::require_session;
+use aether_core::application::settings_api::{DeveloperOf, require_developer, require_org_developer, require_superuser};
 use aether_core::config_manager::services::peek_plugin_paths;
 use aether_core::plugin_manager::catalog::{PluginSpec, install_plugins, upgrade_plugins};
 use aether_core::plugin_manager::load::{self, MAX_ZIP_BYTES};
@@ -175,7 +176,7 @@ fn database_error(context: &str, error: impl std::fmt::Display) -> Response {
 }
 
 async fn list_catalog(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     match build_catalog(&state).await {
@@ -361,13 +362,13 @@ struct DetailsRow {
 
 /// `GET /api/ui/catalog/{name}/{version}/details`: what a catalogued version asks for and
 /// offers, read from its stored `plugin.toml` and its loaded pages, models and components, so
-/// an administrator can see what installing it grants before they do (developers only).
+/// an administrator can see what installing it grants before they do (super users only).
 async fn plugin_details(
     State(state): State<AppState>,
     headers: HeaderMap,
     axum::extract::Path((name, version)): axum::extract::Path<(String, String)>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let core = match state.core().await {
@@ -500,8 +501,22 @@ async fn plugin_functions(
     headers: HeaderMap,
     axum::extract::Path((name, version)): axum::extract::Path<(String, String)>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
-        return (status, body).into_response();
+    match require_developer(state.databases(), &headers).await {
+        Ok(DeveloperOf::Every) => {}
+        // Only what one of their organizations has: the rest of the catalog is not theirs to look into.
+        Ok(DeveloperOf::Only(organizations)) => {
+            let mut has_it = false;
+            for organization in &organizations {
+                match aether_core::plugin_manager::uninstall::installed_states(state.databases(), organization).await {
+                    Ok(rows) => has_it |= rows.iter().any(|row| row.plugin == name && row.version == version),
+                    Err(error) => return removal_failure("functions", error),
+                }
+            }
+            if !has_it {
+                return failure(StatusCode::FORBIDDEN, "your organization does not have that plugin version");
+            }
+        }
+        Err(refusal) => return refusal.into_response(),
     }
     let core = match state.core().await {
         Ok(core) => core,
@@ -658,7 +673,7 @@ async fn install(
 }
 
 async fn install_in_orgs(state: AppState, headers: HeaderMap, body: InstallBody) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     if body.plugins.is_empty() || body.organizations.is_empty() {
@@ -1015,7 +1030,7 @@ async fn uninstall(
 ) -> Response {
     use aether_core::plugin_manager::uninstall::{self as removal, UninstallError, UninstallMode};
 
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let names: Vec<String> = body
@@ -1190,7 +1205,7 @@ async fn uninstall_preview(
 ) -> Response {
     use aether_core::plugin_manager::uninstall as removal;
 
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let names: Vec<String> = body
@@ -1239,8 +1254,8 @@ async fn organization_plugins(
 ) -> Response {
     use aether_core::plugin_manager::uninstall as removal;
 
-    if let Err((status, body)) = require_session(&state, &headers).await {
-        return (status, body).into_response();
+    if let Err(refusal) = require_org_developer(state.databases(), &headers, &db).await {
+        return refusal.into_response();
     }
     let past_failures = match state.core().await {
         Ok(core) => crate::plugin_activity::unresolved_failures(&core).await,
@@ -1288,7 +1303,7 @@ async fn set_enabled(
 ) -> Response {
     use aether_core::plugin_manager::uninstall as removal;
 
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let actor = Actor::from_headers(state.databases(), &headers).await;
@@ -1344,7 +1359,7 @@ async fn purge_orphans(
 ) -> Response {
     use aether_core::plugin_manager::uninstall::{self as removal, UninstallError};
 
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let actor = Actor::from_headers(state.databases(), &headers).await;
@@ -1423,7 +1438,7 @@ async fn seed(
     headers: HeaderMap,
     Json(body): Json<SeedBody>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     if body.plugins.is_empty() || body.organizations.is_empty() {
@@ -1510,7 +1525,7 @@ async fn seed(
 /// `[plugin_runtime]`. Many evictions with the same plugins loading again and again mean
 /// the memory budget is too small.
 async fn runtime_stats(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     Json(json!({ "runtime": state.plugin_runtime.stats().await })).into_response()
@@ -1874,7 +1889,7 @@ async fn reload(
     headers: HeaderMap,
     Json(body): Json<ReloadBody>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let actor = Actor::from_headers(state.databases(), &headers).await;
@@ -1909,7 +1924,7 @@ async fn upload(
     headers: HeaderMap,
     Json(body): Json<UploadBody>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let actor = Actor::from_headers(state.databases(), &headers).await;

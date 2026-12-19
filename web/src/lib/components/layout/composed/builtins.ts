@@ -33,11 +33,11 @@ export const defaultLayout: LayoutDef = {
 	}
 };
 
-/** The developer desk: the default layout reading the desk's navigation. */
+/** The desk: the default layout reading the desk's navigation. */
 export const deskLayout: LayoutDef = {
 	...defaultLayout,
 	name: 'desk',
-	label: 'Developer desk',
+	label: 'Desk',
 	regions: {
 		topbar: topbarBlocks,
 		sidebar: { width: '14rem', blocks: [{ type: 'app-menu', props: { source: 'desk' } }] }

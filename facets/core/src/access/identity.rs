@@ -34,7 +34,7 @@ pub enum IdentityError {
     #[error("organization selection required")]
     OrgSelectionRequired,
 
-    /// The organization exists but a developer has disabled it.
+    /// The organization exists but a super user has disabled it.
     #[error("organization disabled")]
     OrgDisabled,
 
@@ -264,14 +264,17 @@ async fn identify_inner(
 
     let mut actor = Actor::Anonymous;
     let mut foreign_user = false;
+    let mut visiting = false;
     let session = match session {
         Some(session) => {
             let user_id = record_id_string(&session.user.id);
-            if session.user.is_super_user || is_member(state, &user_id, &org_db).await? {
+            let member = is_member(state, &user_id, &org_db).await?;
+            if session.user.is_super_user || member {
                 if session.mfa_at_unix.is_none() {
                     refuse_without_factor(state, &core, &org_db, &user_id).await?;
                 }
                 actor = Actor::User(user_id);
+                visiting = !member;
                 Some(session)
             } else {
                 foreign_user = true;
@@ -320,15 +323,20 @@ async fn identify_inner(
         }
     }
 
+    let audit = AuditContext {
+        actor: actor.clone(),
+        request_id: request_id.clone(),
+        ip: audit_ip,
+        user_agent,
+    };
+    if visiting && let Some(token) = jar.get(SESSION_COOKIE) {
+        write_visit(state, &org_db, &visitor::hash_token(token.value()), &audit).await?;
+    }
+
     Ok(Identity {
         org_db,
         session,
-        audit: AuditContext {
-            actor: actor.clone(),
-            request_id: request_id.clone(),
-            ip: audit_ip,
-            user_agent,
-        },
+        audit,
         actor,
         foreign_user,
         client_ip: ip,
@@ -378,7 +386,8 @@ pub async fn identify_api(
         return Err(IdentityError::InvalidToken);
     };
     let org_ok = existing_org(state, std::slice::from_ref(&row.org_db)).await?.is_some();
-    if !org_ok || !(row.user_is_super || is_member(state, &row.user, &row.org_db).await?) {
+    let member = is_member(state, &row.user, &row.org_db).await?;
+    if !org_ok || !(row.user_is_super || member) {
         throttle(&state.limits.request_limiter, ip)?;
         return Err(IdentityError::InvalidToken);
     }
@@ -425,15 +434,19 @@ pub async fn identify_api(
         .map(str::to_string)
         .unwrap_or_else(new_request_id);
     let actor = Actor::User(row.user.clone());
+    let audit = AuditContext {
+        actor: actor.clone(),
+        request_id,
+        ip: audit_ip,
+        user_agent: Some(clip_user_agent(&format!("token:{}; {agent}", row.id))),
+    };
+    if !member {
+        write_visit(state, &row.org_db, &row.id, &audit).await?;
+    }
     Ok(Identity {
         org_db: row.org_db.clone(),
         session: None,
-        audit: AuditContext {
-            actor: actor.clone(),
-            request_id,
-            ip: audit_ip,
-            user_agent: Some(clip_user_agent(&format!("token:{}; {agent}", row.id))),
-        },
+        audit,
         actor,
         foreign_user: false,
         client_ip: ip,
@@ -467,7 +480,11 @@ pub async fn identify_nexus(
         .check()?;
     let owner: Vec<serde_json::Value> = response.take(0)?;
     let is_super = owner.first().and_then(|o| o.get("is_super_user")).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    if existing_org(state, std::slice::from_ref(&org_db.to_string())).await?.is_none() || !(is_super || is_member(state, user, org_db).await?) {
+    if existing_org(state, std::slice::from_ref(&org_db.to_string())).await?.is_none() {
+        return Err(IdentityError::InvalidToken);
+    }
+    let member = is_member(state, user, org_db).await?;
+    if !(is_super || member) {
         return Err(IdentityError::InvalidToken);
     }
     let trusted = state.config.server.as_ref().map(|server| server.trusted_proxies.as_slice()).unwrap_or_default();
@@ -479,15 +496,19 @@ pub async fn identify_nexus(
         .map(str::to_string)
         .unwrap_or_else(new_request_id);
     let actor = Actor::User(user.to_string());
+    let audit = AuditContext {
+        actor: actor.clone(),
+        request_id,
+        ip: state.limits.ip_policy.apply(ip),
+        user_agent: Some(clip_user_agent(&format!("nexus:{device}; {agent}"))),
+    };
+    if !member {
+        write_visit(state, org_db, device, &audit).await?;
+    }
     Ok(Identity {
         org_db: org_db.to_string(),
         session: None,
-        audit: AuditContext {
-            actor: actor.clone(),
-            request_id,
-            ip: state.limits.ip_policy.apply(ip),
-            user_agent: Some(clip_user_agent(&format!("nexus:{device}; {agent}"))),
-        },
+        audit,
         actor,
         foreign_user: false,
         client_ip: ip,
@@ -495,6 +516,34 @@ pub async fn identify_nexus(
         rule_cache: RuleCache::default(),
         token: None,
     })
+}
+
+/// How long one entry in the audit log stands for a super user's visit; after that it is written again.
+const VISIT_LASTS: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
+
+fn visit_key(with: &str) -> String {
+    format!("super_user_visit:{with}")
+}
+
+/// A super user is inside an organization that is not theirs: say so in its audit log, once for each session, token or
+/// device (`with`). An entry that cannot be written refuses the request, so nobody looks around unseen.
+async fn write_visit(state: &AppState, org_db: &str, with: &str, audit: &AuditContext) -> Result<(), IdentityError> {
+    let key = visit_key(with);
+    if matches!(state.cache.kernel_org_get(org_db, &key), Ok(Some(_))) {
+        return Ok(());
+    }
+    // Marked first: the first page of a visit makes many requests at once.
+    let _ = state.cache.kernel_org_set(org_db, &key, vec![1], Some(VISIT_LASTS));
+    let written = async {
+        let org = state.org(org_db).await?;
+        super::audit::record_plugin_call(&org, audit, "kernel", "super_user:enter", 200).await?;
+        Ok(())
+    }
+    .await;
+    if written.is_err() {
+        let _ = state.cache.kernel_org_invalidate(org_db, &key);
+    }
+    written
 }
 
 /// How long a visitor lookup, and the "seen" write that follows it, are reused.
@@ -641,7 +690,7 @@ async fn existing_org(
     Ok(pick(&names))
 }
 
-/// Whether any of `names` is an organization a developer has disabled. Only asked on the way to
+/// Whether any of `names` is an organization a super user has disabled. Only asked on the way to
 /// refusing a request, so it reads core directly.
 async fn is_disabled(state: &AppState, names: &[String]) -> Result<bool, surrealdb::Error> {
     if names.is_empty() {

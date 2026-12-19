@@ -18,6 +18,7 @@
 	} from '$lib/records/imports';
 	import RecordActions from './RecordActions.svelte';
 	import { recordTitles } from '$lib/records/titles';
+	import { listRecords } from '$lib/records/list';
 	import ListViewCell from './ListViewCell.svelte';
 	import ListViewSortHeader from './ListViewSortHeader.svelte';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
@@ -39,6 +40,7 @@
 	import ListCards from './ListCards.svelte';
 	import LayoutSwitcher from './LayoutSwitcher.svelte';
 	import {
+		cardFromColumns,
 		chooseLayout,
 		layoutPrefKey,
 		needsCard,
@@ -144,10 +146,18 @@
 		const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
 		return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 500) : 0;
 	});
+	/** A list with a `model` and no `source`: the server reads the records itself. */
+	const modelList = $derived(
+		!source && Boolean(modelName) && (text(node.viewType) ?? 'list') === 'list'
+	);
 	/** Server paging / faceted search: the source gets `filter` / `q` / paging. */
-	const serverMode = $derived(xmlPageSize > 0 || filterNodes.length > 0 || Boolean(searchNode));
+	const serverMode = $derived(
+		modelList || xmlPageSize > 0 || filterNodes.length > 0 || Boolean(searchNode)
+	);
 	/** No paging and no facets: the source returns every row and knows nothing of `q`, so the browser filters them. */
-	const clientSearch = $derived(serverMode && xmlPageSize === 0 && filterNodes.length === 0);
+	const clientSearch = $derived(
+		serverMode && !modelList && xmlPageSize === 0 && filterNodes.length === 0
+	);
 	const defaultOrder = $derived(text(node.default_order) ?? text(node.defaultOrder) ?? '');
 	/** `default_group_by="stage"` (comma list): the grouping the list opens with. */
 	const defaultGroupBy = $derived(
@@ -235,6 +245,8 @@
 		]);
 		return declared
 			.filter((column) => {
+				// The server searches text only; a model's list knows which columns are.
+				if (modelList) return ['string', 'text'].includes(String(column.modelType));
 				const kind = String(column.fieldType ?? column.field_type ?? '')
 					.trim()
 					.toLowerCase();
@@ -378,7 +390,7 @@
 
 	async function load() {
 		const current = ++latest;
-		if (!source || !page) {
+		if (!page || (!source && !modelList)) {
 			rows = [];
 			total = undefined;
 			loading = false;
@@ -414,13 +426,22 @@
 				if (value) payload[chip.field] = value;
 			}
 		}
-		const rowsKey = `${page.plugin}|${source}|${JSON.stringify(page.params)}`;
+		const rowsKey = `${page.plugin}|${source ?? modelName}|${JSON.stringify(page.params)}`;
 		if (rowsKey !== rowsFor) {
 			rowsFor = rowsKey;
 			rows = null;
 			failure = null;
 		}
-		const result = await page.call(source, payload);
+		const result = source
+			? await page.call(source, payload)
+			: await listRecords({
+					...payload,
+					// Nothing to search in: a `q` without fields is refused.
+					q: searchFields.length > 0 ? payload.q : undefined,
+					route: page.route,
+					plugin: page.plugin,
+					model: modelName
+				});
 		if (current !== latest) return;
 		loading = false;
 		if (result.ok) {
@@ -726,12 +747,20 @@
 
 	// Layouts: the model (or the page's `layout="…"` / `layouts="…"`) says how the list opens and what
 	// can be switched to; a person's own choice for the model wins.
+	// The model's card, else one made from the columns.
 	const card = $derived.by((): CardSpec | null => {
 		const raw = node.modelCard;
-		return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as CardSpec) : null;
+		if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as CardSpec;
+		return declared.length > 0 ? cardFromColumns(columns, text(node.modelTitleField) ?? undefined) : null;
 	});
 	const offered = $derived(
-		offeredLayouts({ page: node.layouts, model: node.modelLayouts, hasCard: card !== null })
+		offeredLayouts({
+			page: node.layouts,
+			model: node.modelLayouts,
+			hasCard: card !== null,
+			hasBadge: Boolean(card?.badge),
+			hasDate: Boolean(card?.date)
+		})
 	);
 	let localLayout = $state<Layout | null>(null);
 	const layout = $derived(
@@ -979,7 +1008,7 @@
 			</div>
 		{:else}
 			<DataTableSelected count={selectedCount} onClear={() => (rowSelection = {})} />
-			{#if cards && card && (layout === 'grid' || layout === 'gallery')}
+			{#if cards && card && layout !== 'table' && layout !== 'rows'}
 				<ListCards
 					rows={ordered}
 					{columns}
@@ -1000,7 +1029,9 @@
 				/>
 			{:else}
 				<div
-					class={layout === 'rows' ? 'text-xs [&_td]:py-1 [&_th]:py-1' : undefined}
+					class={layout === 'rows'
+						? 'text-xs [&_td]:h-8 [&_td]:py-1 [&_th]:h-8 [&_th]:py-1'
+						: undefined}
 					data-layout={layout}
 				>
 					<DataTable

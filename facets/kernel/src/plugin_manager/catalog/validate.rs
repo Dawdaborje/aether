@@ -138,6 +138,12 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
         plugin: manifest.plugin.name.clone(),
         problems: problems.join("; "),
     })?;
+    let declared_roles: Vec<String> = manifest.roles.iter().map(|role| role.name.clone()).collect();
+    let role_problems: Vec<String> =
+        rules.iter().flat_map(|set| set.role_problems(&manifest.plugin.name, &declared_roles)).collect();
+    if !role_problems.is_empty() {
+        return Err(CatalogError::Rules { plugin: manifest.plugin.name.clone(), problems: role_problems.join("; ") });
+    }
 
     // Without the catalog the actions of the dependencies are not known.
     let automations = read_automations(
@@ -157,12 +163,13 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
     if let Some(icon) = manifest.plugin.icon_path.as_deref().filter(|path| !path.is_empty()) {
         resolve_package_file(&package_dir, icon).await?;
     }
-    if let Some(found) = super::super::i18n::read_catalogs(&package_dir, &manifest)
+    let text_catalogs = super::super::i18n::read_catalogs(&package_dir, &manifest)
         .await
-        .map_err(CatalogError::I18n)?
-    {
+        .map_err(CatalogError::I18n)?;
+    if let Some(found) = &text_catalogs {
         super::super::i18n::check_overrides(&manifest, &found.catalogs).map_err(CatalogError::I18n)?;
     }
+    super::package::check_templates(&manifest, &automations, text_catalogs.as_ref().map(|found| &found.catalogs))?;
 
     check_one_code_file(&manifest, &manifest_path)?;
     let docs = super::super::docs::read(&package_dir, &manifest).map_err(|problems| CatalogError::Docs {

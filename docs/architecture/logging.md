@@ -30,6 +30,7 @@ That writes `<app_dir>/logs/aether.log` (directory created on start). CLI overri
 | `--log-file PATH` | Append to this file (creates parents) |
 | `--log-dir PATH` | Use `PATH/aether.log` (or `[logging].filename`) |
 | `--no-log-file` | Stderr only, even if `[logging] file = true` |
+| `--no-db-log` | Keep only the database's errors (`[logging] database = false` does the same; default on) |
 | `--no-log-stdout` | File only (no stderr) when a file is used |
 
 There is no built-in rotation: use `logrotate`, your process manager, or an

@@ -109,6 +109,69 @@ pub fn joined_bodies(org_name: &str, login_url: &str) -> (String, String, String
     (subject, plain, html)
 }
 
+/// The code that proves the address is theirs.
+pub fn code_bodies(code: &str) -> (String, String, String) {
+    (
+        format!("{code} is your code"),
+        format!("Your code is {code}\n\nIt works for 15 minutes. If you did not try to create an account, ignore this message.\n"),
+        format!(
+            "<p>Your code is</p><p style=\"font-size:28px;letter-spacing:4px;\"><strong>{code}</strong></p>\
+             <p style=\"font-size:13px;color:#555555;\">It works for 15 minutes. If you did not try to create an account, ignore this message.</p>"
+        ),
+    )
+}
+
+/// Someone tried to create an account with an address that has one: only the address's owner is told.
+pub fn has_account_bodies(login_url: &str) -> (String, String, String) {
+    (
+        "You already have an account".into(),
+        format!(
+            "Someone tried to create an account with this email address, but you already have one.\n\nSign in: {login_url}\n\n\
+             If it was not you, you need not do anything.\n"
+        ),
+        format!(
+            "<p>Someone tried to create an account with this email address, but you already have one.</p>\
+             <p><a href=\"{url}\" class=\"button\">Sign in</a></p>\
+             <p style=\"font-size:13px;color:#555555;\">If it was not you, you need not do anything.</p>",
+            url = html_escape(login_url),
+        ),
+    )
+}
+
+/// An administrator accepted or declined a request for an account.
+pub fn decided_bodies(accepted: bool, login_url: &str) -> (String, String, String) {
+    if !accepted {
+        let text = "Your request for an account was declined.";
+        return (text.trim_end_matches('.').into(), format!("{text}\n"), format!("<p>{text}</p>"));
+    }
+    (
+        "Your account is ready".into(),
+        format!("Your request was accepted. You can sign in now:\n{login_url}\n"),
+        format!(
+            "<p>Your request was accepted. You can sign in now.</p><p><a href=\"{}\" class=\"button\">Sign in</a></p>",
+            html_escape(login_url)
+        ),
+    )
+}
+
+/// An invitation that works for someone with an account and for someone without.
+pub fn join_bodies(org_name: &str, url: &str, code: &str) -> (String, String, String) {
+    (
+        format!("{org_name} invited you"),
+        format!(
+            "{org_name} invited you to join.\n\nOpen this link:\n{url}\n\nOr type this code in the app: {code}\n\n\
+             It works once, for 7 days. If you did not expect this, ignore the message.\n"
+        ),
+        format!(
+            "<p><strong>{org}</strong> invited you to join.</p><p><a href=\"{url}\" class=\"button\">Join</a></p>\
+             <p>Or type this code in the app: <strong>{code}</strong></p>\
+             <p style=\"font-size:13px;color:#555555;\">It works once, for 7 days. If you did not expect this, ignore the message.</p>",
+            org = html_escape(org_name),
+            url = html_escape(url),
+        ),
+    )
+}
+
 fn html_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")

@@ -36,7 +36,7 @@
 	const generate = createMutation(() => ({ mutationFn: generateDemo }));
 
 	onMount(() => {
-		if (!authSession.isDeveloper) {
+		if (!authSession.isSuperUser) {
 			void goto(resolve(landingPath(authSession.me?.user)));
 			return;
 		}
@@ -136,7 +136,7 @@
 	}
 </script>
 
-{#if authSession.isDeveloper}
+{#if authSession.isSuperUser}
 	<ControlPanel
 		crumbs={[{ label: 'Developer tools', href: '/desk/studio' }, { label: 'Demo data' }]}
 	/>

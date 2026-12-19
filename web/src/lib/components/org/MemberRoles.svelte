@@ -14,7 +14,8 @@
 		canManageAdmin = false,
 		working = false,
 		onGrant,
-		onRevoke
+		onRevoke,
+		onGrantAll
 	}: {
 		/** Every role of the organization. */
 		catalog?: OrgRole[];
@@ -26,6 +27,8 @@
 		working?: boolean;
 		onGrant: (name: string) => void | Promise<void>;
 		onRevoke: (name: string) => void | Promise<void>;
+		/** Given, each workspace has a **Give all** button that grants its roles the member does not hold. */
+		onGrantAll?: (names: string[]) => void | Promise<void>;
 	} = $props();
 
 	let query = $state('');
@@ -42,8 +45,17 @@
 	type Plugin = { key: string; label: string; roles: OrgRole[]; held: number };
 	type Group = { key: string; label: string; plugins: Plugin[]; held: number; total: number };
 
-	const holds = $derived([...new Set([...assigned, ...inherited])]);
+	const given = $derived([...new Set([...assigned, ...inherited])]);
+	/** Roles held because they come with a held one (`granted_with`): on, and changed through that one. */
+	const broughtBy = (role: OrgRole) => role.granted_with?.find((other) => given.includes(other));
+	const holds = $derived([
+		...new Set([
+			...given,
+			...catalog.filter((role) => broughtBy(role)).map((role) => role.name)
+		])
+	]);
 	const fromWider = (name: string) => inherited.includes(name) && !assigned.includes(name);
+	const labelOf = (name: string) => catalog.find((role) => role.name === name)?.label ?? name;
 
 	/** Held roles the catalog no longer lists (a removed plugin) still show, so they can be revoked. */
 	const all = $derived([
@@ -148,8 +160,19 @@
 	const filtering = $derived(query.trim() !== '' || show !== 'all' || workspace !== 'all');
 
 	function locked(role: OrgRole): boolean {
-		return fromWider(role.name) || (role.name === 'org_admin' && !canManageAdmin);
+		return (
+			fromWider(role.name) ||
+			(Boolean(broughtBy(role)) && !assigned.includes(role.name)) ||
+			(role.name === 'org_admin' && !canManageAdmin)
+		);
 	}
+
+	/** What **Give all** grants in a workspace, whatever the search shows. Never the administrator role: that one is given on its own. */
+	const grantable = (key: string) =>
+		all
+			.filter((role) => groupOf(role).key === key && !holds.includes(role.name))
+			.filter((role) => !locked(role) && role.name !== 'org_admin')
+			.map((role) => role.name);
 </script>
 
 <div class="space-y-5">
@@ -221,11 +244,26 @@
 			</div>
 
 			{#each groups as group (group.key)}
+				{@const missing = onGrantAll ? grantable(group.key) : []}
 				<section class="space-y-2">
-					<h3 class="flex items-baseline gap-2 text-sm font-semibold">
-						{group.label}
-						<span class="font-normal text-muted-foreground">{group.held} of {group.total}</span>
-					</h3>
+					<div class="flex items-center gap-2">
+						<h3 class="flex items-baseline gap-2 text-sm font-semibold">
+							{group.label}
+							<span class="font-normal text-muted-foreground">{group.held} of {group.total}</span>
+						</h3>
+						{#if missing.length > 0}
+							<Button
+								size="xs"
+								variant="outline"
+								class="ml-auto"
+								disabled={working}
+								aria-label={`Give all ${missing.length} ${group.label} roles`}
+								onclick={() => onGrantAll?.(missing)}
+							>
+								Give all ({missing.length})
+							</Button>
+						{/if}
+					</div>
 					<div class="space-y-2">
 						{#each group.plugins as plugin (plugin.key)}
 							<details
@@ -279,7 +317,9 @@
 														<span class="block text-xs text-muted-foreground">
 															{fromWider(role.name)
 																? 'Given for the whole organization. Change it under Organization.'
-																: 'Only an organization admin can change this role.'}
+																: broughtBy(role) && !assigned.includes(role.name)
+																	? `Comes with ${labelOf(broughtBy(role) ?? '')}. Change that role instead.`
+																	: 'Only an organization admin can change this role.'}
 														</span>
 													{/if}
 												</span>

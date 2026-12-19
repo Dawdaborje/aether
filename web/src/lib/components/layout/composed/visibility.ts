@@ -3,6 +3,7 @@ import type { LayoutBlock } from '$lib/theme/types';
 /** What decides whether a block shows for the signed-in person. */
 export interface Viewer {
 	isUser: boolean;
+	/** A developer of the current organization, or a super user. */
 	isDeveloper: boolean;
 	canManageUsers: boolean;
 	canManageOrg: boolean;

@@ -41,7 +41,7 @@
 
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (!authSession.isDeveloper) {
+		if (!authSession.isSuperUser) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
 	});
@@ -50,7 +50,7 @@
 	const crumbLabel = $derived(name || 'User');
 </script>
 
-{#if authSession.isDeveloper}
+{#if authSession.isSuperUser}
 	<div class="flex h-full min-h-0 w-full flex-col">
 		<ControlPanel
 			crumbs={[{ label: 'Users', href: '/system-administration/users' }, { label: crumbLabel }]}
@@ -65,5 +65,5 @@
 		{/if}
 	</div>
 {:else}
-	<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">Developers only.</p>
+	<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">Super users only.</p>
 {/if}

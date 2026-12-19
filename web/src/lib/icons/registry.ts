@@ -89,6 +89,7 @@ import InventoryManagementIcon from 'carbon-icons-svelte/lib/InventoryManagement
 import LaptopIcon from 'carbon-icons-svelte/lib/Laptop.svelte';
 import LayersIcon from 'carbon-icons-svelte/lib/Layers.svelte';
 import LightningIcon from 'carbon-icons-svelte/lib/Lightning.svelte';
+import FlowIcon from 'carbon-icons-svelte/lib/Flow.svelte';
 import ListIcon from 'carbon-icons-svelte/lib/List.svelte';
 import ListCheckedIcon from 'carbon-icons-svelte/lib/ListChecked.svelte';
 import LocationIcon from 'carbon-icons-svelte/lib/Location.svelte';
@@ -315,6 +316,7 @@ export const defaultIcons = {
 	smile: FaceSatisfiedIcon,
 	ticket: TicketIcon,
 	zap: LightningIcon,
+	workflow: FlowIcon,
 	sparkles: MagicWandIcon,
 	'key-round': ApiIcon,
 	'scan-text': ScanIcon,

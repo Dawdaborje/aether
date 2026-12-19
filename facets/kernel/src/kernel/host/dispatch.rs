@@ -345,6 +345,10 @@ pub async fn kernel_command(
         "automation::save" => Box::pin(super::automation_cmd::save(ctx, &payload)).await,
         "automation::delete" => Box::pin(super::automation_cmd::delete(ctx, &payload)).await,
         "automation::run" | "automation::simulate" | "automation::sources" => Box::pin(super::automation_cmd::on_server(ctx, command, &payload)).await,
+        "approval::pending" | "approval::of" | "approval::answer" | "approval::delegate" | "approval::withdraw"
+        | "approval::recheck" | "approval::request" | "approval::away" | "approval::back" => {
+            Box::pin(super::automation_cmd::approval(ctx, command, payload)).await
+        }
         "scheduler::cancel_job" => scheduling::cancel_job(ctx, &payload).await,
         "scheduler::register" => scheduling::register(ctx, &payload).await,
         "scheduler::cancel" => scheduling::cancel(ctx, &payload).await,
@@ -544,7 +548,8 @@ fn in_dry_run(command: &str) -> DryRun {
         | "org::plugins" | "org::scoped_role" | "media::read" | "context::get" | "organization::get"
         | "plugins::call" | "plugins::available" | "history::list" | "history::diff" | "mail::thread"
         | "webhooks::list" | "webhooks::deliveries" | "auth::require_recent_mfa" | "automation::list"
-        | "automation::runs" | "automation::simulate" | "automation::sources" => DryRun::Run,
+        | "automation::runs" | "automation::simulate" | "automation::sources" | "approval::pending"
+        | "approval::of" => DryRun::Run,
         "events::emit" | "notify::send" | "realtime::publish" | "cache::set" | "cache::set_row"
         | "cache::invalidate_row" | "cache::set_list" | "cache::set_meta" | "cache::set_agg"
         | "cache::invalidate" | "cache::clear" => DryRun::Skip,
@@ -754,6 +759,15 @@ mod tests {
             "automation::save",
             "automation::delete",
             "automation::sources",
+            "approval::pending",
+            "approval::of",
+            "approval::answer",
+            "approval::delegate",
+            "approval::withdraw",
+            "approval::recheck",
+            "approval::request",
+            "approval::away",
+            "approval::back",
         ];
         let ctx = dummy_ctx(&[]);
         for command in commands {

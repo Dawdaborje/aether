@@ -26,6 +26,10 @@ const SCRIPT: &str = "fn add(input) { db::create(\"note\", input) }\n\
     fn mark(input) { let id = if \"other\" in input { input.other } else { input.record.id };\n\
         db::update(\"note\", id, #{ stamp: input.mark }) }\n";
 
+/// `late` is a whole template; `half` lacks its body.
+const CATALOG: &str = r#"{ "note": "Note", "title": "Title",
+    "late.subject": "Late: {title}", "late.body": "{title} is late", "half.subject": "Half" }"#;
+
 const ACTIONS: &str = r#"[[automation_action]]
 name = "mark"
 function = "mark"
@@ -56,7 +60,8 @@ async fn write_plugin(dir: &std::path::Path, capabilities: &str, automations: &s
          [[roles]]\nname = \"writer\"\nlabel = \"Writer\"\n[[roles]]\nname = \"lead\"\nlabel = \"Lead\"\n{ACTIONS}"
     );
     tokio::fs::create_dir_all(dir.join("i18n")).await?;
-    tokio::fs::write(dir.join("i18n/en.json"), r#"{ "note": "Note", "title": "Title" }"#).await?;
+    tokio::fs::write(dir.join("i18n/en.json"), CATALOG).await?;
+    tokio::fs::write(dir.join("i18n/fr.json"), r#"{ "late.subject": "En retard : {title}" }"#).await?;
     tokio::fs::write(dir.join("schemas/mark.json"), r#"{ "type": "object", "properties": { "mark": { "type": "string" }, "other": { "type": "string" } } }"#).await?;
     tokio::fs::write(dir.join("plugin.toml"), manifest).await?;
     tokio::fs::write(dir.join("main.rhai"), SCRIPT).await?;
@@ -94,6 +99,17 @@ impl World {
 
     /// With `tags`, `notes` depends on the `tags` plugin, which offers the action `tag`.
     async fn build(label: &str, automations: &str, tags: bool) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        Self::build_full(label, automations, tags, "en", "").await
+    }
+
+    /// With the server's language `locale` and `capabilities` added to the plugin's.
+    async fn build_full(
+        label: &str,
+        automations: &str,
+        tags: bool,
+        locale: &str,
+        capabilities: &str,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         let Ok(address) = std::env::var("AETHER_TEST_DB") else {
             eprintln!("AETHER_TEST_DB is not set; skipping");
             return Ok(None);
@@ -116,9 +132,10 @@ impl World {
         config.app_dir = app_dir.clone();
         config.media = aether_core::config_manager::models::MediaConfig::default_for(&app_dir);
         config.security.secret_key = Some("a long test secret key for automations 123456789".into());
+        config.i18n.default_locale = locale.to_string();
 
         let package = packages.join("notes");
-        write_plugin(&package, "\"db::query\", \"db::mutate\"", automations).await?;
+        write_plugin(&package, &format!("\"db::query\", \"db::mutate\"{capabilities}"), automations).await?;
         let mut specs = vec!["notes".parse::<PluginSpec>()?];
         if tags {
             let other = packages.join("tags");
@@ -510,12 +527,14 @@ async fn a_manual_run_needs_read_access_and_runs_as_the_automation() -> TestResu
 #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
 async fn simulate_executes_nothing() -> TestResult {
     let both = r#"{ "name": "both", "act_as": "writer", "on": { "create": true }, "when": { "title": { "ne": "no" } }, "do": [
-        { "set": { "stamp": "$record.title" } }, { "notify": { "to": "role:lead", "title": "New {{title}}", "body": "b" } } ] }"#;
+        { "set": { "stamp": "$record.title" } }, { "notify": { "to": "role:lead", "title": "New {{title}}", "body": "b" } },
+        { "notify": { "to": "role:lead", "template": "late", "via": ["app", "email"] } } ] }"#;
     let Some(world) = World::new("dry", both).await? else {
         return Ok(());
     };
     world.member("users:bob", "org_admin").await?;
-    world.member("users:ann", "notes.lead").await?;
+    world.lead("users:ann", Some("ann@example.com")).await?;
+    world.lead("users:cat", None).await?;
     let id = world.add("one").await?;
     world.db.query("DELETE automation_outbox;").await?.check()?;
     let told = world
@@ -524,6 +543,13 @@ async fn simulate_executes_nothing() -> TestResult {
     assert_eq!(told[0]["matches"], true, "{told}");
     assert_eq!(told[0]["actions"][0]["would"], json!({ "stamp": "one" }), "{told}");
     assert_eq!(told[0]["actions"][1]["would"]["title"], "New one", "{told}");
+    assert_eq!(told[0]["actions"][1]["would"]["via"], json!(["app"]), "{told}");
+    assert_eq!(
+        told[0]["actions"][2]["would"],
+        // How many have an address, not the addresses: a member may dry-run their own draft.
+        json!({ "to": ["users:ann", "users:cat"], "via": ["app", "email"], "title": "Late: one", "body": "one is late", "emails": 1 }),
+        "{told}"
+    );
     assert_eq!(world.stamp(&id).await?, Value::Null);
     for table in ["automation_outbox", "automation_runs", "jobs", "notifications"] {
         assert_eq!(world.count(table).await?, 0, "{table}");
@@ -877,6 +903,8 @@ async fn sources_hold_only_what_the_person_may_read() -> TestResult {
     assert_eq!(names(&source(&cat, "notes.note").ok_or("no note")?["fields"]), ["title", "stamp", "private"]);
     let bob = world.command("users:bob", "automation::sources", json!({})).await?;
     assert_eq!(bob["admin"], true);
+    let one = world.command("users:bob", "automation::sources", json!({ "plugins": ["notes"] })).await?;
+    assert!(source(&one, "notes.note").is_some() && source(&one, "tags.tag").is_none(), "{one}");
     Ok(())
 }
 
@@ -895,5 +923,200 @@ async fn sources_name_roles_actions_and_what_can_be_changed() -> TestResult {
     assert!(note["actions"][0]["input"]["properties"]["mark"].is_object(), "{told}");
     assert_eq!((&note["scoped"], &note["shared"], &note["can_change"]), (&json!(false), &json!(false), &json!(true)));
     assert!(source(&told, "tags.tag").is_some(), "{told}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_template_without_its_keys_is_refused_at_load() -> TestResult {
+    let step = |template: &str| {
+        format!(r#"{{ "name": "tell", "act_as": "writer", "on": {{ "create": true }},
+            "do": [{{ "notify": {{ "to": "role:lead", "template": "{template}" }} }}] }}"#)
+    };
+    let refused = match World::new("halftpl", &step("half")).await {
+        Ok(None) => return Ok(()),
+        Ok(Some(_)) => return Err("a template without its body was installed".into()),
+        Err(error) => error.to_string(),
+    };
+    assert!(refused.contains("half.body"), "{refused}");
+    assert!(World::new("wholetpl", &step("late")).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_saved_automation_with_an_unknown_template_is_refused() -> TestResult {
+    let Some(world) = World::new("savetpl", STAMP).await? else {
+        return Ok(());
+    };
+    world.member("users:ann", "notes.lead").await?;
+    let payload = json!({ "plugin": "notes", "name": "mine", "model": "note", "on": { "create": true },
+        "do": [{ "notify": { "to": "role:lead", "template": "nope" } }] });
+    let refused = world.command("users:ann", "automation::save", payload).await.expect_err("an unknown template");
+    assert!(refused.to_string().contains("nope.subject"), "{refused}");
+    let payload = json!({ "plugin": "notes", "name": "mine", "model": "note", "on": { "create": true },
+        "do": [{ "notify": { "to": "role:lead", "template": "late" } }] });
+    world.command("users:ann", "automation::save", payload).await?;
+    Ok(())
+}
+
+const MAILER: &str = ", \"communication::send\", \"email::send\"";
+
+fn late(via: &str) -> String {
+    format!(r#"{{ "name": "late", "act_as": "writer", "on": {{ "create": true }}, "do": [
+        {{ "notify": {{ "to": "role:lead", "template": "late", "via": {via} }} }},
+        {{ "set": {{ "stamp": "went on" }} }} ] }}"#)
+}
+
+impl World {
+    /// Email is set up for the organization (a provider that is never reached: email jobs are not run here).
+    async fn mail_set_up(&self) -> TestResult {
+        self.db
+            .query("CREATE settings_items SET label = 'p', s_key = 'communications.email.provider', s_value = 'resend', is_secret = false;\
+                    CREATE settings_items SET label = 'k', s_key = 'bridge.resend.api_key', s_value = 'test-key', is_secret = false;")
+            .await?
+            .check()?;
+        Ok(())
+    }
+
+    /// `user` holds `notes.lead` and, when given, has this email address on their account.
+    async fn lead(&self, user: &str, email: Option<&str>) -> TestResult {
+        self.member(user, "notes.lead").await?;
+        let key = user.trim_start_matches("users:").to_string();
+        self.state
+            .core()
+            .await?
+            .query("UPSERT type::record('users', $key) SET username = $key, email = $email;")
+            .bind(("key", key))
+            .bind(("email", email.map(str::to_string)))
+            .await?
+            .check()?;
+        Ok(())
+    }
+
+    /// `to|subject|text` of every queued email.
+    async fn emails(&self) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let mut response = self.db.query("SELECT payload FROM jobs WHERE queue = 'email' ORDER BY payload.to;").await?.check()?;
+        let rows: Vec<Value> = response.take(0)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let payload = &row["payload"];
+                format!("{}|{}|{}", payload["to"].as_str().unwrap_or(""), payload["subject"].as_str().unwrap_or(""), payload["text"].as_str().unwrap_or(""))
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_template_is_sent_in_app_and_by_email_in_the_server_language() -> TestResult {
+    let Some(world) = World::build_full("tplmail", &late(r#"["app", "email"]"#), false, "en", MAILER).await? else {
+        return Ok(());
+    };
+    world.mail_set_up().await?;
+    world.lead("users:ann", Some("ann@example.com")).await?;
+    let id = world.add("one").await?;
+    world.settle().await?;
+    let runs = world.runs().await?;
+    assert_eq!(outcomes(&runs), ["late:succeeded:"], "{runs:?}");
+    assert_eq!(runs[0]["actions"][0]["outcome"], "succeeded", "{runs:?}");
+    assert_eq!(world.notices().await?, [r#"Late: one|one is late|["users:ann"]"#]);
+    assert_eq!(world.emails().await?, ["ann@example.com|Late: one|one is late"]);
+    assert_eq!(world.stamp(&id).await?, "went on");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_template_falls_back_to_the_base_language() -> TestResult {
+    let Some(world) = World::build_full("tplfr", &late(r#"["app"]"#), false, "fr", "").await? else {
+        return Ok(());
+    };
+    world.lead("users:ann", None).await?;
+    world.add("one").await?;
+    world.settle().await?;
+    // French has the subject only: the body comes from the plugin's base language.
+    assert_eq!(world.notices().await?, [r#"En retard : one|one is late|["users:ann"]"#], "{:?}", world.runs().await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn recipients_without_an_address_get_no_email() -> TestResult {
+    let Some(world) = World::build_full("tplnone", &late(r#"["app", "email"]"#), false, "en", MAILER).await? else {
+        return Ok(());
+    };
+    world.mail_set_up().await?;
+    world.lead("users:ann", Some("ann@example.com")).await?;
+    world.lead("users:bob", None).await?;
+    world.add("one").await?;
+    world.settle().await?;
+    assert_eq!(world.emails().await?, ["ann@example.com|Late: one|one is late"]);
+    let runs = world.runs().await?;
+    assert_eq!(runs[0]["actions"][0]["outcome"], "succeeded", "{runs:?}");
+
+    let Some(world) = World::build_full("tplnobody", &late(r#"["app", "email"]"#), false, "en", MAILER).await? else {
+        return Ok(());
+    };
+    world.mail_set_up().await?;
+    world.lead("users:bob", None).await?;
+    world.add("one").await?;
+    world.settle().await?;
+    let runs = world.runs().await?;
+    assert_eq!(runs[0]["actions"][0]["outcome"], "refused", "{runs:?}");
+    assert_eq!(runs[0]["actions"][0]["detail"], "no email", "{runs:?}");
+    assert_eq!(world.notices().await?.len(), 1, "the in-app notice is still sent");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn email_without_the_capability_or_a_provider_is_refused_and_the_run_goes_on() -> TestResult {
+    let Some(world) = World::build_full("tplcap", &late(r#"["app", "email"]"#), false, "en", "").await? else {
+        return Ok(());
+    };
+    world.mail_set_up().await?;
+    world.lead("users:ann", Some("ann@example.com")).await?;
+    let id = world.add("one").await?;
+    world.settle().await?;
+    let runs = world.runs().await?;
+    assert_eq!(outcomes(&runs), ["late:succeeded:"], "{runs:?}");
+    assert_eq!(runs[0]["actions"][0]["outcome"], "refused", "{runs:?}");
+    assert_eq!(runs[0]["actions"][0]["detail"], "capability", "{runs:?}");
+    assert_eq!(world.notices().await?.len(), 1);
+    assert!(world.emails().await?.is_empty());
+    assert_eq!(world.stamp(&id).await?, "went on");
+
+    let Some(world) = World::build_full("tplprov", &late(r#"["app", "email"]"#), false, "en", MAILER).await? else {
+        return Ok(());
+    };
+    world.lead("users:ann", Some("ann@example.com")).await?;
+    let id = world.add("one").await?;
+    world.settle().await?;
+    let runs = world.runs().await?;
+    assert_eq!(outcomes(&runs), ["late:succeeded:"], "{runs:?}");
+    assert_eq!(runs[0]["actions"][0]["outcome"], "refused", "{runs:?}");
+    assert!(runs[0]["actions"][0]["detail"].as_str().unwrap_or("").contains("not set up"), "{runs:?}");
+    assert_eq!(world.notices().await?.len(), 1);
+    assert_eq!(world.stamp(&id).await?, "went on");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn each_channel_counts_against_the_message_cap() -> TestResult {
+    let Some(world) = World::build_full("tplcapped", &late(r#"["app", "email"]"#), false, "en", MAILER).await? else {
+        return Ok(());
+    };
+    world.mail_set_up().await?;
+    world.db.query("CREATE settings_items SET label = 'cap', s_key = 'automation.max_messages_per_hour', s_value = 1, is_secret = false;").await?.check()?;
+    world.lead("users:ann", Some("ann@example.com")).await?;
+    world.add("one").await?;
+    world.settle().await?;
+    let runs = world.runs().await?;
+    assert_eq!(runs[0]["actions"][0]["outcome"], "refused", "{runs:?}");
+    assert_eq!(runs[0]["actions"][0]["detail"], "messages", "{runs:?}");
+    assert!(world.notices().await?.is_empty() && world.emails().await?.is_empty());
     Ok(())
 }

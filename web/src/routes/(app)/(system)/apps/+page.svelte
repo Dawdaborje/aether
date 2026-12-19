@@ -135,7 +135,7 @@
 					{greeting}{firstName ? `, ${firstName}` : ''}
 				</h1>
 			</div>
-			{#if authSession.isDeveloper}
+			{#if authSession.isSuperUser}
 				<Button class="shrink-0" size="sm" variant="ghost" href={resolve('/desk/apps')}>
 					Manage apps
 					<AppIcon name="arrow-right" data-icon="inline-end" />
@@ -227,11 +227,11 @@
 			<Empty
 				icon="package-open"
 				title="No apps yet"
-				description={authSession.isDeveloper
+				description={authSession.isSuperUser
 					? 'Install apps for this organization from the desk.'
 					: 'Ask an administrator to install apps for this organization.'}
 			>
-				{#if authSession.isDeveloper}
+				{#if authSession.isSuperUser}
 					<Button size="sm" href={resolve('/desk/apps')}>Manage apps</Button>
 				{/if}
 			</Empty>

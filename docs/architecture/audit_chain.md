@@ -94,7 +94,7 @@ state. The banner says whether the last check found the chain intact, and **Chec
 the daily one. The tables can be filtered by text, actor, plugin, operation (data access), refused or failed requests
 (calls and visits) and time range; a row opens to show its record ids, statement, address and chain number, and
 **Show this request** lists every row that request wrote, so switching tabs follows one request across the tables.
-The filters are kept in the address. The page only reads the tables, and is open to a developer of the organization.
+The filters are kept in the address. The page only reads the tables, and is open to super users and developers of the organization.
 
 - `GET /api/ui/organizations/{db}/audit?table=&q=&actor=&plugin=&request=&operation=&status=&failed=&from=&until=&offset=&limit=`
 - `GET /api/ui/organizations/{db}/audit/chain` the chain heads and the last verification
@@ -146,7 +146,7 @@ audit trail is chained; the history of data is in [History](history.md)), a noti
 | 1 | One chain per organization or one global? | **Per organization and per table**: the chain lives with the organization's data, so it stays correct in Aether Enterprise, where one organization's verify never reads another's rows. |
 | 2 | Hash algorithm and signature | **SHA-256** and **Ed25519**. |
 | 3 | Chain on by default? | **Yes.** The throughput concern that made this conditional went away when sealing moved off the request path. |
-| 4 | Where does the signing key live? | **A local file first**; a KMS bridge when [field encryption](field_encryption.md) brings one. |
+| 4 | Where does the signing key live? | **A local file first**; a KMS bridge when [field encryption](../roadmap/field_encryption.md) brings one. |
 | 5 | Existing rows | **Sealed in time order at the first pass**; the chain vouches for them from then on (this replaces "mark as pre-chain"). |
 | 6 | Hash in the write transaction or afterwards? | **Afterwards, by the sealer** (see above). |
 | 7 | Subcommands (`aether audit verify`) or flags? | **Flags** (`--audit-verify`, `--audit-export-anchor`, `--audit-anchor`), beside `--purge-audit`: the CLI has no subcommands, and this keeps it that way. |

@@ -10,7 +10,7 @@ use aether_docs::{Doc, Hit, SearchOptions, Status, bundle, capability, doc, sear
 use std::fmt::Write;
 use std::path::Path;
 
-pub const SECTIONS: &[&str] = &["guide", "plugin", "architecture", "capabilities"];
+pub const SECTIONS: &[&str] = &["guide", "plugin", "architecture", "roadmap", "capabilities"];
 
 /// What `get_reference` can return: the pages that define each file format or feature.
 pub const REFERENCES: &[(&str, &[&str], &str)] = &[
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn get_doc_warns_about_proposals_and_finds_sections() {
-        let proposal = get_doc("architecture/federation", None, None, &[]).unwrap();
+        let proposal = get_doc("roadmap/federation", None, None, &[]).unwrap();
         assert!(proposal.contains("PROPOSAL, NOT BUILT"));
         let stable = get_doc("architecture/models", None, None, &[]).unwrap();
         assert!(!stable.contains("PROPOSAL, NOT BUILT") && stable.contains("# Models"));
@@ -489,7 +489,7 @@ mod tests {
         for s in SECTIONS {
             assert!(all.contains(&format!("## {s}")));
         }
-        assert!(all.contains("architecture/federation [proposal]"));
+        assert!(all.contains("roadmap/federation [proposal]"));
         assert!(list_docs(Some("plugin"), None, &[]).unwrap().contains("plugin/pages"));
     }
 

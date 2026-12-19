@@ -5,14 +5,25 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import Switch from '$lib/components/settings/Switch.svelte';
-	import { updateSetting, type CatalogItem } from '$lib/settings/api';
+	import {
+		updateSetting,
+		useGlobalSetting,
+		type CatalogItem,
+		type SettingsScope
+	} from '$lib/settings/api';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
+	import ImageSettingInput from './ImageSettingInput.svelte';
 
 	let {
 		item,
+		scope,
+		overrides,
 		onsaved
 	}: {
 		item: CatalogItem;
+		scope: SettingsScope;
+		/** How many organizations have their own value (global settings), once counted. */
+		overrides?: number;
 		onsaved?: (item: CatalogItem) => void;
 	} = $props();
 
@@ -80,15 +91,18 @@
 
 	const client = useQueryClient();
 	const update = createMutation(() => ({
-		mutationFn: (value: unknown) => updateSetting(item.key, value),
+		mutationFn: (change: () => Promise<CatalogItem>) => change(),
 		onSuccess: () => client.invalidateQueries({ queryKey: ['settings'] })
 	}));
 
-	async function save(next: string | boolean = draft) {
+	const save = (next: string | boolean = draft) =>
+		apply(() => updateSetting(scope, item.key, parse(next)));
+
+	async function apply(change: () => Promise<CatalogItem>) {
 		error = '';
 		saving = true;
 		try {
-			const updated = await update.mutateAsync(parse(next));
+			const updated = await update.mutateAsync(change);
 			onsaved?.({ ...item, ...updated, label: item.label, value_type: item.value_type });
 			justSaved = true;
 			setTimeout(() => (justSaved = false), 2000);
@@ -106,13 +120,23 @@
 	}
 </script>
 
-<div class="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:gap-8">
+<div class="grid gap-4 p-5 md:grid-cols-[minmax(0,1fr)_min(24rem,50%)] md:gap-8">
 	<div class="min-w-0 space-y-1.5">
 		<div class="flex flex-wrap items-center gap-2">
 			<h3 class="text-sm font-semibold tracking-tight">{item.label}</h3>
-			<Badge variant={item.source === 'org' ? 'default' : 'secondary'}>
-				{item.source === 'org' ? 'Organization' : 'Default'}
-			</Badge>
+			{#if scope === 'organization'}
+				<Badge variant={item.source === 'org' ? 'default' : 'secondary'}>
+					{item.source === 'org' ? 'Own value' : 'Global value'}
+				</Badge>
+			{:else if overrides !== undefined}
+				<Badge variant={overrides > 0 ? 'default' : 'secondary'}>
+					{overrides === 0
+						? 'Used by every organization'
+						: overrides === 1
+							? '1 organization has its own value'
+							: `${overrides} organizations have their own value`}
+				</Badge>
+			{/if}
 		</div>
 		{#if item.description}
 			<p class="text-sm text-muted-foreground">{item.description}</p>
@@ -155,6 +179,13 @@
 			<p class="text-xs text-muted-foreground">
 				{item.has_value ? 'A value is saved and stays hidden.' : 'No value is saved.'}
 			</p>
+		{:else if item.key === 'branding.logo' || item.key === 'branding.favicon'}
+			<ImageSettingInput
+				label={item.label}
+				value={String(draft)}
+				disabled={saving}
+				onchange={(next) => (draft = next)}
+			/>
 		{:else}
 			<Input
 				aria-label={item.label}
@@ -193,25 +224,33 @@
 					disabled={saving}
 					onclick={() => (draft = toDraft(item.value))}>Discard</Button
 				>
-			{:else if isSecret && item.has_value}
-				<Button
-					type="button"
-					size="sm"
-					variant="ghost"
-					disabled={saving}
-					onclick={() => void save('')}
-				>
-					{item.source === 'org' ? 'Remove (use the default)' : 'Remove'}
-				</Button>
+			{:else}
+				{#if scope === 'organization' && item.source === 'org'}
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						disabled={saving}
+						onclick={() => void apply(() => useGlobalSetting(item.key))}
+					>
+						Use the global value
+					</Button>
+				{:else if scope === 'global' && isSecret && item.has_value}
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						disabled={saving}
+						onclick={() => void save('')}
+					>
+						Remove
+					</Button>
+				{/if}
 				{#if justSaved}
 					<span class="flex items-center gap-1 text-xs font-medium text-primary">
 						<AppIcon name="check" class="size-3.5" /> Saved
 					</span>
 				{/if}
-			{:else if justSaved}
-				<span class="flex items-center gap-1 text-xs font-medium text-primary">
-					<AppIcon name="check" class="size-3.5" /> Saved
-				</span>
 			{/if}
 		</div>
 	</form>

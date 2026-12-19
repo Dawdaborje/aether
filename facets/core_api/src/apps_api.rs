@@ -2,7 +2,7 @@
 //!
 //! An app is an installed plugin that declares `[app]` in its manifest. The list
 //! is for logged-in members of the organization; the launcher is the home
-//! screen of everyone who is not a developer. Each tile includes `menus` built
+//! screen of everyone who is not a super user. Each tile includes `menus` built
 //! from that plugin's main pages for the sidebar when the theme has no nav match.
 //!
 //! An `[app] nav = true` plugin is not a tile: it comes back in `nav_links`, shown
@@ -631,7 +631,7 @@ async fn list_apps(
             },
         );
     };
-    let is_developer = identity
+    let is_super_user = identity
         .session
         .as_ref()
         .map(|session| session.user.is_super_user)
@@ -645,7 +645,7 @@ async fn list_apps(
             return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
         }
     };
-    // Developers see the apps their roles open, like anyone else.
+    // Super users see the apps their roles open, like anyone else.
     let user_roles = match aether_core::plugin_manager::api::effective_roles(&state, &identity.org_db, &org_db, user_id).await {
         Ok(names) => names,
         Err(error) => {
@@ -665,7 +665,7 @@ async fn list_apps(
         }
     };
     log::debug!(
-        "apps: `{user_id}` in `{}`: developer={is_developer}, roles={user_roles:?}",
+        "apps: `{user_id}` in `{}`: super user={is_super_user}, roles={user_roles:?}",
         identity.org_db
     );
     let installed = match installed::list_cached(&state.cache, &identity.org_db, &org_db).await {

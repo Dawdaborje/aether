@@ -1,7 +1,7 @@
-//! Bridge catalog API for developers (`/api/ui/bridges`).
+//! Bridge catalog API for super users (`/api/ui/bridges`).
 //!
 //! Bridges are first-party integrations seeded into the core database. This
-//! lists them and lets a developer enable or disable each one globally.
+//! lists them and lets a super user enable or disable each one globally.
 
 use axum::{
     Json, Router,
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use surrealdb::types::SurrealValue;
 
-use aether_core::application::settings_api::require_session;
+use aether_core::application::settings_api::require_superuser;
 use aether_core::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -45,7 +45,7 @@ fn failure(status: axum::http::StatusCode, message: &str) -> Response {
 }
 
 async fn list_bridges(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     let rows = async {
@@ -78,7 +78,7 @@ async fn set_bridge_enabled(
     Path(feature_key): Path<String>,
     Json(body): Json<EnableBody>,
 ) -> Response {
-    if let Err((status, body)) = require_session(&state, &headers).await {
+    if let Err((status, body)) = require_superuser(&state, &headers).await {
         return (status, body).into_response();
     }
     if feature_key.trim().is_empty() {

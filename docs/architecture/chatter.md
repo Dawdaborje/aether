@@ -63,12 +63,12 @@ field still reads correctly, with today's label.
   plugin's public pages or `public_access_models`. A visitor may only post messages, with a name
   (up to 60 characters, shown as written), and the usual visitor rate limit applies.
 * Mentions must be active members of the organization; others are dropped.
-* Edit: the author. Delete: the author or a developer. Restore from the trash: developers.
+* Edit: the author. Delete: the author or a super user. Restore from the trash: super users.
 
 ## Nothing is deleted
 
 Deleting a message sets `deleted_at`; deleting a **record** sets `record_deleted_at` on its whole
-thread. Both wait in the trash, where developers can see and restore a message. Cleanup (hourly)
+thread. Both wait in the trash, where super users can see and restore a message. Cleanup (hourly)
 removes trash older than the setting **`chatter.trash_retention_days`** (default 30; an
 organization can override it). Settings live in Settings → Chatter.
 

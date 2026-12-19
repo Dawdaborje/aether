@@ -143,6 +143,22 @@ async fn read_json_files(package_dir: &Path, dir: &str) -> Result<Vec<(PathBuf, 
     Ok(found)
 }
 
+/// Every template the automations name has its keys in the base-language catalog.
+pub(super) fn check_templates(
+    manifest: &PluginManifest,
+    automations: &PluginAutomations,
+    catalogs: Option<&aether_localization::Catalogs>,
+) -> Result<(), CatalogError> {
+    let base = catalogs.and_then(|found| found.locales.get(&found.default));
+    let problems = crate::data_model::automations::missing_templates(&automations.definitions, |key| {
+        base.is_some_and(|keys| keys.contains_key(key))
+    });
+    if problems.is_empty() {
+        return Ok(());
+    }
+    Err(CatalogError::Automations { plugin: manifest.plugin.name.clone(), problems: problems.join("; ") })
+}
+
 pub(super) struct PluginAutomations {
     /// The `automations/*.json` files.
     pub files: Vec<(PathBuf, String)>,
@@ -244,6 +260,7 @@ pub(super) fn declared_files(manifest: &PluginManifest) -> Vec<&str> {
         .filter_map(|theme| theme.tokens_file.as_deref())
         .filter(|file| !file.is_empty())
         .chain(schemas)
+        .chain(manifest.setup.iter().flat_map(|setup| setup.files()))
         .collect()
 }
 

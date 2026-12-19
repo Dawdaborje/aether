@@ -45,6 +45,8 @@ import ViewerWidget from '$lib/components/widgets/ViewerWidget.svelte';
 import CallWidget from '$lib/components/widgets/CallWidget.svelte';
 import TilesWidget from '$lib/components/widgets/TilesWidget.svelte';
 import FlowWidget from '$lib/components/widgets/FlowWidget.svelte';
+import BlocksWidget from '$lib/components/widgets/BlocksWidget.svelte';
+import BlockDesignerWidget from '$lib/components/widgets/BlockDesignerWidget.svelte';
 import ViewRouter from '$lib/components/widgets/ViewRouter.svelte';
 
 export type WidgetComponent = Component<Record<string, unknown>>;
@@ -65,6 +67,8 @@ export const widgetRegistry: Record<string, WidgetComponent> = {
 	when: WhenWidget as WidgetComponent,
 	composer: ComposerWidget as WidgetComponent,
 	flow: FlowWidget as WidgetComponent,
+	blocks: BlocksWidget as WidgetComponent,
+	block_designer: BlockDesignerWidget as WidgetComponent,
 	call: CallWidget as WidgetComponent,
 	rail: RailWidget as WidgetComponent,
 	orgchart: OrgChartWidget as WidgetComponent,

@@ -8,7 +8,7 @@
 	type SettingsCtx = { groups: CatalogGroup[] };
 	const ctx = getContext<SettingsCtx>('settings-groups');
 
-	const canOpenAppearance = $derived(authSession.canCustomize || authSession.isDeveloper);
+	const canOpenAppearance = $derived(authSession.canCustomize || authSession.isSuperUser);
 	const noTarget = $derived(!authSession.isLoading && !ctx?.groups?.[0]?.slug && !canOpenAppearance);
 
 	// Open the first group; with none, fall through to Appearance if permitted.

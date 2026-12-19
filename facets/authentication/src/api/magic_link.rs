@@ -168,7 +168,7 @@ pub async fn consume(
             let _ =
                 aether_core::session_cache::revoke_all_for_user(&state.cache, &core, &record).await;
             let answer = json!({ "ok": true, "purpose": row.purpose, "path": row.path });
-            signed_in(&state, &core, jar, &headers, record, row.org_db.clone(), answer).await
+            signed_in(&state, &core, jar, &headers, record, row.org_db.clone(), "magic_link", answer).await
         }
         PURPOSE_ACCOUNT_INVITE => {
             let password = body.new_password.as_deref().unwrap_or("").trim();
@@ -237,7 +237,7 @@ pub async fn consume(
             let key = user_id.strip_prefix("users:").unwrap_or(&user_id);
             let record = RecordId::new("users", key);
             let answer = json!({ "ok": true, "purpose": row.purpose, "path": row.path });
-            signed_in(&state, &core, jar, &headers, record, Some(org_db.to_string()), answer).await
+            signed_in(&state, &core, jar, &headers, record, Some(org_db.to_string()), "magic_link", answer).await
         }
         PURPOSE_LOGIN => {
             let Some(user_id) = row.user_id.as_deref() else {
@@ -249,7 +249,7 @@ pub async fn consume(
             let key = user_id.strip_prefix("users:").unwrap_or(user_id);
             let record = RecordId::new("users", key);
             let answer = json!({ "ok": true, "purpose": row.purpose, "path": row.path });
-            signed_in(&state, &core, jar, &headers, record, row.org_db.clone(), answer).await
+            signed_in(&state, &core, jar, &headers, record, row.org_db.clone(), "magic_link", answer).await
         }
         _ => {
             // Plugin purposes: queue jobs for subscribers of `<plugin>.magic_link_consumed`.
@@ -312,18 +312,20 @@ pub async fn consume(
     }
 }
 
-/// The session a used sign-in link gives, or the second-factor challenge that stands in for it.
-async fn signed_in(
+/// The session a used sign-in link (or a confirmed sign-up) gives, or the second-factor challenge that stands in for it.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn signed_in(
     state: &AppState,
     core: &Surreal<Client>,
     jar: CookieJar,
     headers: &HeaderMap,
     user: RecordId,
     org_db: Option<String>,
+    provider: &str,
     answer: JsonValue,
 ) -> Result<(CookieJar, Json<JsonValue>), (StatusCode, Json<JsonValue>)> {
     let secure = cookies_secure(state);
-    let session = match finish_sign_in(state, core, user, org_db, "magic_link", None, headers).await.map_err(|err| {
+    let session = match finish_sign_in(state, core, user, org_db, provider, None, headers).await.map_err(|err| {
         log::error!("magic-link session: {err}");
         (
             StatusCode::INTERNAL_SERVER_ERROR,

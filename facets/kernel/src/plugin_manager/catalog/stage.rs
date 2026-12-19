@@ -14,6 +14,8 @@ pub(super) struct Package {
     /// Checked `automations/*.json` definitions and `[[automation_action]]` entries, as stored.
     pub(super) automations: Vec<serde_json::Value>,
     pub(super) automation_actions: Vec<serde_json::Value>,
+    /// The manifest's `[setup]`, its files read in.
+    pub(super) setup: Option<super::super::models::setup_def::PluginSetupDef>,
     pub(super) theme: Option<ThemeDocument>,
     pub(super) theme_summary: Option<(String, String)>,
     pub(super) app: Option<NewApp>,
@@ -107,6 +109,12 @@ pub(super) async fn read_package(
         plugin: manifest.plugin.name.clone(),
         problems: problems.join("; "),
     })?;
+    let declared_roles: Vec<String> = manifest.roles.iter().map(|role| role.name.clone()).collect();
+    let role_problems: Vec<String> =
+        rules.iter().flat_map(|set| set.role_problems(&manifest.plugin.name, &declared_roles)).collect();
+    if !role_problems.is_empty() {
+        return Err(CatalogError::Rules { plugin: manifest.plugin.name.clone(), problems: role_problems.join("; ") });
+    }
 
     // What the dependencies let automations call; one not in the catalog yet (a dry run) is left unchecked.
     let mut dependency_actions = Vec::new();
@@ -175,6 +183,13 @@ pub(super) async fn read_package(
             }
         }
     }
+    // Every file it names was found inside the package above.
+    let setup = manifest
+        .setup
+        .as_ref()
+        .map(|setup| setup.resolved(|file| std::fs::read_to_string(package_dir.join(file)).map_err(|error| format!("{file}: {error}"))))
+        .transpose()
+        .map_err(|error| CatalogError::Manifest { path: manifest_path.to_path_buf(), source: super::super::models::plugin_def::ManifestError::Setup(error) })?;
     // Logos and other static files under `assets/` (and a top-level `icon_path`).
     files.extend(collect_asset_files(package_dir).await?);
     if let Some(icon) = manifest
@@ -192,6 +207,7 @@ pub(super) async fn read_package(
         super::super::i18n::check_overrides(&manifest, &found.catalogs).map_err(CatalogError::I18n)?;
         files.extend(found.files.iter().cloned());
     }
+    super::package::check_templates(&manifest, &automations, text_catalogs.as_ref().map(|found| &found.catalogs))?;
 
     // The plugin's own documentation. Its files join the package's, so editing a page is a change.
     let docs = super::super::docs::read(package_dir, &manifest).map_err(|problems| CatalogError::Docs {
@@ -294,6 +310,7 @@ pub(super) async fn read_package(
             .iter()
             .filter_map(|action| serde_json::to_value(action).ok())
             .collect(),
+        setup,
         theme,
         theme_summary,
         app,

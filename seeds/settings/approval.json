@@ -1,0 +1,29 @@
+{
+  "groups": [
+    {
+      "id": "approval",
+      "label": "Approvals",
+      "color": "slate",
+      "icon": "badge-check",
+      "icon_type": "lucide",
+      "items": [
+        {
+          "id": "approval_allow_self",
+          "label": "Let people approve what they asked for",
+          "s_key": "approval.allow_self",
+          "s_value": false,
+          "description": "Off: the requester, the record's creator and its last editor can never approve it. On: they can, and each such approval is marked as self-approved.",
+          "long_description": "Changing this is written to the audit log."
+        },
+        {
+          "id": "approval_email",
+          "label": "Email approvers too",
+          "s_key": "approval.email",
+          "s_value": false,
+          "description": "Approvers are always told in the app; on, they also get an email when email is set up.",
+          "long_description": "The email uses the server's language."
+        }
+      ]
+    }
+  ]
+}

@@ -85,6 +85,20 @@ pub fn invalidate_token(cache: &Cache, raw_token: &str) {
     let _ = cache.session_invalidate(&token_hash);
 }
 
+/// Drop every cached session of a user, so a change to what they may do counts from their next request.
+pub async fn forget_user(cache: &Cache, db: &Surreal<Client>, user_id: &str) -> Result<(), surrealdb::Error> {
+    let mut found = db
+        .query("SELECT VALUE token_hash FROM sessions WHERE user = type::record($user) AND revoked_at = NONE;")
+        .bind(("user", user_id.to_string()))
+        .await?
+        .check()?;
+    let hashes: Vec<String> = found.take(0)?;
+    for hash in hashes {
+        let _ = cache.session_invalidate(&hash);
+    }
+    Ok(())
+}
+
 pub async fn revoke_and_bust(
     cache: &Cache,
     db: &Surreal<Client>,

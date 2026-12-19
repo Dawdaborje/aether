@@ -1,11 +1,13 @@
 import { apiFetch, csrfReason } from '$lib/api/client';
+import type { SignUpRules } from './signUp';
 
 /** Client helpers for /api/auth */
 
 export type AuthMethods = {
 	primary_method: string;
 	enabled_methods: string[];
-	allow_registration: boolean;
+	/** Who may create an account here; null when nobody may. */
+	sign_up?: SignUpRules | null;
 	org?: string | null;
 };
 
@@ -16,9 +18,8 @@ export type AuthUser = {
 	display_name?: string | null;
 	/** Profile photo URL (`/api/auth/me/avatar`) when one is uploaded. */
 	avatar_url?: string | null;
+	/** Looks after the whole server: every organization, the desk and the global settings. */
 	is_super_user: boolean;
-	/** The account that may use the developer tools (the kernel stores it as a superuser). */
-	is_developer: boolean;
 };
 
 export type MeResponse = {
@@ -31,16 +32,18 @@ export type MeResponse = {
 	roles?: string[];
 	/** Owner of the current organization. */
 	is_owner?: boolean;
-	/** May list/manage members in the current organization (or everywhere if developer). */
+	/** May list/manage members in the current organization. */
 	can_manage_users?: boolean;
-	/** Owner or org_admin of the current organization (or developer): Settings and org config. */
+	/** Owner or org_admin of the current organization: Settings and org config. */
 	can_manage_org?: boolean;
 	/** May create and edit roles and give them to members. */
 	can_manage_roles?: boolean;
 	/** Kernel permissions the person holds in the current organization. */
 	permissions?: string[];
-	/** Developer of the current organization: unrestricted, or made one of this organization. */
+	/** Developer of the current organization. */
 	is_org_developer?: boolean;
+	/** A super user inside an organization they are not a member of. */
+	visiting?: boolean;
 };
 
 export async function fetchAuthMethods(): Promise<AuthMethods> {
@@ -48,8 +51,7 @@ export async function fetchAuthMethods(): Promise<AuthMethods> {
 	if (!res.ok) {
 		return {
 			primary_method: 'local',
-			enabled_methods: ['local'],
-			allow_registration: false
+			enabled_methods: ['local']
 		};
 	}
 	return res.json();

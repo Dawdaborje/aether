@@ -73,14 +73,14 @@
 
 	/** Settings, Users, … — only what this account is allowed to open. */
 	const manageItems = $derived(
-		(orgStore.isSingle && authSession.isDeveloper
+		(orgStore.isSingle && authSession.isSuperUser
 			? collapseDeskLinks
 			: (items: NavItem[]) => items)(
 			manageNavItems(
-				authSession.isDeveloper,
+				authSession.isSuperUser,
 				authSession.canManageUsers,
 				authSession.canManageOrg,
-				authSession.isOrgDeveloper,
+				authSession.isDeveloper,
 				authSession.canManageRoles
 			)
 		)

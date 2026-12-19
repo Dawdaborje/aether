@@ -227,7 +227,8 @@ by the plugin runtime's own limits (10 s and 2 million operations for Rhai scrip
 
 ## Desk: inspect and control schedules
 
-Developers can open **Desk → Schedules** (or **Organizations → [org] → Schedules**) to see the
+Super users can open **Desk → Schedules** (or **Organizations → [org] → Schedules**), and a developer of an
+organization **Schedules**, to see the
 `scheduled_tasks` for plugins installed on one organization. Cron and interval tasks are listed
 separately, and a **Jobs** section below them lists every job in the organization, including
 one-off `scheduler::enqueue` jobs and email/SMS jobs that no schedule made. Jobs are paged on the
@@ -240,7 +241,7 @@ recompute `next_run`), or **run now** (enqueue a job immediately, same idea as
 Opening a schedule lists its **runs** (the `jobs` rows for that task): start time, end time,
 duration and state. Opening a run shows the outcome and the audit trail for `request_id =
 job-<id>` (`plugin_calls` and `data_access`). The HTTP API is under
-`/api/ui/organizations/{db}/schedules/…` and is developer-only; it always takes an explicit org
+`/api/ui/organizations/{db}/schedules/…` and is for super users and the organization's developers; it always takes an explicit org
 database name so lists never mix organizations.
 
 ## Tables

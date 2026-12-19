@@ -287,7 +287,7 @@ The names of the default set (`web/src/lib/icons/registry.ts`; a test keeps this
 `side-panel-open` `sliders` `sliders-horizontal` `smile` `sparkles` `star` `sun` `table` `tag`
 `target` `ticket` `timer` `trash` `trending-down` `truck` `undo` `upload` `user` `user-check`
 `user-plus` `user-x` `users` `users-round` `video` `video-off` `view` `view-off` `wallet`
-`warehouse` `warning` `warning-filled` `webhook` `wrench` `x-circle` `zap` `zoom-in` `zoom-out`
+`warehouse` `warning` `warning-filled` `webhook` `workflow` `wrench` `x-circle` `zap` `zoom-in` `zoom-out`
 <!-- icon-names:end -->
 
 Draw symbols in `currentColor` so they follow the text colour. A symbol with no `fill` is
@@ -369,7 +369,7 @@ The account (avatar) menu has a fixed height, `24rem` by default, and scrolls wh
 items do not fit; it never grows past the screen. A theme changes the height with the
 `account-menu-height` token in `light` and `dark` (for example `"account-menu-height": "32rem"`).
 
-Developers on `/desk/*` get the theme's layout like everyone else. The layout is kept; its
+Super users and developers on `/desk/*` get the theme's layout like everyone else. The layout is kept; its
 navigation shows the desk's pages in place of the app's.
 
 ## The built-in default
@@ -485,10 +485,10 @@ the sidebar of an app without menus disappears.
 | `notifications` | the notification bell | |
 | `company-switcher`, `org-switcher` | the working company and organization | |
 | `color-mode` | a light/dark toggle | |
-| `developer-badge` | a "Developer" tag | |
+| `developer-badge` | a "Super user" or "Developer" tag | |
 | `user-menu` | the account menu | |
 
-Any block may also set `when` (`user`, `developer`, `manager` or `admin`), `roles`
+Any block may also set `when` (`user`, `developer` for developers of the organization and super users, `manager` or `admin`), `roles`
 (a list; any one shows the block) and `hide_below` (`sm`, `md`, `lg`, `xl`). The
 `source` of the first `app-menu` or `nav` block picks the navigation the layout
 reads: `theme` (default), `desk` or `manage`. A `nav` block with `source: "footer"` reads the
@@ -824,9 +824,9 @@ instead of answering with an empty body. Unknown paths under `/web` (including
 
 ## Choosing a theme
 
-Developers can switch themes without the command line: **Settings → Appearance**
+Super users can switch themes without the command line: **Settings → Appearance**
 shows the built-in default and every installed theme with a preview drawn in its
 own colours. "Use this" calls `POST /api/ui/themes/active` with `{ "name": "ocean" }`
-(or `{ "name": null }` for the built-in default); it is developer-only.
+(or `{ "name": null }` for the built-in default); it is for super users only.
 
 ## Limits

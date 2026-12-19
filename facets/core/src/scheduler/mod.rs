@@ -187,6 +187,21 @@ impl crate::kernel::SchedulerHandle for AppScheduler {
         Ok(reply)
     }
 
+    async fn approval(
+        &self,
+        org: &str,
+        user: &str,
+        command: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        // Boxed, as above: the last approval makes the move, with the plugin's hooks.
+        let reply = Box::pin(crate::approvals::command(&self.state, org, user, command, payload))
+            .await
+            .map_err(|error| error.to_string())?;
+        self.wake(org);
+        Ok(reply)
+    }
+
     async fn check_messaging(&self, org: &str, kind: &str) -> Result<(), String> {
         crate::messaging::check_configured(&self.state, org, kind)
             .await

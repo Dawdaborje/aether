@@ -50,7 +50,7 @@ async function stub(page: Page, shell: unknown) {
 			route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 		if (pathname === '/api/auth/me') return json({ error: 'not authenticated' }, 401);
 		if (pathname === '/api/auth/methods')
-			return json({ primary_method: 'local', enabled_methods: ['local'], allow_registration: true });
+			return json({ primary_method: 'local', enabled_methods: ['local'] });
 		if (pathname === '/api/ui/theme')
 			return json({
 				name: 'sea',

@@ -1,13 +1,13 @@
 ---
 title: "System health"
-description: "The developer desk page and API that show whether the database, scheduler, plugin runtime and cache are working, with a status and a sentence for each."
+description: "The desk page and API that show whether the database, scheduler, plugin runtime and cache are working, with a status and a sentence for each."
 section: architecture
 status: stable
 order: 265
 ---
 # System health
 
-Developers open **`/desk/health`** (desk nav, developers only) to see whether the server is
+Super users open **`/desk/health`** (desk nav, super users only) to see whether the server is
 working, without reading logs. The page refreshes every 10 seconds while its tab is visible.
 
 ## What it checks
@@ -29,7 +29,7 @@ runtime details also appear on the [Mantle](mantle.md) page and in the runtime s
 
 ## API
 
-`GET /api/desk/health` (a signed-in developer only) returns `status`, the list of `checks`
+`GET /api/desk/health` (a signed-in super user only) returns `status`, the list of `checks`
 (`id`, `label`, `level`, `detail`), and the numbers behind them: `server` (version, uptime,
 development mode), `database` (answering, response time, organization count), `scheduler`
 (paused, the nodes that reported in), `plugins` (the runtime stats) and `cache`.

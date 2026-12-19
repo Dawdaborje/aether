@@ -1,9 +1,43 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { chooseLayout, layoutPrefKey, offeredLayouts, parseLayouts } from './layouts';
+import {
+	LAYOUTS,
+	cardFromColumns,
+	chooseLayout,
+	layoutPrefKey,
+	offeredLayouts,
+	parseLayouts
+} from './layouts';
+
+it('builds a card from the columns when the model has none', () => {
+	const columns = [
+		{ field: 'name', kind: '' },
+		{ field: 'status', kind: 'badge' },
+		{ field: 'due', kind: 'date' }
+	];
+	expect(cardFromColumns(columns)).toEqual({
+		title: 'name',
+		image: undefined,
+		badge: 'status',
+		date: 'due',
+		fields: ['due']
+	});
+	expect(cardFromColumns([])).toBeNull();
+	const company = [
+		{ field: 'logo', kind: 'avatar' },
+		{ field: 'is_default', kind: 'boolean' },
+		{ field: 'name', kind: '' }
+	];
+	expect(cardFromColumns(company)).toMatchObject({
+		title: 'name',
+		image: 'logo',
+		badge: undefined,
+		fields: ['is_default']
+	});
+});
 
 describe('parseLayouts', () => {
 	it('takes a list or a comma-separated attribute, once each, dropping unknown names', () => {
-		expect(parseLayouts(['grid', 'table', 'grid', 'kanban'])).toEqual(['grid', 'table']);
+		expect(parseLayouts(['grid', 'table', 'grid', 'nope'])).toEqual(['grid', 'table']);
 		expect(parseLayouts('Table, grid ,nope')).toEqual(['table', 'grid']);
 		expect(parseLayouts(undefined)).toEqual([]);
 	});
@@ -11,7 +45,8 @@ describe('parseLayouts', () => {
 
 describe('offeredLayouts', () => {
 	it('offers every layout when nobody names any, but only the drawable ones without a card', () => {
-		expect(offeredLayouts({ hasCard: true })).toEqual(['table', 'rows', 'grid', 'gallery']);
+		expect(offeredLayouts({ hasCard: true, hasBadge: true, hasDate: true })).toEqual([...LAYOUTS]);
+		expect(offeredLayouts({ hasCard: true })).toEqual(['table', 'rows', 'list', 'grid', 'gallery', 'feed']);
 		expect(offeredLayouts({ hasCard: false })).toEqual(['table', 'rows']);
 	});
 

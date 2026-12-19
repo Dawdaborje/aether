@@ -68,6 +68,8 @@ export const xmlTagMap = {
 	when: 'when',
 	composer: 'composer',
 	flow: 'flow',
+	blocks: 'blocks',
+	block_designer: 'block_designer',
 	call: 'call',
 	rail: 'rail',
 	orgchart: 'orgchart',

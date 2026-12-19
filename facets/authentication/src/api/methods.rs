@@ -19,7 +19,7 @@ pub async fn methods(
     let session_org = session
         .as_ref()
         .and_then(|s| s.org_database_id.as_ref())
-        // Empty means a developer who left their organization: none.
+        // Empty means a super user who left their organization: none.
         .filter(|db| !db.is_empty())
         .map(|db| OrgRef {
             slug: db.trim_start_matches("org_").to_string(),
@@ -63,17 +63,12 @@ pub async fn methods(
         enabled.push("oidc".into());
     }
 
-    let allow_registration = read("auth.allow_registration")
-        .await
-        .ok()
-        .flatten()
-        .and_then(|s| s.value.as_bool())
-        .unwrap_or(false);
+    let sign_up = aether_core::sign_up::rules(&state).await.public();
 
     Ok(Json(json!({
         "primary_method": primary,
         "enabled_methods": enabled,
-        "allow_registration": allow_registration,
+        "sign_up": sign_up,
         "org": org.map(|o| o.slug),
     })))
 }

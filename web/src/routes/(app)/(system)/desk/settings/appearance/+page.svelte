@@ -22,7 +22,7 @@
 	}
 
 	const client = useQueryClient();
-	// Picking a theme is for developers; others only see the editor.
+	// Picking a theme is for super users; others only see the editor.
 	const themesQuery = createQuery(() => ({
 		queryKey: ['themes', orgStore.current],
 		queryFn: async () => {
@@ -30,14 +30,14 @@
 			if (!res.ok) throw new Error('The themes could not be loaded.');
 			return (await res.json()) as { themes?: ThemeEntry[]; active?: string | null };
 		},
-		enabled: browser && authSession.isDeveloper,
+		enabled: browser && authSession.isSuperUser,
 		retry: 1
 	}));
 	const themes = $derived<ThemeEntry[]>(themesQuery.data?.themes ?? []);
 	/** The organization's active theme; null means the built-in default. */
 	const active = $derived<string | null>(themesQuery.data?.active ?? null);
 	const loading = $derived(
-		authSession.isDeveloper && themesQuery.isPending && !themesQuery.isError
+		authSession.isSuperUser && themesQuery.isPending && !themesQuery.isError
 	);
 	const activateMutation = createMutation(() => ({
 		mutationFn: async (name: string | null) => {
@@ -88,10 +88,10 @@
 	/** The editor is drawn again after the theme changes, so it edits the theme now active. */
 	let editorKey = $state(0);
 
-	// Picking the theme is for developers and adjusting it for `ui.customize`; anyone else is sent
+	// Picking the theme is for super users and adjusting it for `ui.customize`; anyone else is sent
 	// back to Settings.
 	$effect(() => {
-		if (!authSession.isLoading && !authSession.canCustomize && !authSession.isDeveloper) {
+		if (!authSession.isLoading && !authSession.canCustomize && !authSession.isSuperUser) {
 			void goto(resolve('/desk/settings'), { replaceState: true });
 		}
 	});
@@ -122,7 +122,7 @@
 		<h2 class="text-lg font-semibold tracking-tight">Appearance</h2>
 		<p class="text-sm text-muted-foreground">
 			The theme sets the colours, layout and navigation for this organization.
-			{#if authSession.isDeveloper}Install more themes as plugins.{/if}
+			{#if authSession.isSuperUser}Install more themes as plugins.{/if}
 		</p>
 	</div>
 
@@ -138,7 +138,7 @@
 			<p class="text-sm text-destructive" role="alert">{error}</p>
 		{/if}
 
-		{#if authSession.isDeveloper}
+		{#if authSession.isSuperUser}
 			<ul class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
 				{#each ordered as entry (entry.name ?? '__default__')}
 					{@const isActive = entry.name === active}

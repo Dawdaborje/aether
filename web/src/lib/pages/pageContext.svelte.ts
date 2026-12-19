@@ -57,6 +57,8 @@ export function classifyStatus(status: number): ErrorKind {
  */
 export class PageState {
 	plugin = $state('');
+	/** The address of the page, as the server resolves it. */
+	route = $state('');
 	/** The model the page is about (`<page model="note">`), when it names one. */
 	model = $state('');
 	params = $state<Record<string, string>>({});
@@ -108,11 +110,15 @@ export class PageState {
 	 * names a function of another plugin (a picker for a record that plugin owns); the server
 	 * still checks the person may call it, exactly as for a call made any other way.
 	 */
-	async call(fn: string, payload: Record<string, unknown> = {}): Promise<CallResult> {
+	async call(
+		fn: string,
+		payload: Record<string, unknown> = {},
+		options: { quiet?: boolean } = {}
+	): Promise<CallResult> {
 		if (this.record) payload = wholeIds(payload, this.record);
 		const dot = fn.indexOf('.');
-		if (dot > 0) return callPlugin(fn.slice(0, dot), fn.slice(dot + 1), payload);
-		return callPlugin(this.plugin, fn, payload);
+		if (dot > 0) return callPlugin(fn.slice(0, dot), fn.slice(dot + 1), payload, options);
+		return callPlugin(this.plugin, fn, payload, options);
 	}
 }
 

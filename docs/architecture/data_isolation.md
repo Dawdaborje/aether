@@ -139,4 +139,4 @@ invalidation also reaches that organization's company partitions.
   database and anything else.
 * `platform` tables follow the newest version of the plugin installed or upgraded anywhere. Organizations on different
   versions share one table layout. Fields an organization adds to a model do not reach `platform` models.
-* Only the kernel writes `platform` records. There is no screen for platform developers to edit them yet.
+* Only the kernel writes `platform` records. There is no screen for super users to edit them yet.

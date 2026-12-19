@@ -370,7 +370,7 @@
 								{#if step === 0}
 									The name your team sees across the app.
 								{:else if onAdmin}
-									This account manages the organization and can use the developer tools.
+									This account manages the organization and is a super user: it looks after the whole server.
 								{:else if onBridges}
 									Bridges connect Aether to outside services. Switch on the ones you plan to use;
 									you add their keys later.

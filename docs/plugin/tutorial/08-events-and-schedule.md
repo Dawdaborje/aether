@@ -233,7 +233,7 @@ aether -c aether.toml --command tasks.add --org main --arg title="Late and open"
 aether -c aether.toml --command tasks.mark_overdue --org main
 ```
 
-You should see `"marked": 1`, and the task now shows **Late** in the list. Developers can also see the schedule, run it
+You should see `"marked": 1`, and the task now shows **Late** in the list. Developers of the organization and super users can also see the schedule, run it
 now and look at its history under **Desk → Schedules**.
 
 ## What you learned

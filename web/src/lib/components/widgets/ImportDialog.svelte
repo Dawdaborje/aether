@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { NativeSelect } from '$lib/components/ui/native-select';
 	import { uploadMedia } from '$lib/media/api';
 	import { callPlugin } from '$lib/pages/pageContext.svelte';
@@ -86,6 +87,7 @@
 	$effect(() => {
 		if (!open) return;
 		reset();
+		fileName = '';
 		void call('templates', { model })
 			.then((data) => {
 				fields = (data.fields as Field[]) ?? [];
@@ -141,9 +143,13 @@
 		return { ...job?.mapping_used, columns: cols, key: key ? [key] : [], link_by };
 	}
 
-	function pick(event: Event) {
-		const file = (event.currentTarget as HTMLInputElement).files?.[0];
-		if (!file) return;
+	let input = $state<HTMLInputElement | null>(null);
+	let dragging = $state(false);
+	let fileName = $state('');
+
+	function pick(file: File | null | undefined) {
+		if (!file || busy || running) return;
+		fileName = file.name;
 		reset();
 		void attempt(async () => {
 			mediaKey = (await uploadMedia(file)).key;
@@ -174,13 +180,37 @@
 		</Dialog.Header>
 
 		<div class="space-y-4 text-sm">
-			<div class="flex flex-wrap items-center gap-2">
+			<div class="flex flex-col items-start gap-2">
+				<button
+					type="button"
+					disabled={busy || running}
+					class="flex w-full items-center justify-center gap-2 rounded-md border border-dashed px-3 py-6 text-muted-foreground transition hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 {dragging
+						? 'border-primary bg-accent'
+						: 'border-border'}"
+					ondragover={(event) => {
+						event.preventDefault();
+						dragging = true;
+					}}
+					ondragleave={() => (dragging = false)}
+					ondrop={(event) => {
+						event.preventDefault();
+						dragging = false;
+						pick(event.dataTransfer?.files[0]);
+					}}
+					onclick={() => input?.click()}
+				>
+					<AppIcon name="attachment" class="size-4" />
+					{fileName || 'Choose a CSV or Excel file, or drop it here'}
+				</button>
 				<input
+					bind:this={input}
 					type="file"
+					class="sr-only"
+					tabindex="-1"
 					accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 					aria-label="File to import"
 					disabled={busy || running}
-					onchange={pick}
+					onchange={(event) => pick(event.currentTarget.files?.[0])}
 				/>
 				{#if template}
 					<Button size="sm" variant="ghost" onclick={downloadTemplate}>Download a template</Button>

@@ -49,13 +49,14 @@ export function orgCrumbs(opts: {
 	return [...trail, { label: sectionLabel, href: `${base}/${section}` }, { label: detail }];
 }
 
-/** Settings › General (or Appearance), from `/desk/settings/<group>`. */
+/** Acme settings › General (or Appearance), for a page at or under `home.href`. */
 export function settingsCrumbs(
 	pathname: string,
-	groups: { slug: string; label: string }[]
+	groups: { slug: string; label: string }[],
+	home: { label: string; href: string }
 ): Crumb[] {
-	const slug = pathname.split('/desk/settings/')[1]?.split('/')[0];
-	if (!slug) return [{ label: 'Settings' }];
+	const slug = pathname.split(`${home.href}/`)[1]?.split('/')[0];
+	if (!slug) return [{ label: home.label }];
 	const label = slug === 'appearance' ? 'Appearance' : groups.find((g) => g.slug === slug)?.label;
-	return [{ label: 'Settings', href: '/desk/settings' }, { label: label ?? decoded(slug) }];
+	return [home, { label: label ?? decoded(slug) }];
 }

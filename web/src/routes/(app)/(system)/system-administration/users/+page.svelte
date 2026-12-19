@@ -150,7 +150,9 @@
 			id: 'flags',
 			header: '',
 			cell: ({ row }) =>
-				row.original.is_developer ? renderComponent(DataTableBadgeCell, { label: 'Developer' }) : ''
+				row.original.is_super_user
+					? renderComponent(DataTableBadgeCell, { label: 'Super user' })
+					: ''
 		}
 	]);
 

@@ -150,7 +150,7 @@ The answer is `{ text, model, steps: [{ tool, ok }], proposed_actions, incomplet
   newline-delimited JSON, the OpenAI-compatible and Anthropic event streams).
 
 Plugins' own `ai::complete` calls carry no tools and stream nothing: a plugin function returns one value. How streaming
-reaches jobs, pages and the usage log is planned in [Streaming AI results](ai-streaming.md).
+reaches jobs, pages and the usage log is planned in [Streaming AI results](../roadmap/ai-streaming.md).
 
 ## What it does not do
 

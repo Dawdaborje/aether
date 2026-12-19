@@ -1,0 +1,93 @@
+<script lang="ts">
+	import type { BlockHost } from './BlockList.svelte';
+	import type { Block } from './tree';
+
+	/** A small form of a block page: text boxes and one button that calls `function` with what was typed. */
+	let { block, host }: { block: Block; host: BlockHost } = $props();
+
+	interface Field {
+		name: string;
+		label: string;
+		type?: string;
+	}
+	const fields = $derived(Array.isArray(block.fields) ? (block.fields as Field[]) : []);
+	const uid = $props.id();
+	let busy = $state(false);
+	let error = $state<string | null>(null);
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (busy) return;
+		busy = true;
+		const typed = Object.fromEntries(new FormData(event.currentTarget as HTMLFormElement));
+		error = await host.send(String(block.function ?? ''), typed);
+		busy = false;
+	}
+</script>
+
+<form onsubmit={submit} aria-busy={busy}>
+	{#each fields as field (field.name)}
+		<label for="{uid}-{field.name}">{field.label}</label>
+		<input
+			id="{uid}-{field.name}"
+			name={field.name}
+			type={field.type === 'tel' ? 'tel' : 'text'}
+			autocapitalize={field.type === 'code' ? 'characters' : undefined}
+			autocomplete={field.type === 'tel' ? 'tel' : 'off'}
+			spellcheck={field.type === 'code' ? false : undefined}
+			required={field.type === 'code'}
+			maxlength="200"
+			aria-describedby={error ? `${uid}-error` : undefined}
+		/>
+	{/each}
+	{#if error}<p id="{uid}-error" role="alert">{error}</p>{/if}
+	<button disabled={busy}>{busy ? 'Loading…' : String(block.button ?? 'OK')}</button>
+</form>
+
+<style>
+	form {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+	label {
+		font-size: 0.9rem;
+		font-weight: 600;
+	}
+	input {
+		min-height: 2.75rem;
+		padding: 0.5rem 0.75rem;
+		border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+		border-radius: var(--b-radius);
+		background: transparent;
+		color: inherit;
+		/* Under 16px an iPhone zooms in on the box. */
+		font-size: 1.1rem;
+	}
+	button {
+		min-height: 2.75rem;
+		margin-top: 0.25rem;
+		border: 0;
+		border-radius: var(--b-radius);
+		background: var(--b-accent);
+		color: var(--b-on-accent);
+		font-weight: 600;
+		cursor: pointer;
+		&:disabled {
+			opacity: 0.6;
+			cursor: default;
+		}
+	}
+	p {
+		margin: 0;
+		padding: 0.6rem;
+		border-radius: var(--b-radius);
+		background: #fee2e2;
+		color: #7f1d1d;
+	}
+	input:focus-visible,
+	button:focus-visible {
+		outline: 3px solid var(--b-accent);
+		outline-offset: 2px;
+	}
+</style>

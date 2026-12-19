@@ -6,6 +6,8 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import UserAvatar from '$lib/components/auth/UserAvatar.svelte';
+	import AwaySetting from '$lib/approvals/AwaySetting.svelte';
+	import DeleteAccount from '$lib/auth/DeleteAccount.svelte';
 	import MfaCard from '$lib/auth/MfaCard.svelte';
 	import {
 		clearProfileAvatar,
@@ -195,7 +197,9 @@
 					<p class="text-xs text-muted-foreground">PNG, JPG, WebP or GIF, up to 2 MB.</p>
 				</aside>
 				<MfaCard />
+				<AwaySetting />
 			</div>
 		</div>
+		<DeleteAccount />
 	</div>
 {/if}

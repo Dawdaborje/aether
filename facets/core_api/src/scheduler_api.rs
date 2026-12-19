@@ -1,6 +1,6 @@
 //! Desk HTTP API for an organization's scheduled tasks and jobs.
 //!
-//! Developers only: unrestricted ones (`users.is_super_user`) in every organization, org-scoped
+//! Developers only: super users (`users.is_super_user`) in every organization, org-scoped
 //! ones (`organization_users.is_developer`) in theirs. Org is always an explicit `{db}` path
 //! segment so lists never mix organizations, and it is what access is checked against. Tasks are filtered to plugins installed in that org.
 
@@ -64,7 +64,7 @@ fn database_error(context: &str, error: impl std::fmt::Display) -> Response {
     failure(StatusCode::INTERNAL_SERVER_ERROR, "database error")
 }
 
-/// An unrestricted developer, or a developer of this organization only.
+/// A developer of this organization, or a super user.
 async fn require_developer(
     state: &AppState,
     headers: &HeaderMap,

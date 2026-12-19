@@ -8,17 +8,19 @@ type Principal =
 	| { status: 'anonymous' };
 
 const AUTH_CHANNEL = 'aether-auth';
+const TAB = Math.random().toString(36);
 
 /**
  * Tell other tabs/windows of this browser that the session cookie changed
  * (login or logout). They share one `aether_session` cookie, so stale in-memory
  * identity must be dropped. A full reload resets org/apps/notification stores too.
+ * This tab hears it as well and reloads; with `othersOnly` it does not, for a page that moves on by itself.
  */
-export function announceSessionChanged(): void {
+export function announceSessionChanged(othersOnly = false): void {
 	if (typeof BroadcastChannel === 'undefined') return;
 	try {
 		const channel = new BroadcastChannel(AUTH_CHANNEL);
-		channel.postMessage({ type: 'session-changed' });
+		channel.postMessage({ type: 'session-changed', skip: othersOnly ? TAB : undefined });
 		channel.close();
 	} catch {
 		/* private mode / unsupported */
@@ -30,7 +32,7 @@ function listenForSessionChanges(onChange: () => void): () => void {
 	try {
 		const channel = new BroadcastChannel(AUTH_CHANNEL);
 		channel.onmessage = (event: MessageEvent) => {
-			if (event.data?.type === 'session-changed') onChange();
+			if (event.data?.type === 'session-changed' && event.data.skip !== TAB) onChange();
 		};
 		return () => channel.close();
 	} catch {
@@ -64,15 +66,28 @@ class AuthSession {
 		return this.principal.status === 'user';
 	}
 
-	/**
-	 * Developers (the superuser account) get the developer tools, which are
-	 * built on top of this. Use it to hide or guard anything developer-only.
-	 */
-	get isDeveloper(): boolean {
-		return this.principal.status === 'user' && this.principal.me.user.is_developer;
+	/** Super user: the whole server, every organization. Use it to hide or guard server-wide pages. */
+	get isSuperUser(): boolean {
+		return this.principal.status === 'user' && this.principal.me.user.is_super_user;
 	}
 
-	/** May open the org Users page (owner, org_admin, user_manager). Being a developer is not enough. */
+	/**
+	 * May use the developer pages of the current organization: a super user, or a member a super user made a
+	 * developer of it.
+	 */
+	get isDeveloper(): boolean {
+		return (
+			this.isSuperUser ||
+			(this.principal.status === 'user' && this.principal.me.is_org_developer === true)
+		);
+	}
+
+	/** A super user working in an organization they are not a member of. */
+	get isVisiting(): boolean {
+		return this.principal.status === 'user' && this.principal.me.visiting === true;
+	}
+
+	/** May open the org Users page (owner, org_admin, user_manager). Being a super user or developer is not enough. */
 	get canManageUsers(): boolean {
 		return this.principal.status === 'user' && this.principal.me.can_manage_users === true;
 	}
@@ -91,14 +106,6 @@ class AuthSession {
 	/** May open Settings for the current org (owner, org_admin). */
 	get canManageOrg(): boolean {
 		return this.principal.status === 'user' && this.principal.me.can_manage_org === true;
-	}
-
-	/**
-	 * Developer of the current organization: a member an unrestricted developer made a
-	 * developer of this organization. Opens Schedules.
-	 */
-	get isOrgDeveloper(): boolean {
-		return this.principal.status === 'user' && this.principal.me.is_org_developer === true;
 	}
 
 	get isOwner(): boolean {

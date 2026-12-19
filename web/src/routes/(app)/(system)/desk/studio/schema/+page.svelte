@@ -12,6 +12,7 @@
 	import { createQuery } from '@tanstack/svelte-query';
 	import { authSession } from '$lib/auth/session.svelte';
 	import { landingPath } from '$lib/auth/landing';
+	import { orgStore } from '$lib/org/orgStore.svelte';
 	import { fetchSchema, type MigrationRow } from '$lib/studio/api';
 
 	onMount(() => {
@@ -19,9 +20,9 @@
 	});
 
 	const schema = createQuery(() => ({
-		queryKey: ['studio', 'schema'],
-		queryFn: fetchSchema,
-		enabled: browser && authSession.isDeveloper
+		queryKey: ['studio', 'schema', orgStore.current],
+		queryFn: () => fetchSchema(orgStore.current!),
+		enabled: browser && authSession.isDeveloper && !!orgStore.current
 	}));
 
 	let problemsOnly = $state(false);
@@ -81,7 +82,7 @@
 					<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
 						<h2 id="db-{db.database}" class="text-lg">{db.label}</h2>
 						<span class="font-mono text-xs text-muted-foreground"
-							>{schema.data.namespace}/{db.database}</span
+							>{db.namespace}/{db.database}</span
 						>
 						<span class="ml-auto text-sm text-muted-foreground">
 							{count(db.migrations, 'applied')} applied

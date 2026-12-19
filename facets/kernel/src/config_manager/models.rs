@@ -796,6 +796,9 @@ pub struct LoggingConfig {
     /// Written even when `file = false`. `--db-log-file` overrides it.
     #[serde(default)]
     pub db_filename: Option<String>,
+    /// Log what the database says. Default `true`; `false` keeps only its errors. `--no-db-log` turns it off.
+    #[serde(default = "default_true")]
+    pub database: bool,
 }
 
 fn default_log_dir() -> String {
@@ -814,6 +817,7 @@ impl Default for LoggingConfig {
             filename: default_log_filename(),
             stdout: true,
             db_filename: None,
+            database: true,
         }
     }
 }
@@ -892,6 +896,7 @@ mod logging_tests {
             filename: "kernel.log".into(),
             stdout: true,
             db_filename: None,
+            database: true,
         };
         assert_eq!(
             logging.file_path(Path::new("/srv/aether")).unwrap(),

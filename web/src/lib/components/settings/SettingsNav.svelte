@@ -4,21 +4,24 @@
 	import { authSession } from '$lib/auth/session.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { iconRef } from '$lib/icons';
-	import type { CatalogGroup } from '$lib/settings/api';
+	import { settingsHome, type CatalogGroup, type SettingsScope } from '$lib/settings/api';
 
-	let { groups = [] }: { groups?: CatalogGroup[] } = $props();
+	let { scope, groups = [] }: { scope: SettingsScope; groups?: CatalogGroup[] } = $props();
+
+	// Appearance, customization and save hooks belong to one organization.
+	const own = $derived(scope === 'organization');
 
 	const links = $derived([
 		...groups.map((group) => ({
 			label: group.label.replace(/ Settings$/i, ''),
-			href: `${base}/desk/settings/${group.slug}`,
+			href: `${base}${settingsHome[scope]}/${group.slug}`,
 			icon: iconRef(group.icon) ?? 'settings'
 		})),
-		// Choosing the theme is for developers; adjusting it needs `ui.customize` (the server checks both).
-		...(authSession.canCustomize || authSession.isDeveloper
+		// Choosing the theme is for super users; adjusting it needs `ui.customize` (the server checks both).
+		...(own && (authSession.canCustomize || authSession.isSuperUser)
 			? [{ label: 'Appearance', href: `${base}/desk/settings/appearance`, icon: 'palette' }]
 			: []),
-		...(authSession.canCustomize
+		...(own && authSession.canCustomize
 			? [
 					{ label: 'Customization', href: `${base}/desk/settings/customization`, icon: 'layout' },
 					// Hooks also need `hook.manage`; the server says so when it is missing.

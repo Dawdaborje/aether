@@ -78,6 +78,7 @@ backend = "local"
 # dir = "logs"                 # relative paths are under app_dir
 # filename = "aether.log"
 # stdout = true                # also write to stderr when file is on
+# database = true              # the database's own log lines; false keeps only its errors (--no-db-log)
 
 # [media.s3]
 # bucket = "aether-media"

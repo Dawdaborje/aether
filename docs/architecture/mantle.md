@@ -266,7 +266,9 @@ reconnects to clear the cached entries these signals cover, as the role watcher 
 
 ## Desk inspector
 
-Developers open **`/desk/mantle`** (desk nav, superuser only).
+Super users open **`/desk/mantle`** and see the whole server. A developer of an organization opens the same page and
+gets only that organization's row: the server leaves out the totals (`system` is `null` in `stats`) and answers 403 for any
+other organization.
 
 Three endpoints keep the page cheap however many organizations exist:
 

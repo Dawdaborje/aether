@@ -172,7 +172,7 @@ visitor who is not signed in gets the language their browser asks for. See
 
 You wrote no colours, fonts or spacing, and that is the point. Lists, forms, badges and status bars are drawn by the
 web app with whatever **theme** is active, so Tasks looks right in the default theme and in any other theme that is
-installed. A developer switches theme in **Settings → Appearance**. See [Themes](../../architecture/themes.md) for
+installed. A super user switches theme in **Settings → Appearance**. See [Themes](../../architecture/themes.md) for
 writing one. If you find yourself wanting to style one of your pages, check first whether a stock widget already does it.
 
 ## What you learned

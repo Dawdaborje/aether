@@ -105,7 +105,7 @@ aether -c aether.toml --upgrade-plugin tasks --org main
 ## 5. Hand it over
 
 The plugin is the folder. To give it to someone: put the folder in version control, or zip it. On their installation a
-developer can **Upload zip** under **Desk → Apps**, or unpack the folder and run `--load-plugins` and
+super user can **Upload zip** under **Desk → Apps**, or unpack the folder and run `--load-plugins` and
 `--install-plugin` as you did in chapter 1. See [Running Aether](../../architecture/running.md).
 
 To take a plugin off an organization:

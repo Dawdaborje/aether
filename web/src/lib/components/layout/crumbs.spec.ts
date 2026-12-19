@@ -46,14 +46,19 @@ describe('orgCrumbs', () => {
 
 describe('settingsCrumbs', () => {
 	const groups = [{ slug: 'mail', label: 'Email' }];
-	it('names the group', () => {
-		expect(settingsCrumbs('/desk/settings/mail', groups).map((c) => c.label)).toEqual([
-			'Settings',
-			'Email'
+	const own = { label: 'Acme settings', href: '/desk/settings' };
+	const global = { label: 'Global settings', href: '/system-administration/settings' };
+	it('names the level and the group', () => {
+		expect(settingsCrumbs('/desk/settings/mail', groups, own)).toEqual([own, { label: 'Email' }]);
+		expect(settingsCrumbs('/web/system-administration/settings/mail', groups, global)).toEqual([
+			global,
+			{ label: 'Email' }
 		]);
-		expect(settingsCrumbs('/desk/settings/appearance', groups).at(-1)?.label).toBe('Appearance');
+		expect(settingsCrumbs('/desk/settings/appearance', groups, own).at(-1)?.label).toBe(
+			'Appearance'
+		);
 	});
-	it('is just Settings on the index', () => {
-		expect(settingsCrumbs('/desk/settings', groups)).toEqual([{ label: 'Settings' }]);
+	it('is just the level on the index', () => {
+		expect(settingsCrumbs('/desk/settings', groups, own)).toEqual([{ label: 'Acme settings' }]);
 	});
 });

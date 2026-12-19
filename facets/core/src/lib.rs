@@ -2,7 +2,7 @@
 // re-exported here so every `crate::<module>` and `aether_core::<module>` path still works.
 pub use aether_core_base::{
     app_dir, cache, company_context, company_db, data_model, databases, error_pages, magic_link, media_image, org_admin, org_storage, roles,
-    secrets, services, session_cache, user_avatar,
+    secrets, services, session_cache, super_users, user_avatar,
 };
 
 pub use aether_kernel::{kernel, plugin_events};
@@ -17,6 +17,7 @@ pub mod config_manager;
 pub mod media;
 pub mod media_api;
 pub mod bridge_credentials;
+pub mod delete_account;
 pub mod export;
 pub mod import;
 pub mod inbound;
@@ -27,6 +28,7 @@ pub mod media_cleanup;
 pub mod member_mail;
 pub mod messaging;
 pub mod ai_jobs;
+pub mod approvals;
 pub mod automation;
 pub mod ocr_jobs;
 pub mod notifications;
@@ -39,5 +41,7 @@ pub mod request_log;
 pub mod scheduler;
 pub mod realtime;
 pub mod sfu;
+pub mod sign_up;
+pub mod start_ways;
 pub mod state;
 pub mod tenancy;

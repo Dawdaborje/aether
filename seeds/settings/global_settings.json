@@ -47,14 +47,6 @@
           "s_value": ["local"],
           "description": "Auth methods exposed on the login page and auth API.",
           "long_description": "Always include local unless the instance is IdP-only."
-        },
-        {
-          "id": "auth_allow_registration",
-          "label": "Allow Local Registration",
-          "s_key": "auth.allow_registration",
-          "s_value": false,
-          "description": "Permit self-service local account creation.",
-          "long_description": "When false, only administrators or IdP provisioning can create users."
         }
       ]
     },

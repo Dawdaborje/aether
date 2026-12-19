@@ -158,7 +158,7 @@ export interface ThemeNav {
 	footer?: NavItem[];
 }
 
-/** Where a block shows: signed-in users, developers, user managers or org admins. */
+/** Where a block shows: signed-in users, developers (super users included), user managers or org admins. */
 export type BlockWhen = 'user' | 'developer' | 'manager' | 'admin';
 
 /** One block of a composed layout region (validated by the server's `layout_blocks.rs`). */

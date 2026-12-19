@@ -300,3 +300,26 @@ pub async fn on_server(ctx: &PluginHostContext, command: &str, payload: &JsonVal
         .map_err(HostError::Message)?;
     Ok(json!({ "ok": true, "data": data }))
 }
+
+/// `approval::*`: always as the signed-in person who is calling, never as the plugin.
+pub async fn approval(ctx: &PluginHostContext, command: &str, mut payload: JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("approval::answer")?;
+    let JsonValue::Object(fields) = &mut payload else {
+        return Err(HostError::Message(format!("`{command}` takes an object")));
+    };
+    // A model is the calling plugin's unless it says whose.
+    fields.entry("plugin").or_insert_with(|| ctx.plugin_name.clone().into());
+    let user = ctx
+        .audit
+        .actor
+        .id()
+        .filter(|_| ctx.audit.actor.kind() == "user")
+        .ok_or_else(|| HostError::Denied("approvals are for a signed-in person".into()))?;
+    let scheduler = ctx
+        .services()?
+        .scheduler
+        .clone()
+        .ok_or_else(|| HostError::Message("approvals are not available here".into()))?;
+    let data = scheduler.approval(&ctx.database, user, command, &payload).await.map_err(HostError::Message)?;
+    Ok(json!({ "ok": true, "data": data }))
+}

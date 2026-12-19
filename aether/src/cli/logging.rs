@@ -113,6 +113,12 @@ fn resolve_db_log_file(args: &Args) -> Option<PathBuf> {
     logging.db_file_path(&base)
 }
 
+/// Whether the database's lines are logged: not with `--no-db-log` or `[logging] database = false`.
+fn db_log_on(args: &Args) -> bool {
+    let app_dir_override = args.app_dir.as_deref().map(absolute_from_cwd);
+    !args.no_db_log && peek_logging(peek_config_file(args).as_deref(), app_dir_override).0.database
+}
+
 /// Records from the embedded SurrealDB and its storage engines.
 fn is_db_target(target: &str) -> bool {
     let root = target.split("::").next().unwrap_or(target);
@@ -122,28 +128,39 @@ fn is_db_target(target: &str) -> bool {
 /// Sends SurrealDB's records to their own logger, everything else to the main one.
 struct Router {
     main: env_logger::Logger,
-    db: env_logger::Logger,
+    /// `None`: the database's lines go to the main log.
+    db: Option<env_logger::Logger>,
+    /// The most detailed database line to keep.
+    db_level: LevelFilter,
 }
 
 impl Router {
-    fn pick(&self, target: &str, module: Option<&str>) -> &env_logger::Logger {
+    /// Where a line goes, or `None` to drop it.
+    fn pick(&self, level: log::Level, target: &str, module: Option<&str>) -> Option<&env_logger::Logger> {
         // SurrealDB's tracing spans reach `log` with the target `tracing::span`; only their module path says whose they are.
-        if is_db_target(target) || module.is_some_and(is_db_target) { &self.db } else { &self.main }
+        if !(is_db_target(target) || module.is_some_and(is_db_target)) {
+            return Some(&self.main);
+        }
+        (level <= self.db_level).then(|| self.db.as_ref().unwrap_or(&self.main))
     }
 }
 
 impl log::Log for Router {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
-        self.pick(metadata.target(), None).enabled(metadata)
+        self.pick(metadata.level(), metadata.target(), None).is_some_and(|logger| logger.enabled(metadata))
     }
 
     fn log(&self, record: &log::Record) {
-        self.pick(record.target(), record.module_path()).log(record);
+        if let Some(logger) = self.pick(record.level(), record.target(), record.module_path()) {
+            logger.log(record);
+        }
     }
 
     fn flush(&self) {
         self.main.flush();
-        self.db.flush();
+        if let Some(db) = &self.db {
+            db.flush();
+        }
     }
 }
 
@@ -231,22 +248,26 @@ pub fn init_logger(args: &Args) {
     }
 
     builder.target(env_logger::Target::Pipe(Box::new(Fanout(main_sinks))));
-    if db_sinks.is_empty() {
+    let db_level = if db_log_on(args) { level } else { LevelFilter::Error };
+    if db_sinks.is_empty() && db_level == level {
         builder.init();
         return;
     }
-    let mut db_builder = env_logger::Builder::new();
-    db_builder
-        .filter_level(level)
-        .write_style(if split {
-            env_logger::WriteStyle::Never
-        } else {
-            env_logger::WriteStyle::Auto
-        })
-        .target(env_logger::Target::Pipe(Box::new(Fanout(db_sinks))));
-    let (main, db) = (builder.build(), db_builder.build());
-    let max = main.filter().max(db.filter());
-    if log::set_boxed_logger(Box::new(Router { main, db })).is_ok() {
+    let db = (!db_sinks.is_empty()).then(|| {
+        let mut db_builder = env_logger::Builder::new();
+        db_builder
+            .filter_level(level)
+            .write_style(if split {
+                env_logger::WriteStyle::Never
+            } else {
+                env_logger::WriteStyle::Auto
+            })
+            .target(env_logger::Target::Pipe(Box::new(Fanout(db_sinks))));
+        db_builder.build()
+    });
+    let main = builder.build();
+    let max = main.filter().max(db.as_ref().map_or(LevelFilter::Off, |db| db.filter()));
+    if log::set_boxed_logger(Box::new(Router { main, db, db_level })).is_ok() {
         log::set_max_level(max);
     }
 }
@@ -271,6 +292,12 @@ mod tests {
         for target in ["aether::server", "aether_core::databases", "hyper::proto"] {
             assert!(!is_db_target(target), "{target}");
         }
+    }
+
+    #[test]
+    fn db_log_is_on_unless_turned_off() {
+        assert!(db_log_on(&args_with(&[])));
+        assert!(!db_log_on(&args_with(&["--no-db-log"])));
     }
 
     #[test]

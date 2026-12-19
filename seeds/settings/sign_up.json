@@ -1,0 +1,78 @@
+{
+  "groups": [
+    {
+      "id": "sign_up",
+      "label": "Sign-up",
+      "color": "slate",
+      "icon": "user-plus",
+      "icon_type": "lucide",
+      "items": [
+        {
+          "id": "auth_sign_up_mode",
+          "label": "Who can create an account",
+          "s_key": "auth.sign_up.mode",
+          "s_value": "off",
+          "description": "`off`, `invited`, `approval` or `open`.",
+          "long_description": "`off`: an administrator creates every account. `invited`: only with an invitation. `approval`: an administrator accepts each request. `open`: anyone."
+        },
+        {
+          "id": "auth_sign_up_shop",
+          "label": "New people can shop and browse",
+          "s_key": "auth.sign_up.shop",
+          "s_value": false,
+          "description": "Shows when a shop plugin is installed."
+        },
+        {
+          "id": "auth_sign_up_join",
+          "label": "New people can join with an invitation",
+          "s_key": "auth.sign_up.join",
+          "s_value": true,
+          "description": "The invitation sets the role."
+        },
+        {
+          "id": "auth_sign_up_business",
+          "label": "New people can run a business",
+          "s_key": "auth.sign_up.business",
+          "s_value": false,
+          "description": "Creates a new organization; the person becomes its owner. Aether Enterprise only."
+        },
+        {
+          "id": "auth_sign_up_max_businesses",
+          "label": "Businesses one person can create",
+          "s_key": "auth.sign_up.max_businesses",
+          "s_value": 1,
+          "description": "1 to 100. Aether Enterprise only."
+        },
+        {
+          "id": "auth_sign_up_confirm_email",
+          "label": "Confirm the email address",
+          "s_key": "auth.sign_up.confirm_email",
+          "s_value": true,
+          "description": "Sends a 6-digit code before the account works."
+        },
+        {
+          "id": "auth_sign_up_limit",
+          "label": "Limit repeated sign-ups",
+          "s_key": "auth.sign_up.limit",
+          "s_value": true,
+          "description": "Slows down many attempts from one address."
+        },
+        {
+          "id": "auth_sign_up_ways",
+          "label": "What new people can choose",
+          "s_key": "auth.sign_up.ways",
+          "s_value": [
+            {
+              "id": "join",
+              "label": "Join with an invitation",
+              "words": "For staff and clients of a business",
+              "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\" fill=\"currentColor\"><path d=\"M28,6H4A2,2,0,0,0,2,8V24a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V8A2,2,0,0,0,28,6ZM25.8,8,16,14.78,6.2,8ZM4,24V8.91l11.43,7.91a1,1,0,0,0,1.14,0L28,8.91V24Z\"/></svg>",
+              "to": "join"
+            }
+          ],
+          "description": "The cards on the start screen. Edited on Administration > Sign-up."
+        }
+      ]
+    }
+  ]
+}

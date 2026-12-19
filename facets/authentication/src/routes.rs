@@ -1,7 +1,7 @@
 use aether_core::state::AppState;
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 
 use crate::{api, throttle};
@@ -21,6 +21,8 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/mfa/challenge/skip", post(api::mfa_challenge_skip))
         .route("/mfa/challenge/passkey/options", post(api::mfa_challenge_passkey_options))
         .route("/mfa/challenge/passkey/verify", post(api::mfa_challenge_passkey_verify))
+        .route("/sign-up", post(api::sign_up::start))
+        .route("/sign-up/confirm", post(api::sign_up::confirm))
         .route("/passkey/options", post(api::passkeys::sign_in_options))
         .route("/passkey/sign-in", post(api::passkeys::sign_in))
         .route_layer(axum::middleware::from_fn_with_state(state, throttle::limit_sign_in));
@@ -38,6 +40,13 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/mfa/passkeys/assert-options", post(api::passkeys::assert_options))
         .route("/mfa/passkeys/step-up", post(api::passkeys::step_up))
         .route("/methods", get(api::methods))
+        .route("/start", get(api::sign_up::choices))
+        .route("/start/join", post(api::sign_up::join))
+        .route("/sign-up/requests", get(api::sign_up::requests))
+        .route("/sign-up/requests/{id}", post(api::sign_up::decide))
+        .route("/invitations/{org}", get(api::sign_up::invitations).post(api::sign_up::invite))
+        .route("/invitations/{org}/{id}", delete(api::sign_up::revoke_invitation))
+        .route("/me/delete", post(api::sign_up::delete_me))
         .route("/logout", post(api::logout))
         .route("/me", get(api::me).patch(api::patch_me))
         .route(

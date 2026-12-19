@@ -11,6 +11,7 @@
 	import type { PageNode } from '$lib/dsl/types';
 	import PageRenderer from './PageRenderer.svelte';
 	import RecordActions from './RecordActions.svelte';
+	import ApprovalPanel from '$lib/approvals/ApprovalPanel.svelte';
 	import ChatterPanel from '$lib/chatter/ChatterPanel.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Alert from '$lib/components/ui/alert';
@@ -694,6 +695,10 @@
 		</div>
 	</Dialog.Content>
 </Dialog.Root>
+
+{#if page && chatterModel && recordKey}
+	<ApprovalPanel plugin={page.plugin} model={chatterModel} id={recordKey} version={page.tick} />
+{/if}
 
 {#if page && !chatterOff && chatterModel && recordKey}
 	<div class="mt-8 w-full">

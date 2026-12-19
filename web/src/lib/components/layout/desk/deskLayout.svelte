@@ -5,7 +5,7 @@
 	let { children } = $props();
 </script>
 
-<!-- The developer desk: the default layout with the desk's navigation. -->
+<!-- The desk: the default layout with the desk's navigation. -->
 <ComposedLayout def={deskLayout}>
 	{@render children()}
 </ComposedLayout>

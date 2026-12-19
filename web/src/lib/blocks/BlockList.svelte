@@ -1,0 +1,455 @@
+<script lang="ts" module>
+	import type { Block, Place, Side } from './tree';
+
+	/** What a block may ask of the page it stands on. */
+	export interface BlockHost {
+		values: Record<string, string>;
+		/** A picture's address, or null while it is not there. */
+		picture: (id: string) => string | null;
+		/** Calls a function of the plugin; answers what went wrong, if anything. */
+		send: (fn: string, payload: Record<string, unknown>) => Promise<string | null>;
+		/** In a designer: blocks are picked and dragged instead of used. */
+		edit?: {
+			selected: string | null;
+			place: Place | null;
+			label: (block: Block) => string;
+			pick: (id: string) => void;
+			drag: (id: string, event: DragEvent) => void;
+			over: (place: Place, event: DragEvent) => void;
+			end: () => void;
+		};
+	}
+</script>
+
+<script lang="ts">
+	import Self from './BlockList.svelte';
+	import BlockForm from './BlockForm.svelte';
+	import { colorOf, formatValue, hrefOf, inkOn } from './safe';
+	import { leaving } from './leaving';
+	import { rowsOf } from './tree';
+
+	let {
+		blocks,
+		host,
+		parent,
+		side
+	}: { blocks: Block[]; host: BlockHost; parent?: string; side?: Side } = $props();
+
+	const str = (value: unknown) => (typeof value === 'string' ? value : '');
+	const list = (value: unknown) => (Array.isArray(value) ? (value as Block[]) : []);
+	const size = (block: Block) =>
+		['s', 'm', 'l'].includes(str(block.size)) ? str(block.size) : 'm';
+	const align = (block: Block) =>
+		['left', 'center', 'right'].includes(str(block.align)) ? str(block.align) : 'left';
+	const shown = (block: Block) =>
+		formatValue(str(block.from) ? host.values[str(block.from)] : str(block.value), block.format);
+	const share = (block: Block) => {
+		const [part, whole] = [host.values[str(block.from)], host.values[str(block.of)]].map(Number);
+		return block.bar === true && whole > 0 && part >= 0
+			? Math.min(100, (part / whole) * 100)
+			: null;
+	};
+
+	/** The button whose address is being opened: a second tap must not ask for it again. */
+	let opening = $state<string | null>(null);
+	async function follow(block: Block, event: MouseEvent) {
+		if (opening) return event.preventDefault();
+		if ((block.link as { kind?: unknown } | undefined)?.kind !== 'local') return;
+		opening = block.id;
+		await leaving();
+		opening = null;
+	}
+
+	function near(block: Block, event: DragEvent) {
+		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const after = event.clientY > box.top + box.height / 2;
+		const next = blocks[blocks.indexOf(block) + 1]?.id;
+		host.edit?.over({ parent, side, before: after ? next : block.id }, event);
+	}
+	const marked = (before?: string) => {
+		const at = host.edit?.place;
+		return Boolean(at && at.parent === parent && at.side === side && at.before === before);
+	};
+</script>
+
+{#snippet draw(block: Block)}
+	{#if block.type === 'image'}
+		{@const url = host.picture(str(block.image))}
+		{#if url}
+			<img src={url} alt={str(block.alt)} class="picture {size(block)} {align(block)}" />
+		{:else if host.edit}
+			<div class="nopicture {size(block)} {align(block)}">{host.edit.label(block)}</div>
+		{/if}
+	{:else if block.type === 'heading'}
+		<h2 class="{size(block)} {align(block)}" style:color={colorOf(block.color)}>
+			{str(block.text)}
+		</h2>
+	{:else if block.type === 'text'}
+		<p class="{size(block)} {align(block)}" style:color={colorOf(block.color)}>{str(block.text)}</p>
+	{:else if block.type === 'button'}
+		{@const href = hrefOf(block.link, host.values)}
+		{@const color = colorOf(block.color)}
+		{#if href || host.edit}
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
+			<a
+				{href}
+				class="button"
+				aria-busy={opening === block.id}
+				onclick={(event) => void follow(block, event)}
+				class:outline={block.style === 'outline'}
+				class:auto={block.width === 'auto'}
+				style:--b-accent={color}
+				style:--b-on-accent={color && inkOn(color)}
+				>{opening === block.id ? 'Loading…' : str(block.text)}</a
+			>
+		{/if}
+	{:else if block.type === 'table'}
+		{@const head = block.header === true}
+		<table>
+			<tbody>
+				{#each rowsOf(block.cells) as row, r (r)}
+					<tr>
+						{#each row as cell, c (c)}
+							{#if head && r === 0}<th scope="col">{cell}</th>{:else}<td>{cell}</td>{/if}
+						{/each}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{:else if block.type === 'space'}
+		<div class="space {size(block)}"></div>
+	{:else if block.type === 'line'}
+		<hr />
+	{:else if block.type === 'form'}
+		<BlockForm {block} {host} />
+	{:else if block.type === 'cards'}
+		<ul class="cards" class:rows={block.layout === 'list'}>
+			{#each list(block.items) as item, at (at)}
+				{@const href = hrefOf(item.link, host.values)}
+				<li>
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
+					<a {href}>
+						<strong>{str(item.title)}</strong>
+						<span class="price">{str(item.detail)}</span>
+						{#if item.note}<small>{str(item.note)}</small>{/if}
+					</a>
+				</li>
+			{:else}
+				<li class="none">{str(block.empty)}</li>
+			{/each}
+		</ul>
+	{:else if block.type === 'code'}
+		<p class="code">{str(block.text)}</p>
+	{:else if block.type === 'figure'}
+		{@const value = shown(block)}
+		{@const part = share(block)}
+		{#if value}
+			<div class="figure">
+				<span>{str(block.label)}</span><strong>{value}</strong>
+				{#if part !== null}
+					<div class="bar" aria-hidden="true"><div style:width="{part}%"></div></div>
+				{/if}
+			</div>
+		{/if}
+	{:else if block.type === 'alert'}
+		{@const message = str(block.from) ? host.values[str(block.from)] : str(block.text)}
+		{#if message}<p class="alert" role="alert">{message}</p>{/if}
+	{:else if block.type === 'columns'}
+		<div class="columns">
+			{#each ['left', 'right'] as const as half (half)}
+				<div><Self blocks={list(block[half])} {host} parent={block.id} side={half} /></div>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+
+{#each blocks as block, at (block.id ?? at)}
+	{#if host.edit}
+		<!-- svelte-ignore a11y_no_static_element_interactions (the button inside picks it; dragging has buttons too) -->
+		<div
+			class="edit"
+			class:selected={host.edit.selected === block.id}
+			class:before={marked(block.id)}
+			data-block={block.id}
+			draggable="true"
+			ondragstart={(event) => {
+				event.stopPropagation();
+				host.edit?.drag(block.id, event);
+			}}
+			ondragover={(event) => near(block, event)}
+			ondragend={() => host.edit?.end()}
+		>
+			<button
+				type="button"
+				class="pick"
+				aria-pressed={host.edit.selected === block.id}
+				onclick={() => host.edit?.pick(block.id)}><span>{host.edit.label(block)}</span></button
+			>
+			<div inert={block.type !== 'columns'}>{@render draw(block)}</div>
+		</div>
+	{:else}
+		{@render draw(block)}
+	{/if}
+{/each}
+{#if host.edit}
+	<!-- svelte-ignore a11y_no_static_element_interactions (a place to drop on) -->
+	<div
+		class="end"
+		class:before={marked(undefined)}
+		class:wide={blocks.length === 0}
+		ondragover={(event) => host.edit?.over({ parent, side }, event)}
+	>
+		{#if blocks.length === 0}Drop here{/if}
+	</div>
+{/if}
+
+<style>
+	h2,
+	p {
+		margin: 0;
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+	}
+	h2 {
+		font-size: 1.5rem;
+		font-weight: 700;
+		line-height: 1.25;
+		&.s {
+			font-size: 1.15rem;
+		}
+		&.l {
+			font-size: 2rem;
+		}
+	}
+	p.s {
+		font-size: 0.85rem;
+	}
+	p.l {
+		font-size: 1.2rem;
+	}
+	.center {
+		text-align: center;
+		margin-inline: auto;
+	}
+	.right {
+		text-align: end;
+		margin-inline-start: auto;
+	}
+	.picture,
+	.nopicture {
+		display: block;
+		max-width: 100%;
+		border-radius: calc(var(--b-radius) / 2);
+		&.s {
+			width: 5rem;
+		}
+		&.m {
+			width: 9rem;
+		}
+		&.l {
+			width: 100%;
+		}
+	}
+	.nopicture {
+		padding: 1rem;
+		border: 1px dashed currentColor;
+		text-align: center;
+		opacity: 0.6;
+	}
+	.button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 2.75rem;
+		padding: 0.5rem 1rem;
+		border: 2px solid var(--b-accent);
+		border-radius: var(--b-radius);
+		background: var(--b-accent);
+		color: var(--b-on-accent);
+		font-weight: 600;
+		text-align: center;
+		text-decoration: none;
+		&[aria-busy='true'] {
+			opacity: 0.6;
+		}
+		&.outline {
+			background: transparent;
+			color: inherit;
+		}
+		&.auto {
+			width: fit-content;
+		}
+	}
+	.space {
+		height: 1.5rem;
+		&.s {
+			height: 0.5rem;
+		}
+		&.l {
+			height: 3rem;
+		}
+	}
+	hr {
+		width: 100%;
+		border: 0;
+		border-top: 1px solid currentColor;
+		opacity: 0.2;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	th,
+	td {
+		padding: 0.55rem 0.5rem;
+		border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+		text-align: start;
+		vertical-align: top;
+		overflow-wrap: anywhere;
+	}
+	th {
+		border-bottom: 2px solid var(--b-accent);
+		font-weight: 700;
+	}
+	tr:last-child td {
+		border-bottom: 0;
+	}
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+		gap: 0.75rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		&.rows {
+			grid-template-columns: 1fr;
+		}
+		a {
+			display: flex;
+			flex-direction: column;
+			gap: 0.25rem;
+			height: 100%;
+			padding: 0.9rem;
+			border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+			border-radius: var(--b-radius);
+			color: inherit;
+			text-decoration: none;
+		}
+		.price {
+			font-size: 1.15rem;
+			font-weight: 700;
+		}
+		small {
+			opacity: 0.75;
+		}
+	}
+	.code {
+		padding: 0.75rem;
+		border: 2px dashed var(--b-accent);
+		border-radius: var(--b-radius);
+		font-family: 'IBM Plex Mono', monospace;
+		font-size: 1.75rem;
+		font-weight: 700;
+		letter-spacing: 0.08em;
+		text-align: center;
+		user-select: all;
+	}
+	.figure {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.35rem 1rem;
+	}
+	.bar {
+		flex-basis: 100%;
+		height: 0.5rem;
+		overflow: hidden;
+		border-radius: 1rem;
+		background: color-mix(in srgb, currentColor 15%, transparent);
+		div {
+			height: 100%;
+			background: var(--b-accent);
+		}
+	}
+	.alert {
+		padding: 0.75rem;
+		border-radius: var(--b-radius);
+		background: #fee2e2;
+		color: #7f1d1d;
+	}
+	.columns {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.75rem;
+		> div {
+			display: flex;
+			flex-direction: column;
+			gap: 0.75rem;
+			min-width: 0;
+		}
+	}
+	a:focus-visible,
+	.pick:focus-visible {
+		outline: 3px solid var(--b-accent);
+		outline-offset: 2px;
+	}
+
+	.edit {
+		position: relative;
+		min-height: 1rem;
+		cursor: grab;
+		&:hover {
+			outline: 1px dashed var(--b-accent);
+			outline-offset: 3px;
+		}
+		&.selected {
+			outline: 2px solid var(--b-accent);
+			outline-offset: 3px;
+		}
+	}
+	/* Lies over the block; a column's own blocks lie over that. */
+	.pick {
+		position: absolute;
+		inset: 0;
+		border: 0;
+		background: transparent;
+		cursor: inherit;
+		span {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
+	.columns .edit {
+		z-index: 1;
+	}
+	.columns {
+		position: relative;
+		pointer-events: none;
+		> div {
+			pointer-events: auto;
+		}
+	}
+	.before::before {
+		content: '';
+		position: absolute;
+		inset: -0.5rem 0 auto;
+		height: 3px;
+		border-radius: 3px;
+		background: var(--b-accent);
+	}
+	.end {
+		position: relative;
+		min-height: 1rem;
+		&.wide {
+			padding: 1rem 0.25rem;
+			border: 1px dashed currentColor;
+			border-radius: 0.5rem;
+			font-size: 0.75rem;
+			text-align: center;
+			opacity: 0.6;
+		}
+	}
+</style>

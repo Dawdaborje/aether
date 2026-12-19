@@ -29,6 +29,7 @@ pub mod record_favorites_api;
 pub mod record_titles_api;
 pub mod routes;
 pub mod scheduler_api;
+pub mod super_users_api;
 pub mod theme_customize_api;
 pub mod ui_member;
 pub mod views_api;

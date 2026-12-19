@@ -35,7 +35,7 @@ In the model's JSON, next to `chatter`:
 | `keep_days` | organization setting | How long versions are kept; `0` keeps forever |
 | `fields` | `all` | `all`, or a list of field names to snapshot (others are not stored) |
 
-Fields flagged `encrypted` ([Field encryption](field_encryption.md)) are stored as ciphertext in versions too.
+Fields flagged `encrypted` ([Field encryption](../roadmap/field_encryption.md)) are stored as ciphertext in versions too.
 
 ## What is stored
 
@@ -124,7 +124,7 @@ A legal erasure request must not be defeated by history. Two tools, both audited
    which fields, why). Only an administrator may (`history::redact` capability and the `org_admin` role). The versions
    stay, saying who changed the record and when. It does not change the record itself (update it first), and it
    cannot be undone.
-2. **Crypto-shred**: for `encrypted` fields, destroying the key ([Field encryption](field_encryption.md)) makes every
+2. **Crypto-shred**: for `encrypted` fields, destroying the key ([Field encryption](../roadmap/field_encryption.md)) makes every
    version unreadable at once.
 
 The hash links ([Audit chain](audit_chain.md)) cover the *hash of the tombstoned content*, so a redaction does not

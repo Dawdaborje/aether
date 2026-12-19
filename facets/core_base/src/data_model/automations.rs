@@ -69,8 +69,8 @@ pub enum Action {
     Set(Map<String, Value>),
     Notify {
         to: Vec<Recipient>,
-        title: String,
-        body: String,
+        text: Text,
+        via: Vec<Channel>,
         link: Option<String>,
     },
     /// `action` is `<plugin>.<action>`.
@@ -88,6 +88,22 @@ pub enum Recipient {
     Field(String),
     Role(String),
     User(String),
+}
+
+/// What a `notify` says: written in the step, or a template from the plugin's catalogs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Text {
+    /// `{{field}}` placeholders.
+    Inline { title: String, body: String },
+    /// The catalog keys `<name>.subject` and `<name>.body`.
+    Template(String),
+}
+
+/// Where a `notify` is delivered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    App,
+    Email,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -173,10 +189,53 @@ struct RawAction {
 #[serde(deny_unknown_fields)]
 struct RawNotify {
     to: OneOrMany,
-    title: String,
-    body: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+    /// Strings, so `sms` is told why rather than refused as an unknown word.
+    #[serde(default)]
+    via: Option<Vec<String>>,
     #[serde(default)]
     link: Option<String>,
+}
+
+impl RawNotify {
+    /// What it says and where it goes, or what is wrong with them.
+    fn text_and_via(&self) -> Result<(Text, Vec<Channel>), String> {
+        let text = match (&self.template, &self.title, &self.body) {
+            (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+                return Err("`notify` has a `template` or a `title` and `body`, not both".into());
+            }
+            (Some(name), None, None) => {
+                let fits = !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.');
+                if !fits {
+                    return Err(format!("the template `{name}` is not lowercase letters, digits, `_` and `.`"));
+                }
+                Text::Template(name.clone())
+            }
+            (None, None, _) => return Err("`notify` needs a `template`, or a `title` and a `body`".into()),
+            (None, Some(_), None) => return Err("`notify` has a `title` but no `body`".into()),
+            (None, Some(title), Some(body)) => Text::Inline { title: title.clone(), body: body.clone() },
+        };
+        let via = match &self.via {
+            None => vec![Channel::App],
+            Some(names) if names.is_empty() => return Err("`via` names no channel".into()),
+            Some(names) => names
+                .iter()
+                .map(|name| match name.as_str() {
+                    "app" => Ok(Channel::App),
+                    "email" => Ok(Channel::Email),
+                    "sms" => Err("`via: sms` is not available: accounts have no phone number yet".to_string()),
+                    other => Err(format!("`via` is `app` or `email`, not `{other}`")),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        };
+        Ok((text, via))
+    }
 }
 
 #[derive(Deserialize)]
@@ -280,6 +339,14 @@ pub fn parse_saved(
 }
 
 impl AutomationDef {
+    /// The templates its `notify` steps name.
+    pub fn templates(&self) -> impl Iterator<Item = &str> {
+        self.actions.iter().filter_map(|action| match action {
+            Action::Notify { text: Text::Template(name), .. } => Some(name.as_str()),
+            _ => None,
+        })
+    }
+
     /// An installed definition read back: what was checked at load, so nothing is checked here.
     /// `when` stays in `body`: it is filled in with the triggering record's values before use.
     pub fn stored(model: &str, table: &str, version: &str, body: Value) -> Result<Self, String> {
@@ -309,6 +376,7 @@ impl AutomationDef {
                 if let Some(set) = action.set {
                     Ok(Action::Set(set))
                 } else if let Some(notify) = action.notify {
+                    let (text, via) = notify.text_and_via()?;
                     Ok(Action::Notify {
                         to: match notify.to {
                             OneOrMany::One(one) => vec![one],
@@ -317,8 +385,8 @@ impl AutomationDef {
                         .iter()
                         .map(|to| recipient(to))
                         .collect(),
-                        title: notify.title,
-                        body: notify.body,
+                        text,
+                        via,
                         link: notify.link,
                     })
                 } else if let Some(call) = action.call {
@@ -348,6 +416,26 @@ impl AutomationDef {
             creator: None,
         })
     }
+}
+
+/// The template keys `defs` use that `has` does not know, one problem each. `has` answers whether
+/// the plugin's base-language catalog holds a key.
+pub fn missing_templates(defs: &[AutomationDef], has: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut problems = Vec::new();
+    for def in defs {
+        for name in def.templates() {
+            for part in ["subject", "body"] {
+                let key = format!("{name}.{part}");
+                if !has(&key) {
+                    problems.push(format!(
+                        "automation `{}`: the template `{name}` needs `{key}` in the base-language catalog",
+                        def.name
+                    ));
+                }
+            }
+        }
+    }
+    problems
 }
 
 /// A `to` entry of a definition that was already checked.
@@ -548,6 +636,13 @@ impl Context<'_> {
     }
 
     fn notify(&self, raw: RawNotify, wrong: &mut Vec<String>) -> Option<Action> {
+        let (text, via) = match raw.text_and_via() {
+            Ok(found) => found,
+            Err(problem) => {
+                wrong.push(problem);
+                return None;
+            }
+        };
         let to = match raw.to {
             OneOrMany::One(one) => vec![one],
             OneOrMany::Many(many) => many,
@@ -575,12 +670,7 @@ impl Context<'_> {
                 }
             })
             .collect();
-        Some(Action::Notify {
-            to,
-            title: raw.title,
-            body: raw.body,
-            link: raw.link,
-        })
+        Some(Action::Notify { to, text, via, link: raw.link })
     }
 
     fn check_set(&self, name: &str, value: &Value, act_as: &str, wrong: &mut Vec<String>) {
@@ -882,5 +972,57 @@ mod tests {
         refused(json!({ "name": "triage", "surprise": 1 }), "surprise");
         let problems = check(&[one(json!({})), one(json!({}))]).unwrap_err();
         assert!(problems.iter().any(|p| p.contains("two automations are named `triage`")), "{problems:?}");
+    }
+
+    fn notify_of(def: &AutomationDef) -> (&Text, &[Channel]) {
+        match &def.actions[0] {
+            Action::Notify { text, via, .. } => (text, via),
+            other => panic!("not a notify: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_notify_names_a_template_or_inline_text() {
+        let templated = one(json!({ "do": [{ "notify": { "to": "role:lead", "template": "overdue", "via": ["app", "email"] } }] }));
+        let parsed = check(&[templated]).unwrap();
+        assert_eq!(notify_of(&parsed[0]), (&Text::Template("overdue".into()), &[Channel::App, Channel::Email][..]));
+        assert_eq!(parsed[0].templates().collect::<Vec<_>>(), ["overdue"]);
+
+        let inline = one(json!({ "do": [{ "notify": { "to": "role:lead", "title": "t", "body": "b" } }] }));
+        let parsed = check(&[inline]).unwrap();
+        assert_eq!(
+            notify_of(&parsed[0]),
+            (&Text::Inline { title: "t".into(), body: "b".into() }, &[Channel::App][..])
+        );
+        assert_eq!(parsed[0].templates().count(), 0);
+    }
+
+    #[test]
+    fn a_notify_must_be_one_kind_of_text() {
+        let step = |notify: Value| json!({ "do": [{ "notify": notify }] });
+        refused(step(json!({ "to": "role:lead", "template": "late", "title": "t" })), "template");
+        refused(step(json!({ "to": "role:lead" })), "title");
+        refused(step(json!({ "to": "role:lead", "title": "t" })), "body");
+        refused(step(json!({ "to": "role:lead", "template": "late", "via": [] })), "via");
+        refused(step(json!({ "to": "role:lead", "template": "late", "via": ["sms"] })), "phone");
+        refused(step(json!({ "to": "role:lead", "template": "Bad Name" })), "template");
+    }
+
+    #[test]
+    fn missing_template_keys_are_named() {
+        let file = one(json!({ "do": [{ "notify": { "to": "role:lead", "template": "overdue" } }] }));
+        let defs = check(&[file]).unwrap();
+        let problems = missing_templates(&defs, |key| key == "overdue.subject");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("overdue.body") && problems[0].contains("triage"), "{problems:?}");
+        assert!(missing_templates(&defs, |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_stored_definition_reads_template_and_via() {
+        let body = json!({ "name": "triage", "act_as": "agent", "on": { "create": true },
+            "do": [{ "notify": { "to": "role:lead", "template": "overdue", "via": ["email"] } }] });
+        let def = AutomationDef::stored("ticket", "ticket", "v", body).unwrap();
+        assert_eq!(notify_of(&def), (&Text::Template("overdue".into()), &[Channel::Email][..]));
     }
 }

@@ -157,14 +157,14 @@ in the organization, so upgrading a plugin changes its commands for that organiz
 
 ## Proposed kernel CLI (not built)
 
-These belong to the proposals in [the gaps roadmap](../architecture/gaps_roadmap.md) and are the first use of
+These belong to the proposals in [the gaps roadmap](../roadmap/gaps_roadmap.md) and are the first use of
 subcommands next to the existing flags.
 
 | Command | Design |
 |---|---|
-| `aether check [--plugin] [--org] [--json]` | [Verification](../architecture/verification.md) |
-| `aether preview --org <org> --change <change set>` | [Verification](../architecture/verification.md) |
-| `aether plugin preflight`, `aether plugin rollback` | [Verification](../architecture/verification.md) |
+| `aether check [--plugin] [--org] [--json]` | [Verification](../roadmap/verification.md) |
+| `aether preview --org <org> --change <change set>` | [Verification](../roadmap/verification.md) |
+| `aether plugin preflight`, `aether plugin rollback` | [Verification](../roadmap/verification.md) |
 | `aether import --org <org> --model <model> --file <file> [--dry-run]` | [Import and export](../architecture/import_export.md) |
 
 ## Audit chain

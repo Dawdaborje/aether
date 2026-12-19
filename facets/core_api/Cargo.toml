@@ -1,6 +1,6 @@
 [package]
 name = "aether_core_api"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 
 [features]
@@ -33,5 +33,6 @@ rand = "0.10"
 time = "0.3"
 
 [dev-dependencies]
+aether_authentication = { path = "../authentication" }
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"

@@ -94,6 +94,8 @@ pub struct PluginDbDefinition {
 impl From<PluginDbDefinition> for PluginDefinition {
     fn from(plugin: PluginDbDefinition) -> Self {
         Self {
+            // Checked when the manifest is read; the catalog row does not keep it.
+            aether: None,
             name: plugin.name,
             label: plugin.label,
             version: plugin.version,
