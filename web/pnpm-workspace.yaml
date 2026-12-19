@@ -3,6 +3,8 @@ allowBuilds:
   '@carbon/charts-svelte': true
   '@carbon/colors': true
   '@carbon/utils-position': true
+  '@tanstack/charts': false
+  skills: false
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@1.6.0
   vitest: 5.1.0
@@ -11,10 +13,6 @@ catalog:
 overrides:
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
-peerDependencyRules:
-  allowAny:
-    - vite
-    - vitest
-  allowedVersions:
-    vite: '*'
-    vitest: '*'
+  # replaces peerDependencyRules (removed in pnpm 13): accept any vite and vitest for peers
+  'vite:peer': '*'
+  'vitest:peer': '*'
