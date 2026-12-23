@@ -84,7 +84,8 @@ describe('the look', () => {
 		expect(pictureUrl({ type: 'image/png', data: 'iVBORw0KGgo=' })).toBe(
 			'data:image/png;base64,iVBORw0KGgo='
 		);
-		expect(pictureUrl({ type: 'image/svg+xml', data: 'AAAA' })).toBeNull();
+		expect(pictureUrl({ type: 'image/svg+xml', data: 'AAAA' })).toBe('data:image/svg+xml;base64,AAAA');
+		expect(pictureUrl({ type: 'image/gif', data: 'AAAA' })).toBeNull();
 		expect(pictureUrl({ type: 'image/png', data: '"onerror=' })).toBeNull();
 	});
 });

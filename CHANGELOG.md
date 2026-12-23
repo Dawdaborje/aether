@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A `band` header block for designed pages.** The block renderer (`<blocks>`) gains a `band` element — a two-colour diagonal
+  header (theme `accent` and a new optional `accent2`) with an optional logo, title and subtitle — for guest portals and other
+  pages people design themselves.
+- **SVG pictures in designed pages.** The block renderer and designer accept `image/svg+xml` for logos, image blocks and the
+  page background, kept as vector (not rasterised through a canvas). Safe because every picture is shown as a base64 `data:`
+  URL in an `<img>` or a CSS background, where an SVG's scripts and external loads never run.
 - **Sign-up.** People can create their own account, confirmed by a code sent to their address, and join with an invitation.
   Off until an administrator turns it on under *Administration > Sign-up*, which also lists
   who waits for an answer. *Members* invites people by link, code or email. People can delete their own account.
@@ -46,6 +52,11 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Changed
 
+- **Designed-page tables and form inputs read more clearly.** Tables (`<blocks>`) gain a rounded outer border with smaller
+  text and tighter cells; a form's text boxes are taller, so a voucher or code box stands out on a guest portal.
+- **Bare pages stay chrome-free for signed-in admins too.** A public `layout="bare"` page (such as a guest Wi-Fi portal) no
+  longer shows the floating manual button or the switcher modals when an administrator views it; it already hid the app's
+  sidebar and header.
 - **Plugin error details** go to super users and developers of the organization. Administrators of the organization now see only
   the plain message.
 - `GET /api/auth/me` and the sign-in answer no longer repeat `user.is_super_user` as `user.is_developer`; `me` says

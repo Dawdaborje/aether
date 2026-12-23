@@ -80,6 +80,13 @@
 		{:else if host.edit}
 			<div class="nopicture {size(block)} {align(block)}">{host.edit.label(block)}</div>
 		{/if}
+	{:else if block.type === 'band'}
+		{@const url = host.picture(str(block.image))}
+		<div class="band">
+			{#if url}<img src={url} alt={str(block.title)} class="brand" />{/if}
+			{#if str(block.title)}<strong>{str(block.title)}</strong>{/if}
+			{#if str(block.subtitle)}<span>{str(block.subtitle)}</span>{/if}
+		</div>
 	{:else if block.type === 'heading'}
 		<h2 class="{size(block)} {align(block)}" style:color={colorOf(block.color)}>
 			{str(block.text)}
@@ -280,6 +287,44 @@
 			width: fit-content;
 		}
 	}
+	.band {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.4rem;
+		/* shortcut: meant as a page's first block; its negative top margin bleeds to the card edges. */
+		margin: -1.5rem -1.5rem 0.5rem;
+		padding: 2rem 1.5rem 1.75rem;
+		border-radius: var(--b-radius) var(--b-radius) 0 0;
+		background: linear-gradient(
+			115deg,
+			var(--b-accent) 0%,
+			var(--b-accent) 45%,
+			var(--b-accent2, var(--b-accent)) 55%,
+			var(--b-accent2, var(--b-accent)) 100%
+		);
+		color: #fff;
+		text-align: center;
+	}
+	.band strong {
+		font-size: 1.4rem;
+		font-weight: 800;
+		line-height: 1.2;
+	}
+	.band span {
+		font-size: 0.95rem;
+		opacity: 0.92;
+	}
+	.band .brand {
+		width: 4.5rem;
+		height: 4.5rem;
+		margin-bottom: 0.25rem;
+		padding: 0.5rem;
+		border-radius: 50%;
+		background: #fff;
+		object-fit: contain;
+		box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+	}
 	.space {
 		height: 1.5rem;
 		&.s {
@@ -297,11 +342,16 @@
 	}
 	table {
 		width: 100%;
-		border-collapse: collapse;
+		border-collapse: separate;
+		border-spacing: 0;
+		border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+		border-radius: var(--b-radius);
+		overflow: hidden;
+		font-size: 0.85rem;
 	}
 	th,
 	td {
-		padding: 0.55rem 0.5rem;
+		padding: 0.4rem 0.55rem;
 		border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
 		text-align: start;
 		vertical-align: top;

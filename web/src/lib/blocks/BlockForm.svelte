@@ -55,8 +55,8 @@
 		font-weight: 600;
 	}
 	input {
-		min-height: 2.75rem;
-		padding: 0.5rem 0.75rem;
+		min-height: 3.4rem;
+		padding: 0.85rem 0.95rem;
 		border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
 		border-radius: var(--b-radius);
 		background: transparent;

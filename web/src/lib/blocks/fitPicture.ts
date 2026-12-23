@@ -4,6 +4,16 @@
  * Rejects when the file is not a picture.
  */
 export async function fitPicture(file: File, side: number, bytes: number): Promise<string> {
+	// An SVG is vector, so keep it whole as base64 rather than rasterise it through a canvas; its size is checked when it is kept.
+	if (file.type === 'image/svg+xml') {
+		const data = await new Promise<string>((resolve, reject) => {
+			const reader = new FileReader();
+			reader.onload = () => resolve(String(reader.result));
+			reader.onerror = () => reject(reader.error ?? new Error('could not read the picture'));
+			reader.readAsDataURL(file);
+		});
+		return data.slice(data.indexOf(',') + 1);
+	}
 	const url = URL.createObjectURL(file);
 	try {
 		const image = new Image();

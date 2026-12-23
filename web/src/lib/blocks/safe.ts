@@ -36,6 +36,7 @@ export function themeStyle(theme: unknown): string {
 	const vars: [string, string | undefined][] = [
 		['--b-accent', accent],
 		['--b-on-accent', accent && inkOn(accent)],
+		['--b-accent2', colorOf(t.accent2)],
 		['--b-text', colorOf(t.text)],
 		['--b-card', colorOf(t.card)],
 		['--b-back', colorOf(back.color)],
@@ -48,10 +49,10 @@ export function themeStyle(theme: unknown): string {
 	return vars.flatMap(([name, value]) => (value ? [`${name}:${value}`] : [])).join(';');
 }
 
-/** A picture as an address: PNG, JPEG or WebP in base64, never SVG. */
+/** A picture as an address: PNG, JPEG, WebP or SVG in base64. An SVG is safe here: a `data:` URL in an `<img>` or a CSS background never runs its scripts. */
 export function pictureUrl(answer: unknown): string | null {
 	const { type, data } = (answer ?? {}) as { type?: unknown; data?: unknown };
-	if (!['image/png', 'image/jpeg', 'image/webp'].includes(String(type))) return null;
+	if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(String(type))) return null;
 	if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
 	return `data:${String(type)};base64,${data}`;
 }

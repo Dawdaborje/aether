@@ -28,6 +28,10 @@
 	// the rest of the app needs a login up front.
 	const isPluginPage = $derived(page.route.id === '/(app)/(org)/[...slug]');
 
+	// A bare page (`<page layout="bare">`, e.g. a public guest portal, or `?embed`) carries no
+	// application chrome, so the manual button and modals do not belong on it either.
+	const bare = $derived(page.url.searchParams.has('embed') || page.data?.layout === 'bare');
+
 	let ready = $state(false);
 	/** Bootstrap: fetch to the API failed (process down, proxy refused, DB outage). */
 	let unavailable = $state(false);
@@ -163,7 +167,7 @@
 		<AppShell>
 			{@render children()}
 		</AppShell>
-		{#if authSession.isUser}
+		{#if authSession.isUser && !bare}
 			<CompanySwitcherModal />
 			<!-- Outside every layout: shows when no layout's manual button can be seen. -->
 			<ManualFab />
