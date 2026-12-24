@@ -57,6 +57,7 @@ describe('settingsCrumbs', () => {
 		expect(settingsCrumbs('/desk/settings/appearance', groups, own).at(-1)?.label).toBe(
 			'Appearance'
 		);
+		expect(settingsCrumbs('/desk/settings/edge', groups, own).at(-1)?.label).toBe('Edge');
 	});
 	it('is just the level on the index', () => {
 		expect(settingsCrumbs('/desk/settings', groups, own)).toEqual([{ label: 'Acme settings' }]);

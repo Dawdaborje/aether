@@ -49,6 +49,13 @@ export function orgCrumbs(opts: {
 	return [...trail, { label: sectionLabel, href: `${base}/${section}` }, { label: detail }];
 }
 
+/** Settings pages that are not a group of settings. */
+const OWN_PAGES: Record<string, string> = {
+	appearance: 'Appearance',
+	hooks: 'Save hooks',
+	edge: 'Edge'
+};
+
 /** Acme settings › General (or Appearance), for a page at or under `home.href`. */
 export function settingsCrumbs(
 	pathname: string,
@@ -57,6 +64,6 @@ export function settingsCrumbs(
 ): Crumb[] {
 	const slug = pathname.split(`${home.href}/`)[1]?.split('/')[0];
 	if (!slug) return [{ label: home.label }];
-	const label = slug === 'appearance' ? 'Appearance' : groups.find((g) => g.slug === slug)?.label;
+	const label = OWN_PAGES[slug] ?? groups.find((g) => g.slug === slug)?.label;
 	return [home, { label: label ?? decoded(slug) }];
 }

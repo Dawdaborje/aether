@@ -152,10 +152,10 @@ pub fn is_nexus_request(path: &str, jar: &CookieJar) -> bool {
 /// would make it forgeable from another site.
 ///
 /// Whether a request is a call to an inbound hook (`/api/hooks/...`), the mail provider's intake
-/// (`/api/mail/<organization>/<provider>`) or an office editor's call (`/api/wopi/...`). Both check a signature or secret of their own, never look at
+/// (`/api/mail/<organization>/<provider>`), Aether Edge (`/api/edge/<organization>/...`) or an office editor's call (`/api/wopi/...`). They check a signature or secret of their own, never look at
 /// cookies, and are called by other systems, which cannot pass the browser checks.
 pub fn is_inbound_hook(path: &str) -> bool {
-    path.starts_with("/api/hooks/") || path.starts_with("/api/mail/") || path.starts_with("/api/wopi/")
+    path.starts_with("/api/hooks/") || path.starts_with("/api/edge/") || path.starts_with("/api/mail/") || path.starts_with("/api/wopi/")
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -418,6 +418,8 @@ mod tests {
     #[test]
     fn only_the_hook_paths_skip_the_browser_checks_for_inbound_calls() {
         assert!(is_inbound_hook("/api/hooks/acme/payments/stripe"));
+        assert!(is_inbound_hook("/api/edge/acme/sync"));
+        assert!(!is_inbound_hook("/api/ui/edge"), "the page about the edge is a browser act");
         assert!(!is_inbound_hook("/api/hooksx"));
         assert!(is_inbound_hook("/api/mail/acme/postmark"), "the mail provider posts without cookies");
         assert!(is_inbound_hook("/api/wopi/files/abc/contents"), "the editor calls with its own token");

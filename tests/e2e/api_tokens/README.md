@@ -34,6 +34,7 @@ python3 record_api_e2e.py     # AETHER_USER2 / AETHER_PASSWORD2 name the second 
 python3 webhooks_e2e.py       # RECEIVER_PORT (default 19911) is where its receiver listens
 python3 import_e2e.py         # rows accumulate in the instance, so repeated runs get slower
 python3 inbound_e2e.py        # AETHER_ORG (default tok_org) is in the hook addresses
+python3 edge_e2e.py           # what Aether Edge calls
 python3 nexus_e2e.py          # the native app's API; at most 30 sign-ins a minute, so wait between runs
 ```
 

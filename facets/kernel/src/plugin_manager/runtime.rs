@@ -167,8 +167,18 @@ pub enum Executable {
     Script(Arc<super::script::ScriptProgram>),
 }
 
+/// The script a plugin ships for Aether Edge (`[edge] script`). It never runs here.
+pub struct EdgeScript {
+    pub source: String,
+    /// The text of `<script>.sig`; the edge checks it.
+    pub signature: Option<String>,
+    /// SHA-256 of both, so the edge fetches a script once.
+    pub hash: String,
+}
+
 pub struct LoadedPlugin {
     pub manifest: PluginManifest,
+    pub edge: Option<EdgeScript>,
     /// The plugin's models, from its `models/` files.
     pub models: Vec<crate::data_model::ModelDef>,
     /// How each model's fields are stored, by model name.
@@ -880,6 +890,8 @@ impl PluginRuntime {
         let models = self.load_models(&record, &artifact_path).await?;
         let rules = self.load_rules(&record, &artifact_path, &models).await?;
 
+        let edge = self.load_edge(&record, &artifact_path, &manifest).await?;
+
         let name = manifest.plugin.name.clone();
         let version = manifest.plugin.version.clone();
         if manifest.plugin.is_script() {
@@ -902,6 +914,7 @@ impl PluginRuntime {
             let schemas = crate::data_model::schemas_isolated(&models, |model| manifest.data_isolation(model), manifest.data.as_ref().map_or(&[][..], |data| data.see_all_roles.as_slice()));
             return Ok(LoadedPlugin {
                 manifest,
+                edge,
                 models,
                 schemas,
                 rules,
@@ -974,6 +987,7 @@ impl PluginRuntime {
         let schemas = crate::data_model::schemas_isolated(&models, |model| manifest.data_isolation(model), manifest.data.as_ref().map_or(&[][..], |data| data.see_all_roles.as_slice()));
         Ok(LoadedPlugin {
             manifest,
+            edge,
             models,
             schemas,
             rules,
@@ -1025,6 +1039,42 @@ impl PluginRuntime {
     }
 
     /// The rule files of this version, checked against its models.
+    async fn load_edge(
+        &self,
+        record: &PluginDbDefinition,
+        artifact_path: &Path,
+        manifest: &PluginManifest,
+    ) -> Result<Option<EdgeScript>, PluginRuntimeError> {
+        let Some(script) = manifest.edge.as_ref().and_then(|edge| edge.script.as_deref()) else {
+            return Ok(None);
+        };
+        let logical = script.trim_start_matches("./");
+        let signature = format!("{logical}.sig");
+        let layout = AppDir::new(self.inner.app_dir.as_path());
+        let index = match &record.revision {
+            Some(revision) => super::revisions::read_index(&layout, &record.name, revision).await?,
+            None => None,
+        };
+        // A revision keeps each file where it last changed, so the two may lie in different folders.
+        let place = |file: &str| -> Result<Option<PathBuf>, PluginRuntimeError> {
+            Ok(match &index {
+                Some(index) => match index.files.get(file) {
+                    Some(entry) => Some(layout.revision_dir(&record.name, &entry.revision)?.join(file)),
+                    None => None,
+                },
+                None => artifact_path.parent().map(|folder| folder.join(file)),
+            })
+        };
+        let missing = || std::io::Error::new(std::io::ErrorKind::NotFound, format!("{logical} is not in the package"));
+        let source = tokio::fs::read_to_string(place(logical)?.ok_or_else(missing)?).await?;
+        let signature = match place(&signature)? {
+            Some(path) => tokio::fs::read_to_string(path).await.ok(),
+            None => None,
+        };
+        let hash = sha256_hex(format!("{}\0{source}", signature.as_deref().unwrap_or_default()).as_bytes());
+        Ok(Some(EdgeScript { source, signature, hash }))
+    }
+
     async fn load_rules(
         &self,
         record: &PluginDbDefinition,
@@ -1834,6 +1884,7 @@ mod tests {
         let program = super::super::script::ScriptProgram::compile(kind, source)?;
         Ok(Arc::new(LoadedPlugin {
             manifest,
+            edge: None,
             models: Vec::new(),
             schemas: Default::default(),
             rules: Default::default(),

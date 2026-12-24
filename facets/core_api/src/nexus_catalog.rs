@@ -53,6 +53,9 @@ struct Entry {
     route: String,
     revision: String,
     requires: Vec<String>,
+    icon: Option<String>,
+    priority: Option<i64>,
+    home_card: bool,
 }
 
 fn entry(artifact: &Artifact) -> Option<Entry> {
@@ -68,7 +71,17 @@ fn entry(artifact: &Artifact) -> Option<Entry> {
         return None;
     }
     let requires = page.get("requires_widgets")?.as_array()?.iter().map(|w| w.as_str().map(str::to_string)).collect::<Option<Vec<_>>>()?;
-    Some(Entry { id, title: json!({ "key": title["key"], "default": title["default"] }), route, revision: text("revision").filter(|r| !r.is_empty())?, requires })
+    let home_card = page.get("home_card").and_then(Value::as_bool).unwrap_or(false);
+    Some(Entry {
+        id,
+        title: json!({ "key": title["key"], "default": title["default"] }),
+        route,
+        revision: text("revision").filter(|r| !r.is_empty())?,
+        requires,
+        icon: text("icon"),
+        priority: page.get("priority").and_then(Value::as_i64),
+        home_card,
+    })
 }
 
 /// Does the page's `roles` let this person see it? The one role `everyone` opens a page to every member of the
@@ -125,7 +138,18 @@ pub fn build(plugins: &[Plugin], workspaces: &[Workspace], artifacts: &[Artifact
         };
         let title = page.title["default"].as_str().unwrap_or("").to_string();
         groups.entry(group).or_insert((label, icon, Vec::new())).2.push((title, page.id.clone()));
-        pages.insert(page.id.clone(), json!({ "id": page.id, "title": page.title, "route": page.route, "revision": page.revision }));
+        let mut listing = json!({ "id": page.id, "title": page.title, "route": page.route, "revision": page.revision });
+        // Extra fields only when set, so an ordinary page keeps the lean wire shape.
+        if let Some(icon) = &page.icon {
+            listing["icon"] = json!(icon);
+        }
+        if let Some(priority) = page.priority {
+            listing["priority"] = json!(priority);
+        }
+        if page.home_card {
+            listing["home_card"] = json!(true);
+        }
+        pages.insert(page.id.clone(), listing);
     }
 
     let mut listed: Vec<(String, String, Value)> = groups
@@ -345,6 +369,23 @@ mod tests {
         let mut fields: Vec<_> = entry.keys().cloned().collect();
         fields.sort();
         assert_eq!(fields, ["id", "revision", "route", "title"], "no roles, no widgets, nothing the app should not see");
+    }
+
+    #[test]
+    fn a_home_card_carries_its_flags_and_stays_hidden_without_the_role() {
+        let (plugins, workspaces) = setup();
+        let mut card = page("contracts", "contracts.pulse", "Pulse", &["contracts.sales"], &["list"]);
+        card.page["home_card"] = json!(true);
+        card.page["priority"] = json!(10);
+        card.page["icon"] = json!("clock");
+        let org = own(&["contracts.sales"]);
+
+        let listed = build(&plugins, &workspaces, std::slice::from_ref(&card), &own(&["contracts.sales"]), &org);
+        let entry = listed["pages"][0].as_object().unwrap();
+        assert_eq!((entry["home_card"].as_bool(), entry["priority"].as_i64(), entry["icon"].as_str()), (Some(true), Some(10), Some("clock")));
+
+        let hidden = build(&plugins, &workspaces, &[card], &own(&[]), &org);
+        assert_eq!(hidden["pages"], json!([]), "no role, no card (NXS-SEC-83)");
     }
 
     #[tokio::test]

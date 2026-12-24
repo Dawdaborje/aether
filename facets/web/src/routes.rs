@@ -1,12 +1,13 @@
 use axum::Router;
 use axum::extract::Path as UrlPath;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use include_dir::{Dir, include_dir};
 use std::path::PathBuf;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 /// The web app compiled into this binary; empty unless it was built with `AETHER_EMBED_WEB=1`.
 static EMBEDDED: Dir<'static> = include_dir!("$AETHER_WEB_EMBED_DIR");
@@ -52,12 +53,18 @@ where
         None => {
             let build_dir = resolve_web_build_dir();
             let entry = build_dir.join(ENTRY);
-            Router::new().nest_service(
-                "/web",
-                ServeDir::new(&build_dir)
-                    .append_index_html_on_directories(false)
-                    .fallback(ServeFile::new(entry)),
-            )
+            Router::new()
+                .nest_service(
+                    "/web",
+                    ServeDir::new(&build_dir)
+                        .append_index_html_on_directories(false)
+                        .fallback(ServeFile::new(entry)),
+                )
+                // Without it a browser keeps an old page after a rebuild, and that page opens blank.
+                .layer(SetResponseHeaderLayer::if_not_present(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-cache"),
+                ))
         }
     };
     router.layer(CompressionLayer::new())

@@ -163,6 +163,7 @@ pub(super) async fn read_package(
     for declared in declared_files(&manifest) {
         files.insert(resolve_package_file(package_dir, declared).await?);
     }
+    files.extend(super::package::check_edge_script(package_dir, &manifest).await?);
     // Files a theme names in its token file (`css`, `icons`, also under `shell`), so a
     // restored revision has them too.
     for declared in declared_files(&manifest) {

@@ -1,7 +1,7 @@
 [plugin]
 name = "tokplug"
 label = "Token test"
-version = "0.11.0"
+version = "0.12.0"
 description = "Functions, models, events and hooks, to try API tokens, the record API, webhooks, hooks and imports."
 authors = [{ name = "Test", email = "test@example.com" }]
 dependencies = []
@@ -77,6 +77,14 @@ name = "broken"
 function = "on_broken"
 verify = "token"
 header = "x-api-key"
+
+# What Aether Edge does for the plugin (edge_e2e.py).
+[edge]
+state = "edge_state"
+done = "edge_done"
+login = "edge_login"
+script = "edge.rhai"
+ports = ["tcp:8728"]
 
 # Mail to support@<mail domain> calls on_mail; a reply to mail about a contact lands in the contact's chatter.
 [[mail_routes]]

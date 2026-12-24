@@ -34,11 +34,13 @@
 		card.categories.length === 0 || card.series.every((s) => s.values.every((v) => !v))
 	);
 
-	/** One row per category; series `i` is under `s{i}`. */
+	/** One row per category; series `i` is under `s{i}`. A line stops where a value is missing; other marks draw nothing. */
 	const rows = $derived(
 		card.categories.map((_, c) => {
 			const row: Record<string, number> = { c };
-			card.series.forEach((s, i) => (row[`s${i}`] = s.values[c] ?? 0));
+			card.series.forEach((s, i) => {
+				if (s.values[c] != null || card.kind !== 'line') row[`s${i}`] = s.values[c] ?? 0;
+			});
 			return row;
 		})
 	);
@@ -244,10 +246,15 @@
 							{#if card.kind === 'area'}
 								<Area seriesKey={s.key} fill={s.color} fillOpacity={0.25} />
 							{/if}
-							<Spline seriesKey={s.key} stroke={s.color} strokeWidth={2} />
+							<Spline
+								seriesKey={s.key}
+								stroke={s.color}
+								strokeWidth={2}
+								defined={(d: Record<string, number>) => d[s.key] !== undefined}
+							/>
 						{/each}
 						{#each series as s, i (s.key)}
-							{#each rows as d (d.c)}
+							{#each rows.filter((d) => d[s.key] !== undefined) as d (d.c)}
 								<Circle
 									cx={context.xScale(d.c) + bw}
 									cy={context.yScale(top(d.c, i))}

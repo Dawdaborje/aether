@@ -60,6 +60,7 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::nexus_api::routes())
         .merge(aether_core::webhooks_api::routes())
         .merge(aether_core::inbound::routes())
+        .merge(aether_core::edge::routes())
         .merge(crate::plugin_record_api::routes())
         .merge(crate::ai_chat::routes())
         .merge(crate::ui_prefs_api::routes())

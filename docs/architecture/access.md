@@ -90,7 +90,8 @@ a one-minute window held in memory (per server process):
 - `[public] max_requests_per_ip_per_minute` (default 300): page and plugin-call
   requests. Over the limit the answer is `429` with `Retry-After: 60`. Requests
   without a session cookie are refused before any database work. Logged-in
-  users are not limited.
+  users are not limited. Inbound hooks (`/api/hooks/...`) count only refused calls, per address
+  and organization, with the same number.
 - `[public] max_new_visitors_per_ip_per_minute` (default 30): new visitor
   identities, since each is a stored row.
 - `[public] max_login_attempts_per_ip_per_minute` (default 20): sign-in attempts

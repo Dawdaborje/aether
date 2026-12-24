@@ -98,7 +98,9 @@ it may listen to) and `bridges` (integrations it may call with `bridge::call`, s
 with API tokens and a generated OpenAPI description (see [API tokens, record API and webhooks](../architecture/api_and_webhooks.md)).
 `[setup]` says how a plugin is offered to somebody starting a business, what it asks them and which function gets the
 answers (see [Sign-up](../architecture/sign_up.md)).
-`[[inbound]]` entries are addresses outside systems call, checked by signature or key before the plugin runs (same page).
+`[[inbound]]` entries are addresses outside systems call, checked by signature or key before the plugin runs (see
+[API tokens, record API and webhooks](../architecture/api_and_webhooks.md)).
+`[edge]` says what Aether Edge does for the plugin near its devices: answer logins, run signed scripts on devices (see [Aether Edge](../architecture/edge.md)).
 `[[nexus.operations]]` entries are the plugin functions the native app (MyAether, code name Nexus) may call, besides the models offered in `[[api]]`; without any, it may call none. Each has a `name` pages call it by, the `function` it runs, `writes = true` for one that changes data (default: a read), `input` (name -> `string`, `text`, `int`, `decimal`, `bool` or `date`; at most 32) and `result`, the only fields of the answer the app is shown (at most 64; a read must list them). The function runs as the person, with roles, capabilities, record rules and audit as for any call. A write needs an `Idempotency-Key`, so a retry does not run it twice; a read whose `result` has `id` is paged with `limit` and `after`. An administrator turns the app off for the organization with the setting `nexus.enabled = false`.
 
 ```toml

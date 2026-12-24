@@ -4,6 +4,7 @@ pub mod api_tokens_api;
 pub mod mfa_api;
 pub mod nexus_api;
 pub mod nexus_catalog;
+pub mod nexus_theme;
 pub mod apps_api;
 pub mod audit_api;
 pub mod bridges_api;

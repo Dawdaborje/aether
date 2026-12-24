@@ -14,18 +14,19 @@
 	 * `<blocks source="guest_page" name="login" picture="guest_picture" fragment="time,code"/>`: a whole page drawn from
 	 * blocks a plugin answers, for pages people design themselves. `source` gets the page's values and `page` (the
 	 * `name`) and answers `{ theme, blocks, values, refresh_secs }`. `fragment` names values read after the `#` of the
-	 * address, which never reach the server. Blocks are data: words are drawn as words, never as HTML.
+	 * address, which never reach the server, but for those `send` names too: `source` gets them in the request's body, so a
+	 * page can ask for live figures. Blocks are data: words are drawn as words, never as HTML.
 	 */
 	let { node }: { node: PageNode } = $props();
 
 	const page = getPageState();
 	const pictures = pictureStore(page, () => text(node.picture));
-	const names = $derived(
-		(text(node.fragment) ?? '')
+	const list = (value: string | undefined) =>
+		(value ?? '')
 			.split(',')
 			.map((n) => n.trim())
-			.filter(Boolean)
-	);
+			.filter(Boolean);
+	const names = $derived(list(text(node.fragment)));
 
 	interface Answer {
 		theme?: Record<string, unknown>;
@@ -36,13 +37,22 @@
 	let answer = $state.raw<Answer | null>(null);
 	let failed = $state('');
 	let hash = $state(location.hash);
+	/** As JSON, so the page asks again when one of these changes and not for the rest of the `#`. */
+	const sent = $derived(
+		JSON.stringify(
+			fragmentValues(
+				hash,
+				list(text(node.send)).filter((n) => names.includes(n))
+			)
+		)
+	);
 
 	async function load() {
 		const fn = text(node.source);
 		if (!page || !fn) return;
 		const result = await page.call(
 			fn,
-			{ ...page.args, page: text(node.name) ?? '' },
+			{ ...JSON.parse(sent), ...page.args, page: text(node.name) ?? '' },
 			{ quiet: true }
 		);
 		// Visitors get plain words here, not the app's error dialog. A failed refresh leaves what is on screen and asks again.
@@ -53,6 +63,7 @@
 	$effect(() => {
 		void page?.plugin;
 		void JSON.stringify(page?.args ?? {});
+		void sent;
 		void load();
 	});
 	$effect(() => {
@@ -64,7 +75,8 @@
 
 	const host: BlockHost = {
 		get values() {
-			return { ...answer?.values, ...fragmentValues(hash, names) };
+			// What the server says is newer than what the address was opened with.
+			return { ...fragmentValues(hash, names), ...answer?.values };
 		},
 		picture: pictures.get,
 		async send(fn, payload) {

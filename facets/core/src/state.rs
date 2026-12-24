@@ -42,6 +42,8 @@ pub struct Limits {
     pub visitor_limiter: RateLimiter,
     /// Caps requests from callers who are not logged-in users, per client address.
     pub request_limiter: RateLimiter,
+    /// Blocks an address that had too many inbound hook calls refused by one organization. Accepted calls are not counted.
+    pub refused_hook_limiter: crate::access::ratelimit::FailureLimiter,
     /// Caps sign-in attempts per client address (password, magic link, OAuth).
     pub login_limiter: RateLimiter,
     /// Blocks a username that has collected too many failed passwords, from any address.
@@ -168,6 +170,7 @@ impl AppState {
             ip_policy: IpPolicy::from_config(&config.audit),
             visitor_limiter: RateLimiter::new(config.public.max_new_visitors_per_ip_per_minute),
             request_limiter: RateLimiter::new(config.public.max_requests_per_ip_per_minute),
+            refused_hook_limiter: crate::access::ratelimit::FailureLimiter::new(config.public.max_requests_per_ip_per_minute),
             login_limiter: RateLimiter::new(config.public.max_login_attempts_per_ip_per_minute),
             failed_login_limiter: crate::access::ratelimit::FailureLimiter::new(
                 config.public.max_failed_logins_per_user_per_minute,

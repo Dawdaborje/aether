@@ -261,6 +261,7 @@ pub(super) fn declared_files(manifest: &PluginManifest) -> Vec<&str> {
         .filter(|file| !file.is_empty())
         .chain(schemas)
         .chain(manifest.setup.iter().flat_map(|setup| setup.files()))
+        .chain(manifest.edge.iter().filter_map(|edge| edge.script.as_deref()))
         .collect()
 }
 
@@ -336,6 +337,22 @@ pub(super) fn check_one_code_file(
         return Err(CatalogError::BothWasmAndScript(manifest_path.to_path_buf()));
     }
     Ok(())
+}
+
+/// The script of `[edge]` compiles; gives its signature file (`<script>.sig`), if there is one. The edge checks the signature,
+/// because it does not trust this server.
+pub(super) async fn check_edge_script(package_dir: &Path, manifest: &PluginManifest) -> Result<Option<PathBuf>, CatalogError> {
+    let Some(script) = manifest.edge.as_ref().and_then(|edge| edge.script.as_deref()) else {
+        return Ok(None);
+    };
+    let source = package_dir.join(resolve_package_file(package_dir, script).await?);
+    let text = tokio::fs::read_to_string(&source).await.map_err(io_error(&source))?;
+    check_script(&source, &text)?;
+    let signature = format!("{script}.sig");
+    if tokio::fs::try_exists(package_dir.join(&signature)).await.unwrap_or(false) {
+        return resolve_package_file(package_dir, &signature).await.map(Some);
+    }
+    Ok(None)
 }
 
 /// A script must end in `.rhai` or `.lua` and compile: refused when the plugin is loaded or

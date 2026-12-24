@@ -12,7 +12,10 @@ export interface BoardFilter {
 	/** `period` (a named period or a from/to range), `select` (pick values) or `text`. */
 	kind: 'period' | 'select' | 'text';
 	value: unknown;
+	/** The values of a `select`; on a `period`, the quick choices in place of the usual ones. */
 	options?: BoardFilterOption[];
+	/** A `select` that holds one value, drawn as a dropdown. */
+	single?: boolean;
 }
 
 export interface Reading {
@@ -24,6 +27,13 @@ export interface Reading {
 	change: number | null;
 	/** Whether the change is good or bad news; a chart where lower is better turns it around. */
 	tone?: 'good' | 'bad' | 'flat';
+	/** Its own figures over time, drawn small under the number when the card has several readings. */
+	trend?: number[];
+	/** A few words under the number. */
+	note?: string | null;
+	/** In place of the card's own format and currency. */
+	format?: string | null;
+	currency?: string | null;
 }
 
 export interface TrendPoint {
@@ -69,6 +79,7 @@ export interface Series {
 	name: string;
 	key?: unknown;
 	measure: string;
+	/** One per category. On a `line` card a missing or null value leaves a gap: a month that is not over stops today. */
 	values: number[];
 	/** On a `combo` card: drawn as bars or a line (default: the first series bars, the rest lines). */
 	mark?: 'bar' | 'line';
@@ -188,6 +199,8 @@ export interface BoardData {
 	title?: string | null;
 	description?: string | null;
 	refresh_secs?: number;
+	/** Offers a Print button, which also saves a PDF. */
+	print?: boolean;
 	filters: BoardFilter[];
 	items: BoardItem[];
 }

@@ -10,9 +10,23 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - **A `band` header block for designed pages.** The block renderer (`<blocks>`) gains a `band` element — a two-colour diagonal
   header (theme `accent` and a new optional `accent2`) with an optional logo, title and subtitle — for guest portals and other
   pages people design themselves.
+- **Live figures on designed pages.** `<blocks>` takes `send`: which values after the `#` its `source` function gets too, in the
+  request's body. A value the server answers now wins over the same one after the `#`.
 - **SVG pictures in designed pages.** The block renderer and designer accept `image/svg+xml` for logos, image blocks and the
   page background, kept as vector (not rasterised through a canvas). Safe because every picture is shown as a base64 `data:`
   URL in an `<img>` or a CSS background, where an SVG's scripts and external loads never run.
+- **Home cards for the native app (MyAether).** A compiled page may carry `icon`, `priority` and `home_card`; the Nexus
+  catalog passes them on, so a plugin can mark a small page to show on the app's Home (role-gated like any page, hidden
+  when the person may not see it). `hr_attendance` ships the first: clock-in and recent days.
+- **The native app (MyAether) gets the organization's colours.** A new `GET /api/nexus/v1/theme` turns the active theme
+  into the app's own palette — twelve colours for light and dark, a corner radius, the product name and a logo address —
+  with an ETag. Colours out of range, or a text/background pair too hard to read, are refused and the app keeps its
+  built-in look; setup and the server check always stay on the app's own look (NXS-SEC-80).
+- **Boards: a calendar for date ranges, number tiles that fill the row, and Print.** A `period` filter opens quick choices beside two months;
+  readings may carry their own small trend line; a board with `print: true` prints alone or saves as a PDF.
+  A `null` in a line's values leaves a gap.
+- **Pages served from a folder are checked for a newer version** (`Cache-Control: no-cache`), so a page no longer opens blank after a rebuild.
+- **Board filters with one value.** A `select` filter with `single: true` is a dropdown instead of buttons for several values.
 - **Sign-up.** People can create their own account, confirmed by a code sent to their address, and join with an invitation.
   Off until an administrator turns it on under *Administration > Sign-up*, which also lists
   who waits for an answer. *Members* invites people by link, code or email. People can delete their own account.
@@ -50,6 +64,9 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - **Application logo** and **Favicon** in settings are chosen as pictures, scaled to 256 pixels and kept with the
   setting. A path or web address saved earlier still works.
 
+- **Aether Edge: Aether's side.** A plugin says in `[edge]` what the program near its devices does for it: answer logins, run its signed script
+  on devices, take results. One secret for each organization, under *Settings > Edge*. See [Aether Edge](docs/architecture/edge.md).
+
 ### Changed
 
 - **Designed-page tables and form inputs read more clearly.** Tables (`<blocks>`) gain a rounded outer border with smaller
@@ -57,11 +74,17 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - **Bare pages stay chrome-free for signed-in admins too.** A public `layout="bare"` page (such as a guest Wi-Fi portal) no
   longer shows the floating manual button or the switcher modals when an administrator views it; it already hid the app's
   sidebar and header.
+- **Inbound hooks: only refused calls count against the request limit**, per address and organization. A busy system with a right secret (such as the
+  NetOps edge with hundreds of guests) is no longer cut off at 300 calls a minute, and one wrong secret no longer shuts out other organizations.
 - **Plugin error details** go to super users and developers of the organization. Administrators of the organization now see only
   the plain message.
 - `GET /api/auth/me` and the sign-in answer no longer repeat `user.is_super_user` as `user.is_developer`; `me` says
   `is_org_developer` and `visiting` instead. `GET /api/ui/users` rows have `is_super_user`.
 - Long role descriptions are cut off with `…`; hovering one shows the whole text.
+
+### Fixed
+
+- **A webhook no longer answers `500` when a plugin deliberately refuses a call.** A plugin's own client error — a 4xx, such as a bad or expired one-time code at `POST /api/hooks/<org>/<plugin>/<name>` — now comes back as `422` ("the hook cannot take this"), telling the sender not to retry; only a genuine server-side failure still answers `500`.
 
 ## [0.5.1] - 2026-12-17
 

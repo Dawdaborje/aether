@@ -504,18 +504,20 @@ its charts and dashboards with it.
 | `source` | Function called with the page's route values and `filters` (the filter bar's values by filter name, left out until the bar has been drawn once). Answers a board, below. |
 | `drill` | Optional function called when a bar, slice, table row or pivot cell is clicked, with the route values plus `chart` (the item's `chart`, else its `id`), `segment` (dimension field → raw value), `filters`, `limit` and `offset`. Answers `{ columns: [{key, label}], rows: [{id?, cells}], total, limit, offset }`, shown in a pop-up with paging. Without it cards are not clickable. |
 
-A board is `{ title?, description?, refresh_secs?, filters: [], items: [] }`.
+A board is `{ title?, description?, refresh_secs?, print?, filters: [], items: [] }`. `print: true` adds a button that prints the
+board alone, or saves it as a PDF. `refresh_secs` under 5 is ignored.
 
 * **Filters** (`name`, `label`, `kind`, `value`): `period` (a named period such as `this_month`, or
-  `{from, to}`; the bar adds "Custom range"), `select` (pick values from `options: [{value, label}]`; the value
-  is a list) or `text`. The bar sends every value back under its name on each change; a name left out means
+  `{from, to}`, both days included; a calendar picks any range, and `options` replaces the usual named periods), `select` (pick values from `options: [{value, label}]`; the value
+  is a list; with `single: true` it is a dropdown that holds one value, still sent as a list) or `text`. The bar sends every value back under its name on each change; a name left out means
   "not drawn yet" (apply the default), an empty value means the person cleared it.
 * **Items** (`id`, `chart?`, `width?`, `card?`, `error?`): `width` is columns out of 12 (full width on a phone).
   An item with `error` shows the message in place of its card, so one failing chart never blanks the board.
 * **Cards** (`kind`): `number` (`readings: [{name, label, value, previous, change, tone?}]`, optional `target`,
-  `progress`, `status` (`on_track` or `behind`), `lower_is_better`, `trend: [{label, value}]`; `tone` is `good`,
+  `progress`, `status` (`on_track` or `behind`), `lower_is_better`, `trend: [{label, value}]`; several readings are tiles that fill the row, and each may have its own `trend`
+  (plain numbers), `note`, `format` and `currency`; `tone` is `good`,
   `bad` or `flat`, and decides the colour of the change), `bar` `stacked_bar` `row` `line` `area` (`categories`, `keys`, `series:
-  [{name, key, values}]`, `dimensions`), `pie` `donut` `funnel` (the first series; a funnel draws the stages from the largest down), `table` (`columns`, `rows: [{cells, keys}]`,
+  [{name, key, values}]`, `dimensions`; a `null` in a `line`'s values leaves a gap, so a running month stops today), `pie` `donut` `funnel` (the first series; a funnel draws the stages from the largest down), `table` (`columns`, `rows: [{cells, keys}]`,
   `totals`), `pivot` and `heatmap` (`rows`, `columns`, `matrix`, `row_totals`, `column_totals`, `grand`; a heatmap shades every
   cell and leaves out the totals), `map` (like a pie: `categories` that are country names or two or three letter codes,
   `series[0].values`; a bubble sits on each country, and categories that are not countries are listed under it),
@@ -702,7 +704,8 @@ checks protect the visitor, not your data.
 | `source` | The function that answers the page. It gets the page's route values, `query` (when the page declares any) and `page` (the `name`). |
 | `name` | Which page to ask for. |
 | `picture` | The function that answers one picture: `{ id }` → `{ "type": "image/png", "data": "<base64>" }` (png, jpeg, webp). Each is asked for once. |
-| `fragment` | Values read after the `#` of the address, such as `#time=60`. They are used in the browser and never sent to the server. |
+| `fragment` | Values read after the `#` of the address, such as `#time=60`. They are used in the browser and never sent to the server, but for those `send` names. |
+| `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. |
 
 `source` answers `{ theme, blocks, values, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
 When a function fails, its message is shown on the page itself: write it for visitors.
@@ -726,7 +729,7 @@ Each block has a `type` and an `id` that is unique on the page. An unknown type 
 | `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` with `bar: true` for a bar. Not drawn without a value. |
 | `alert` | `text` or `from`. Not drawn when empty. |
 
-`from` and `of` name a value of `values` or of the fragment. A `link` is `{ kind, value }`: `web` (https), `phone`, `whatsapp`, `route`
+`from` and `of` name a value of `values` or of the fragment; `values` wins when both have it. A `link` is `{ kind, value }`: `web` (https), `phone`, `whatsapp`, `route`
 (a page of this app) or `local` (http on a private address, such as the router the visitor is behind). `from` in place of
 `value` takes the address from a value.
 

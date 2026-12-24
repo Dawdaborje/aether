@@ -238,8 +238,9 @@ about the clock from a wrong secret. During the day after a rotation both secret
 - **No browser rules.** The route needs no session and has no CSRF check (other systems cannot pass them), and it never looks
   at cookies: a signed-in browser without the signature is refused like anyone else. It is the only route besides the token
   endpoints that is exempt, and `/api/ui/inbound/...` (managing hooks) is not.
-- **Limits.** The body is at most 1 MiB (`413` beyond, without reading the rest); calls count against the anonymous per-address
-  request budget.
+- **Limits.** The body is at most 1 MiB (`413` beyond, without reading the rest); calls that prove themselves are not limited. Refused
+  ones (`401`, `404`, `413`) are counted per address and organization: after `[public] max_requests_per_ip_per_minute` of them in a
+  minute, every call from there to that organization gets `429`.
 - **What the plugin gets.** The function runs as the kernel (`hook:<plugin>.<name>`), under the plugin's own capabilities, and
   is audited like any plugin call (with the caller's address). Its argument is
   `{ hook, body, raw, content_type, headers, query, received_at, remote_ip }`: `body` is the parsed JSON (or null), `raw` the

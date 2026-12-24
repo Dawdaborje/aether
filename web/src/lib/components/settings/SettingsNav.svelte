@@ -8,7 +8,7 @@
 
 	let { scope, groups = [] }: { scope: SettingsScope; groups?: CatalogGroup[] } = $props();
 
-	// Appearance, customization and save hooks belong to one organization.
+	// Appearance, customization, save hooks and the edge belong to one organization.
 	const own = $derived(scope === 'organization');
 
 	const links = $derived([
@@ -27,6 +27,9 @@
 					// Hooks also need `hook.manage`; the server says so when it is missing.
 					{ label: 'Save hooks', href: `${base}/desk/settings/hooks`, icon: 'zap' }
 				]
+			: []),
+		...(own && authSession.canManageOrg
+			? [{ label: 'Edge', href: `${base}/desk/settings/edge`, icon: 'network' }]
 			: [])
 	]);
 </script>

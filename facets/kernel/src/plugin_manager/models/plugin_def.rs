@@ -629,6 +629,9 @@ pub struct PluginManifest {
     /// Addresses outside systems may call (`[[inbound]]`); see [`PluginInboundDef`].
     #[serde(default)]
     pub inbound: Vec<PluginInboundDef>,
+    /// What Aether Edge does for the plugin (`[edge]`); see [`PluginEdgeDef`].
+    #[serde(default)]
+    pub edge: Option<PluginEdgeDef>,
     /// Mail addresses that belong to the plugin (`[[mail_routes]]`); see [`PluginMailRouteDef`].
     #[serde(default)]
     pub mail_routes: Vec<PluginMailRouteDef>,
@@ -1194,6 +1197,66 @@ pub struct PluginInboundDef {
     /// For `aether`: how far the signed time may be from now, in seconds (default 300).
     #[serde(default)]
     pub tolerance_secs: Option<u64>,
+}
+
+/// What Aether Edge does for the plugin: the program near an organization's devices, which runs scripts on them and answers
+/// their logins. It knows no plugin; everything it does is asked for here.
+///
+/// ```toml
+/// [edge]
+/// state = "edge_state"         # gives the devices, and the tasks to run on them
+/// done = "edge_done"           # gets the results
+/// login = "radius"             # gets the logins and usage records of the devices
+/// script = "edge.rhai"         # code that talks to a device
+/// ports = ["tcp:8728"]         # the only ports that script may open, on the device it was given
+/// ```
+///
+/// All keys are optional. A plugin with devices may run the script of a plugin it lists in `dependencies` or
+/// `optional_dependencies`, so a driver can ship only the script. The edge runs signed scripts only: the signature is the
+/// file `<script>.sig` beside the script.
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginEdgeDef {
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub done: Option<String>,
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub script: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<String>,
+}
+
+impl PluginEdgeDef {
+    fn validate(&self) -> Result<(), String> {
+        for (key, function) in [("state", &self.state), ("done", &self.done), ("login", &self.login)] {
+            if function.as_ref().is_some_and(|f| f.is_empty() || !f.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+                return Err(format!("`{key}` names one of the plugin's functions"));
+            }
+        }
+        if self.state.is_some() != self.done.is_some() {
+            return Err("`state` and `done` go together: one gives the tasks, the other gets the results".into());
+        }
+        if self.script.as_ref().is_some_and(|s| !s.ends_with(".rhai")) {
+            return Err("`script` must end in `.rhai`".into());
+        }
+        if self.script.is_none() && !self.ports.is_empty() {
+            return Err("`ports` are the ports `script` may open; there is no script".into());
+        }
+        if self.ports.len() > 16 {
+            return Err("at most 16 `ports`".into());
+        }
+        if let Some(bad) = self.ports.iter().find(|p| p.strip_prefix("tcp:").and_then(|n| n.parse::<u16>().ok()).is_none_or(|n| **p != format!("tcp:{n}") || n == 0)) {
+            return Err(format!("`{bad}` is not a port: write tcp:<number>, such as tcp:8728"));
+        }
+        if *self == Self::default() {
+            return Err("it is empty".into());
+        }
+        Ok(())
+    }
 }
 
 /// A mail address that belongs to one plugin function: mail sent to `<alias>@<the organization's mail domain>`
@@ -2107,6 +2170,9 @@ pub enum ManifestError {
     #[error("`[[inbound]]`: {0}")]
     Inbound(String),
 
+    #[error("`[edge]`: {0}")]
+    Edge(String),
+
     #[error("`[[mail_routes]]`: {0}")]
     MailRoute(String),
 
@@ -2314,6 +2380,9 @@ impl PluginManifest {
                     hook.name
                 )));
             }
+        }
+        if let Some(edge) = &manifest.edge {
+            edge.validate().map_err(ManifestError::Edge)?;
         }
         let mut aliases = std::collections::HashSet::new();
         for route in &manifest.mail_routes {
@@ -2528,6 +2597,22 @@ mod command_tests {
             ("unknown key", "[[nexus.operations]]\nname = \"a\"\nfunction = \"f\"\nresult = [\"x\"]\nextra = 1\n"),
         ] {
             assert!(matches!(parse(text), Err(ManifestError::Nexus(_) | ManifestError::Toml(_))), "{label}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_edge_section_says_what_it_needs() -> Result<(), ManifestError> {
+        let parse = |edge: &str| PluginManifest::parse(&format!("[plugin]\nname = \"p\"\nlabel = \"P\"\nversion = \"1.0.0\"\n[edge]\n{edge}"));
+        let edge = parse("state = \"edge_state\"\ndone = \"edge_done\"\nlogin = \"radius\"\nscript = \"edge.rhai\"\nports = [\"tcp:8728\"]\n")?.edge.unwrap_or_default();
+        assert_eq!((edge.login.as_deref(), edge.ports.len()), (Some("radius"), 1));
+        parse("script = \"edge.rhai\"\n")?;
+        for bad in [
+            "", "state = \"a\"\n", "done = \"a\"\n", "login = \"a b\"\n", "script = \"edge.lua\"\n", "ports = [\"tcp:80\"]\n",
+            "script = \"e.rhai\"\nports = [\"tcp:0\"]\n", "script = \"e.rhai\"\nports = [\"tcp:+80\"]\n", "script = \"e.rhai\"\nports = [\"udp:161\"]\n",
+            "script = \"e.rhai\"\nports = [\"tcp:70000\"]\n", "unknown = 1\n",
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
         }
         Ok(())
     }

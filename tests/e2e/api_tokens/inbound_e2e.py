@@ -7,31 +7,10 @@ what is let in and what is not. Needs an organization administrator (AETHER_USER
 import hashlib
 import hmac
 import json
-import os
 import time
-import urllib.error
-import urllib.request
 
 from e2e_lib import *
-
-USER2 = os.environ.get("AETHER_USER2", "bob")
-PASSWORD2 = os.environ.get("AETHER_PASSWORD2", "Test-pass-123")
-ORG = os.environ.get("AETHER_ORG", "tok_org")
-
-
-def post(path, body=b"", headers=None, method="POST"):
-    request = urllib.request.Request(BASE + path, data=body if method != "GET" else None, method=method, headers=headers or {})
-    try:
-        with urllib.request.urlopen(request) as response:
-            raw = response.read()
-            return response.status, (json.loads(raw) if raw else None)
-    except urllib.error.HTTPError as error:
-        raw = error.read()
-        try:
-            return error.code, json.loads(raw)
-        except Exception:
-            return error.code, raw.decode(errors="replace")
-
+from inbound_lib import ORG, PASSWORD2, USER2, post, sign_in
 
 def sign(secret, body):
     return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
@@ -40,14 +19,6 @@ def sign(secret, body):
 def aether_header(secret, body, t=None):
     t = int(time.time()) if t is None else t
     return f"t={t},v1=" + hmac.new(secret.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
-
-
-def sign_in(user, password):
-    b = Browser()
-    b.call("GET", "/api/auth/methods")
-    code, body = b.call("POST", "/api/auth/login", {"username": user, "password": password})
-    check(f"{user} signs in", code == 200, (code, body))
-    return b
 
 
 admin = sign_in(USER, PASSWORD)
@@ -164,5 +135,15 @@ code, answer = post(URL("payments"), payload, {"x-signature": sign(secrets["paym
 check("and the address is dead again", code == 404, (code, answer))
 code, body_ = admin.call("DELETE", "/api/ui/inbound/tokplug/payments")
 check("removing twice is a 404", code == 404, (code, body_))
+
+# --- the request limit (300 a minute): only refused calls count. Last, because this address is shut out for a minute after it.
+codes = {post(URL("key"), b"x", {"x-api-key": rotated["secret"]})[0] for _ in range(350)}
+check("350 good calls in a row all pass", codes == {200}, codes)
+codes = [post(URL("key"), b"x", {"x-api-key": "wrong"})[0] for _ in range(310)]
+check("wrong secrets are refused, and after 300 shut out", set(codes) == {401, 429} and codes[-1] == 429, set(codes))
+code, answer = post(URL("key"), b"x", {"x-api-key": rotated["secret"]})
+check("a good secret does not get past the block", code == 429, (code, answer))
+code, answer = post("/api/hooks/other_org/tokplug/key", b"x", {"x-api-key": "wrong"})
+check("another organization still answers this address", code in (401, 404), (code, answer))
 
 finish()
