@@ -234,6 +234,10 @@ pub trait Columns {
     fn searchable(&self, _field: &str) -> bool {
         false
     }
+    /// Whether that index also finds words by their beginning.
+    fn partial(&self, _field: &str) -> bool {
+        false
+    }
 }
 
 impl Columns for ModelSchema {
@@ -264,6 +268,10 @@ impl Columns for ModelSchema {
     fn searchable(&self, field: &str) -> bool {
         self.is_fulltext(field)
     }
+
+    fn partial(&self, field: &str) -> bool {
+        self.is_fulltext_partial(field)
+    }
 }
 
 /// Field names used as they are, for system tables without a model.
@@ -292,6 +300,8 @@ fn validate_ident(name: &str) -> Result<(), QueryError> {
 pub struct Compiled {
     pub sql: String,
     pub binds: Vec<(String, Value)>,
+    /// How many `search` terms are numbered; `None` when they are not ([`compile_filter`]).
+    pub searches: Option<usize>,
 }
 
 impl Filter {
@@ -338,6 +348,16 @@ impl Filter {
             Filter::Never => Vec::new(),
         }
     }
+
+    /// Whether any part of the filter is a `search`.
+    pub fn searches(&self) -> bool {
+        match self {
+            Filter::And(parts) | Filter::Or(parts) => parts.iter().any(Filter::searches),
+            Filter::Not(inner) => inner.searches(),
+            Filter::Cmp { op, .. } => *op == Op::Search,
+            Filter::Never => false,
+        }
+    }
 }
 
 /// Turn a filter into a `WHERE` condition (without the keyword); an empty string matches all.
@@ -351,8 +371,36 @@ pub fn compile_filter(
     if filter.is_empty() {
         return Ok(out);
     }
-    out.sql = compile_node(filter, columns, prefix, &mut out.binds)?;
+    out.sql = compile_node(filter, columns, prefix, &mut out)?;
     Ok(out)
+}
+
+/// [`compile_filter`] with the `search` terms numbered from 1 (`@1@`), so that `search::score(n)` can rank by
+/// them. Only one piece of a statement may be compiled this way: the numbers would clash.
+pub fn compile_ranked(
+    filter: &Filter,
+    columns: &dyn Columns,
+    prefix: &str,
+) -> Result<Compiled, QueryError> {
+    let mut out = Compiled { searches: Some(0), ..Compiled::default() };
+    if !filter.is_empty() {
+        out.sql = compile_node(filter, columns, prefix, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// What a part-word index can look for in `text`: its runs of letters and of digits, as the index cuts them,
+/// without those of one character. The index holds beginnings of two characters and more, and a single
+/// piece it does not hold (`-`, `a`) would make the whole search find nothing.
+pub fn index_words(text: &str) -> String {
+    let class = |c: char| if c.is_alphabetic() { 1 } else if c.is_numeric() { 2 } else { 0 };
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .chunk_by(|a, b| class(*a) == class(*b))
+        .filter(|run| run.len() > 1 && class(run[0]) != 0)
+        .map(|run| run.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn bind(binds: &mut Vec<(String, Value)>, prefix: &str, value: Value) -> String {
@@ -365,7 +413,7 @@ fn compile_node(
     node: &Filter,
     columns: &dyn Columns,
     prefix: &str,
-    binds: &mut Vec<(String, Value)>,
+    out: &mut Compiled,
 ) -> Result<String, QueryError> {
     match node {
         Filter::And(parts) | Filter::Or(parts) => {
@@ -376,7 +424,7 @@ fn compile_node(
             };
             let mut pieces = Vec::new();
             for part in parts {
-                pieces.push(compile_node(part, columns, prefix, binds)?);
+                pieces.push(compile_node(part, columns, prefix, out)?);
             }
             Ok(match pieces.len() {
                 0 => empty.to_string(),
@@ -386,9 +434,9 @@ fn compile_node(
         }
         Filter::Not(inner) => Ok(format!(
             "!({})",
-            compile_node(inner, columns, prefix, binds)?
+            compile_node(inner, columns, prefix, out)?
         )),
-        Filter::Cmp { field, op, value } => compile_cmp(field, *op, value, columns, prefix, binds),
+        Filter::Cmp { field, op, value } => compile_cmp(field, *op, value, columns, prefix, out),
         Filter::Never => Ok("false".to_string()),
     }
 }
@@ -405,9 +453,10 @@ fn compile_cmp(
     value: &Value,
     columns: &dyn Columns,
     prefix: &str,
-    binds: &mut Vec<(String, Value)>,
+    out: &mut Compiled,
 ) -> Result<String, QueryError> {
     let column = columns.column(field)?;
+    let Compiled { binds, searches, .. } = out;
     match op {
         Op::Null => {
             let wants_empty = value
@@ -475,8 +524,17 @@ fn compile_cmp(
                     "`{field}` has no fulltext index: set `\"index\": \"fulltext\"` on it, or use `like`"
                 )));
             }
-            let placeholder = bind(binds, prefix, Value::String(text.to_string()));
-            Ok(format!("{column} @@ {placeholder}"))
+            let words = if columns.partial(field) { index_words(text) } else { text.to_string() };
+            if words.is_empty() {
+                // Nothing the index can hold, such as one letter: look for it anywhere instead.
+                return compile_cmp(field, Op::Like, value, columns, prefix, out);
+            }
+            let placeholder = bind(binds, prefix, Value::String(words));
+            let number = searches.as_mut().map(|count| {
+                *count += 1;
+                count.to_string()
+            });
+            Ok(format!("{column} @{}@ {placeholder}", number.unwrap_or_default()))
         }
         Op::NotLike | Op::StartsWith | Op::EndsWith => {
             let text = value
@@ -779,6 +837,24 @@ mod tests {
         fn searchable(&self, _field: &str) -> bool {
             true
         }
+        fn partial(&self, field: &str) -> bool {
+            field == "part"
+        }
+    }
+
+    #[test]
+    fn searches_are_numbered_for_ranking_and_a_part_word_search_drops_what_its_index_lacks() -> Result<(), QueryError> {
+        let of = filter(json!({ "or": [{ "name": { "search": "INV-2024 a" } }, { "part": { "search": "INV-2024 a" } }] }))?;
+        let ranked = compile_ranked(&of, &Searchable, "f")?;
+        assert_eq!(ranked.sql, "(name @1@ $f0 OR part @2@ $f1)");
+        assert_eq!(ranked.searches, Some(2));
+        assert_eq!(ranked.binds[0].1, "INV-2024 a");
+        assert_eq!(ranked.binds[1].1, "INV 2024");
+        assert_eq!(compile_filter(&of, &Searchable, "f")?.sql, "(name @@ $f0 OR part @@ $f1)");
+        // One letter is looked for anywhere.
+        let short = compile_ranked(&filter(json!({ "part": { "search": "é" } }))?, &Searchable, "f")?;
+        assert!(short.sql.contains("string::contains") && short.searches == Some(0), "{}", short.sql);
+        Ok(())
     }
 
     #[test]

@@ -157,6 +157,30 @@ describe('<blocks>', () => {
 		expect(JSON.stringify(call.mock.calls)).not.toContain('3600');
 	});
 
+	it('sends only the fragment values `send` names, and shows the newer figures of the server', async () => {
+		location.hash = '#voucher=ABCD&time=60&out=x';
+		call.mockResolvedValue({
+			ok: true,
+			data: {
+				blocks: [{ id: 'a', type: 'figure', label: 'Time left', from: 'time', format: 'duration' }],
+				values: { time: '7200' }
+			}
+		});
+		await render(BlocksWidget, {
+			node: {
+				type: 'blocks',
+				source: 'src',
+				name: 'on',
+				fragment: 'voucher,time',
+				send: 'voucher,out'
+			}
+		});
+		await until(() => expect(body().textContent).toContain('2 h'));
+		expect(call.mock.calls).toEqual([
+			['src', { r: '1', page: 'on', voucher: 'ABCD' }, { quiet: true }]
+		]);
+	});
+
 	it('says in plain words when the page does not load', async () => {
 		call.mockResolvedValue({ ok: false, error: 'We are closed' });
 		await render(BlocksWidget, { node: { type: 'blocks', source: 'src', name: 'login' } });

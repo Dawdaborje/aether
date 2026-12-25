@@ -261,7 +261,8 @@ Who may list and manage members of an organization:
 |---|---|
 | List, invite, add existing, deactivate members | Super user, owner, or a role with `members.manage` |
 | Create / edit / delete custom roles (`custom.*`), set their organization permissions, grant or revoke roles | Super user, owner, or a role with `roles.manage` |
-| Set password / send reset magic link | Owner or super user |
+| Set password | Owner, for accounts made for the organization |
+| Send reset magic link | Owner, for accounts made for the organization; a super user, for anyone (the link is shown to hand over, not emailed) |
 | Kick (soft-remove) from org | Owner or super user |
 | Grant/revoke `org_admin` | Owner, super user, or `org_admin` |
 
@@ -318,6 +319,16 @@ same person clears the soft-delete.
 
 Password reset uses the generic [magic link](magic_links.md) purpose
 `auth.password_reset`. Ownership transfer stays owner-only.
+
+An account works on the whole server, so owning an organization the person is in is not enough to change how they sign in. Setting
+a password and sending a reset link work only when all of this holds (`org_admin::governs_account`):
+
+- the person is a member here and in no other organization, and is not a super user;
+- the account was made for this organization (`users.made_for`: invited, added as new, or made by its SSO or SCIM), or the
+  server has only this organization.
+
+Someone who signed up themself, or was added as an existing account, is refused; a super user can make them a reset link. With many organizations the same rule
+decides whether an organization's own SSO provider may claim an account by its email address.
 
 A plugin in the current organization can do a narrower version of invite when its
 manifest lists the capability. `org::create_member` creates an account with a

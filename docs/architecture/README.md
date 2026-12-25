@@ -25,6 +25,7 @@ These pages document the kernel and the platform features plugins build on. What
 | [Audit chain](audit_chain.md) | Hash-chained, signed, verifiable audit trail |
 | [API and webhooks](api_and_webhooks.md) | API tokens, the record API with generated OpenAPI and outgoing webhooks and inbound hooks (built) |
 | [Import and export](import_export.md) | CSV and XLSX importer with dry run, upsert keys and undo; CSV and JSON export (built) |
+| [Aether Edge](edge.md) | Scripts, devices and logins for the program near an organization's devices (Aether's side built) |
 | [Inbound mail](inbound_mail.md) | Email into records and chatter (mostly built) |
 | [Auth hardening](auth_hardening.md) | Second factor, per-organization policy and step-up (built); passkeys, generic OIDC and SCIM (built) |
 | [Automation](automation.md) | Rules that act, assignment, schedules, notifications and message templates, approvals (built); repeats (not yet) |

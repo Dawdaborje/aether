@@ -252,6 +252,7 @@ fn describe(op: &Op) -> Value {
         Op::DefineIndex { field, unique, .. } => {
             json!({ "kind": "define_index", "field": field, "unique": unique })
         }
+        Op::DefineCount { .. } => json!({ "kind": "define_count" }),
         Op::RemoveIndex { field, .. } => json!({ "kind": "remove_index", "field": field }),
         Op::DefineEdge { edge, .. } => json!({ "kind": "define_edge", "edge": edge }),
         Op::RebuildEdges { edge, .. } => json!({ "kind": "rebuild_edges", "edge": edge }),

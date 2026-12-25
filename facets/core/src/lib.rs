@@ -20,6 +20,7 @@ pub mod bridge_credentials;
 pub mod delete_account;
 pub mod export;
 pub mod import;
+pub mod edge;
 pub mod inbound;
 pub mod webhooks;
 pub mod webhooks_api;

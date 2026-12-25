@@ -253,6 +253,59 @@ fn embeddings_of(data: &JsonValue) -> Vec<Vec<f64>> {
         .unwrap_or_default()
 }
 
+/// The table that holds the vectors of `model` with `dimension` numbers, made on first use. A nearest-neighbour
+/// index has one size, and vectors of two models do not compare.
+async fn space(db: &crate::databases::Db, model: &str, dimension: usize) -> Result<String, surrealdb::Error> {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(model.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let table = format!("ai_vec_{hash}_{dimension}");
+    let known = async || -> Result<bool, surrealdb::Error> {
+        let mut response = db.query("RETURN type::record('ai_space', $table).model != NONE;").bind(("table", table.clone())).await?.check()?;
+        Ok(response.take::<Option<bool>>(0)?.unwrap_or(false))
+    };
+    if known().await? {
+        return Ok(table);
+    }
+    // shortcut: what was indexed before 0.6.0 moves in this one call; copy it in parts if that ever takes too long.
+    let made = db
+        .query(format!(
+            "BEGIN;\
+             DEFINE TABLE IF NOT EXISTS {table} SCHEMALESS;\
+             DEFINE INDEX IF NOT EXISTS ix_source ON TABLE {table} FIELDS plugin, source;\
+             DEFINE INDEX IF NOT EXISTS ix_embedding ON TABLE {table} FIELDS embedding HNSW DIMENSION {dimension} DIST COSINE;\
+             INSERT INTO {table} (SELECT * OMIT id FROM ai_chunk WHERE model = $model AND array::len(embedding) = {dimension});\
+             DELETE ai_chunk WHERE model = $model AND array::len(embedding) = {dimension};\
+             CREATE type::record('ai_space', $table) SET model = $model, dimension = {dimension};\
+             COMMIT;"
+        ))
+        .bind(("table", table.clone()))
+        .bind(("model", model.to_string()))
+        .await
+        .and_then(|response| response.check());
+    match made {
+        Ok(_) => Ok(table),
+        // Another call made it at the same moment.
+        Err(_) if known().await? => Ok(table),
+        Err(error) => Err(error),
+    }
+}
+
+/// Remove a plugin's pieces of `source`, whichever model they were made with.
+async fn forget(ctx: &PluginHostContext, source: &str) -> Result<(), surrealdb::Error> {
+    ctx.db
+        .query(
+            "FOR $space IN (SELECT VALUE record::id(id) FROM ai_space) {\
+                 DELETE type::table($space) WHERE plugin = $plugin AND source = $source;\
+             };\
+             DELETE ai_chunk WHERE plugin = $plugin AND source = $source;",
+        )
+        .bind(("plugin", ctx.plugin_name.clone()))
+        .bind(("source", source.to_string()))
+        .await?
+        .check()?;
+    Ok(())
+}
+
 /// Remember `text` for search: `{ source, text, append? }`. The text is cut into pieces and embedded; the plugin's
 /// earlier pieces of the same `source` are replaced unless `append` is set (to feed a long document in parts).
 pub async fn ai_index(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
@@ -281,10 +334,12 @@ pub async fn ai_index(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Js
         log::error!("ai: index in {} {error}", ctx.database);
         HostError::Message("the text could not be stored".into())
     };
+    let table = space(&ctx.db, &model, vectors[0].len()).await.map_err(db_error)?;
     let first = if append {
         let mut response = ctx
             .db
-            .query("SELECT count() AS n FROM ai_chunk WHERE plugin = $plugin AND source = $source GROUP ALL;")
+            .query("SELECT count() AS n FROM type::table($table) WHERE plugin = $plugin AND source = $source GROUP ALL;")
+            .bind(("table", table.clone()))
             .bind(("plugin", ctx.plugin_name.clone()))
             .bind(("source", source.clone()))
             .await
@@ -292,14 +347,7 @@ pub async fn ai_index(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Js
         let rows: Vec<JsonValue> = response.take(0).map_err(db_error)?;
         rows.first().and_then(|r| r["n"].as_i64()).unwrap_or(0)
     } else {
-        ctx.db
-            .query("DELETE ai_chunk WHERE plugin = $plugin AND source = $source;")
-            .bind(("plugin", ctx.plugin_name.clone()))
-            .bind(("source", source.clone()))
-            .await
-            .map_err(db_error)?
-            .check()
-            .map_err(db_error)?;
+        forget(ctx, &source).await.map_err(db_error)?;
         0
     };
     let rows: Vec<JsonValue> = pieces
@@ -308,7 +356,7 @@ pub async fn ai_index(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Js
         .enumerate()
         .map(|(i, (text, embedding))| json!({ "plugin": ctx.plugin_name, "source": source, "ord": first + i as i64, "text": text, "model": model, "embedding": embedding }))
         .collect();
-    ctx.db.query("INSERT INTO ai_chunk $rows;").bind(("rows", rows)).await.map_err(db_error)?.check().map_err(db_error)?;
+    ctx.db.query(format!("INSERT INTO {table} $rows RETURN NONE;")).bind(("rows", rows)).await.map_err(db_error)?.check().map_err(db_error)?;
     Ok(json!({ "ok": true, "data": { "source": source, "pieces": pieces.len(), "model": model } }))
 }
 
@@ -323,25 +371,27 @@ pub async fn ai_search(ctx: &PluginHostContext, payload: &JsonValue) -> Result<J
     let (data, model, _) = embed_texts(ctx, &limits, &[query.to_string()], None).await?;
     let vector = embeddings_of(&data).into_iter().next().filter(|v| !v.is_empty()).ok_or_else(|| HostError::Message("the provider returned no vector".into()))?;
     let filter = if prefix.is_some() { " AND string::starts_with(source, $prefix)" } else { "" };
-    let sql = format!(
-        "SELECT source, ord, text, vector::similarity::cosine(embedding, $vector) AS score FROM ai_chunk \
-         WHERE plugin = $plugin AND model = $model{filter} ORDER BY score DESC LIMIT $k;"
-    );
     let db_error = |error: surrealdb::Error| {
         log::error!("ai: search in {} {error}", ctx.database);
         HostError::Message("the text could not be searched".into())
     };
-    let mut response = ctx
-        .db
-        .query(sql)
-        .bind(("vector", vector))
-        .bind(("plugin", ctx.plugin_name.clone()))
-        .bind(("model", model))
-        .bind(("prefix", prefix))
-        .bind(("k", k as i64))
-        .await
-        .map_err(db_error)?;
-    let rows: Vec<JsonValue> = response.take(0).map_err(db_error)?;
+    let table = space(&ctx.db, &model, vector.len()).await.map_err(db_error)?;
+    let find = async |score: &str, near: &str| -> Result<Vec<JsonValue>, surrealdb::Error> {
+        ctx.db
+            .query(format!(
+                "SELECT source, ord, text, {score} AS score FROM {table} WHERE {near}plugin = $plugin{filter} ORDER BY score DESC LIMIT {k};"
+            ))
+            .bind(("vector", vector.clone()))
+            .bind(("plugin", ctx.plugin_name.clone()))
+            .bind(("prefix", prefix.clone()))
+            .await?
+            .take(0)
+    };
+    // The index looks at 80 candidates, and may miss a piece that matches the conditions.
+    let mut rows = find("1 - vector::distance::knn()", &format!("embedding <|{k},80|> $vector AND ")).await.map_err(db_error)?;
+    if rows.len() < k as usize {
+        rows = find("vector::similarity::cosine(embedding, $vector)", "").await.map_err(db_error)?;
+    }
     Ok(json!({ "ok": true, "data": rows }))
 }
 
@@ -349,16 +399,10 @@ pub async fn ai_search(ctx: &PluginHostContext, payload: &JsonValue) -> Result<J
 pub async fn ai_forget(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
     ctx.require_cap("ai::embed")?;
     let source = source_of(payload)?;
-    ctx.db
-        .query("DELETE ai_chunk WHERE plugin = $plugin AND source = $source;")
-        .bind(("plugin", ctx.plugin_name.clone()))
-        .bind(("source", source))
-        .await
-        .and_then(|r| r.check())
-        .map_err(|error| {
-            log::error!("ai: forget in {} {error}", ctx.database);
-            HostError::Message("the text could not be removed".into())
-        })?;
+    forget(ctx, &source).await.map_err(|error| {
+        log::error!("ai: forget in {} {error}", ctx.database);
+        HostError::Message("the text could not be removed".into())
+    })?;
     Ok(json!({ "ok": true, "data": { "forgotten": true } }))
 }
 
@@ -521,6 +565,52 @@ mod tests {
         let big = kernel_command(&ctx, "ai::index", json!({ "source": "s", "text": "word ".repeat(10_000) })).await.unwrap_err();
         assert!(big.to_string().contains("in parts"), "{big}");
         assert!(provider.0.lock().unwrap().is_empty() && provider2.0.lock().unwrap().is_empty());
+    }
+
+    /// Runs on the in-memory engine, which needs more than a test thread's stack.
+    #[test]
+    fn vectors_live_in_a_table_per_model_and_older_ones_move_there() {
+        let run = async {
+            let db = surrealdb::Surreal::<surrealdb::engine::any::Any>::init();
+            db.connect("mem://").await?;
+            db.use_ns("t").use_db("t").await?;
+            let db = std::sync::Arc::new(db);
+            for migration in ["032_ai_chunks", "065_ai_spaces"] {
+                let path = format!("{}/../../migrations/org/{migration}.surql", env!("CARGO_MANIFEST_DIR"));
+                db.query(std::fs::read_to_string(path).expect("migration")).await?.check()?;
+            }
+            // From before 0.6.0: two models, and another plugin.
+            db.query(
+                "CREATE ai_chunk SET plugin = 'test', source = 'old/a', ord = 0, text = 'near', model = 'e', embedding = [1.0, 0.1];\
+                 CREATE ai_chunk SET plugin = 'test', source = 'old/b', ord = 0, text = 'far', model = 'e', embedding = [0.0, 1.0];\
+                 CREATE ai_chunk SET plugin = 'other', source = 'x', ord = 0, text = 'not yours', model = 'e', embedding = [1.0, 0.0];\
+                 CREATE ai_chunk SET plugin = 'test', source = 'old/a', ord = 0, text = 'long', model = 'big', embedding = [1.0, 0.0, 0.0];",
+            )
+            .await?
+            .check()?;
+            let table = space(&db, "e", 2).await?;
+            assert_eq!(space(&db, "e", 2).await?, table);
+            assert_ne!(space(&db, "big", 3).await?, table);
+            let mut left = db.query("SELECT VALUE text FROM ai_chunk; SELECT VALUE text FROM type::table($t) ORDER BY text;").bind(("t", table)).await?;
+            assert!(left.take::<Vec<String>>(0)?.is_empty());
+            assert_eq!(left.take::<Vec<String>>(1)?, ["far", "near", "not yours"]);
+
+            let (mut ctx, _) = context(&["ai::embed"]).await;
+            ctx.db = db.clone();
+            ctx.plugin_name = "test".into();
+            forget(&ctx, "old/a").await?;
+            let mut left = db.query("SELECT VALUE text FROM type::table($t) ORDER BY text;").bind(("t", space(&db, "e", 2).await?)).await?;
+            assert_eq!(left.take::<Vec<String>>(0)?, ["far", "not yours"]);
+            let mut left = db.query("SELECT VALUE text FROM type::table($t);").bind(("t", space(&db, "big", 3).await?)).await?;
+            assert!(left.take::<Vec<String>>(0)?.is_empty(), "every model's pieces go");
+            Ok::<_, surrealdb::Error>(())
+        };
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(16 << 20)
+                .spawn_scoped(scope, || tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime").block_on(run).expect("runs"))
+                .expect("thread");
+        });
     }
 
     #[tokio::test]

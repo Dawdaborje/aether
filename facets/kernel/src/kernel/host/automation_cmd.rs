@@ -156,6 +156,71 @@ pub async fn switch(ctx: &PluginHostContext, payload: &JsonValue, enabled: bool)
     Ok(json!({ "ok": true }))
 }
 
+/// The series `repeat` keeps, for the caller's automations: of one `record` (the first or the newest), or all.
+pub async fn repeats(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("automation::read")?;
+    let own = own_only(ctx).await?;
+    let mut filter = String::new();
+    if own.is_some() {
+        filter.push_str(" AND [plugin, name] IN (SELECT VALUE [plugin, name] FROM automation_definitions WHERE creator = $creator AND active = true)");
+    }
+    let record = payload.get("record").and_then(JsonValue::as_str);
+    if record.is_some() {
+        filter.push_str(" AND (source = $record OR last = $record)");
+    }
+    let mut response = ctx
+        .db
+        .query(format!(
+            "SELECT <string> record::id(id) AS id, plugin, name, source, last, scope, start, next, active, made \
+             FROM repeat_series WHERE true{filter} ORDER BY next LIMIT 200;"
+        ))
+        .bind(("creator", own))
+        .bind(("record", record.map(str::to_string)))
+        .await?
+        .check()?;
+    let mut rows: Vec<JsonValue> = Vec::new();
+    for row in response.take::<Vec<JsonValue>>(0)? {
+        if here(ctx, &row["scope"]).await? {
+            rows.push(row);
+        }
+    }
+    Ok(json!({ "ok": true, "data": rows }))
+}
+
+/// Stop one series, or let it go on.
+pub async fn repeat(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
+    ctx.require_cap("automation::manage")?;
+    let own = own_only(ctx).await?;
+    let id = text(payload, "id")?;
+    let active = payload
+        .get("active")
+        .and_then(JsonValue::as_bool)
+        .ok_or_else(|| HostError::InvalidPayload("`active` is required".into()))?;
+    let mut response = ctx
+        .db
+        .query(
+            "SELECT scope, (SELECT VALUE creator FROM automation_definitions WHERE plugin = $parent.plugin \
+             AND name = $parent.name AND active = true)[0] AS creator FROM type::record('repeat_series', $id);",
+        )
+        .bind(("id", id.to_string()))
+        .await?
+        .check()?;
+    let found: Vec<JsonValue> = response.take(0)?;
+    let mine = |row: &JsonValue| own.as_ref().is_none_or(|me| row["creator"] == me.as_str());
+    match found.first() {
+        Some(row) if mine(row) && here(ctx, &row["scope"]).await? => {}
+        _ => return Err(HostError::Message("there is no such series of yours".into())),
+    }
+    audited(
+        ctx,
+        "repeat_series",
+        "LET $rows = UPDATE type::record('repeat_series', $series) SET active = $active RETURN AFTER;",
+        vec![("series".into(), id.into()), ("active".into(), active.into())],
+    )
+    .await?;
+    Ok(json!({ "ok": true }))
+}
+
 /// Queue a run that used up its attempts once more.
 pub async fn retry(ctx: &PluginHostContext, payload: &JsonValue) -> Result<JsonValue, HostError> {
     ctx.require_cap("automation::manage")?;

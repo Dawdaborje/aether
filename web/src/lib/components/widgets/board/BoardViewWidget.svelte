@@ -5,6 +5,8 @@
 	import { useLiveTopic } from '$lib/pages/liveTopic.svelte';
 	import type { PageNode } from '$lib/dsl/types';
 	import BoardCard from './BoardCard.svelte';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
+	import { Button } from '$lib/components/ui/button';
 	import BoardFilterBar from './BoardFilterBar.svelte';
 	import DrillDialog from './DrillDialog.svelte';
 	import type { BoardData, BoardItem, DrillData } from './types';
@@ -81,6 +83,19 @@
 		return () => clearInterval(handle);
 	});
 
+	/** Prints this board alone, in the light colours whatever the screen shows. */
+	async function print() {
+		const root = document.documentElement;
+		const dark = root.classList.contains('dark');
+		root.classList.remove('dark');
+		root.classList.add('printing-board');
+		// Charts redraw first, at the width of the paper and in its colours: they cannot while printing.
+		await new Promise((done) => setTimeout(done, 400));
+		window.print();
+		root.classList.remove('printing-board');
+		if (dark) root.classList.add('dark');
+	}
+
 	function change(name: string, value: unknown, immediate: boolean) {
 		values = { ...values, [name]: value };
 		clearTimeout(timer);
@@ -150,7 +165,17 @@
 	{/if}
 
 	{#if data}
-		<BoardFilterBar filters={data.filters} {values} onchange={change} />
+		<div class="flex flex-wrap items-start gap-3">
+			<div class="min-w-fit flex-1">
+				<BoardFilterBar filters={data.filters} {values} onchange={change} />
+			</div>
+			{#if data.print}
+				<Button variant="outline" size="sm" class="print:hidden" onclick={() => void print()}>
+					<AppIcon name="printer" class="size-4" />
+					Print or save as PDF
+				</Button>
+			{/if}
+		</div>
 	{/if}
 
 	{#if error}
@@ -163,7 +188,7 @@
 			<Skeleton class="h-56 w-full" />
 		</div>
 	{:else if data}
-		<div class="grid grid-cols-1 gap-4 md:grid-cols-12">
+		<div class="board-grid grid grid-cols-1 gap-4 md:grid-cols-12">
 			{#each data.items as item (item.id)}
 				<div class="min-w-0 md:[grid-column:span_var(--span)]" style="--span: {item.width ?? 6}">
 					<BoardCard {item} ondrill={drillFn ? openDrill : undefined} />
@@ -184,3 +209,44 @@
 	data={drillData}
 	onpage={(offset) => void loadDrill(offset)}
 />
+
+<style>
+	/* The same layout on screen and paper while printing, as wide as A4 or Letter between its margins. */
+	:global(html.printing-board [data-part='board']) {
+		width: 700px !important;
+	}
+	:global(html.printing-board .board-grid) {
+		grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+	}
+	:global(html.printing-board .board-grid > *) {
+		grid-column: span var(--span) !important;
+		break-inside: avoid;
+	}
+	:global(html.printing-board .board-grid .overflow-auto) {
+		max-height: none !important;
+		overflow: visible !important;
+	}
+
+	/* Only the board goes on paper: what stands beside it is left out, and no scroll box cuts it off. */
+	@media print {
+		:global(html.printing-board *:has([data-part='board'])) {
+			display: block !important;
+			position: static !important;
+			height: auto !important;
+			max-height: none !important;
+			overflow: visible !important;
+			margin: 0 !important;
+			padding: 0 !important;
+		}
+		:global(
+			html.printing-board
+				*:has([data-part='board'])
+				> *:not([data-part='board'], :has([data-part='board']))
+		) {
+			display: none !important;
+		}
+		:global(html.printing-board [data-part='dashboard.chart']) {
+			break-inside: avoid;
+		}
+	}
+</style>

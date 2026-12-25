@@ -26,10 +26,11 @@
 //! cookies are never looked at.
 //!
 //! A verified call runs the plugin's function as the kernel (`hook:<plugin>.<name>`), with the plugin's
-//! own capabilities, and answers what it returns. The call is **synchronous** and the sender may retry, so
-//! the function should be safe to repeat.
+//! own capabilities, and answers what it returns. A hook with `queue = true` answers `202` once the call is
+//! on the job queue, which runs the function and tries again when it fails. Either way a call can come
+//! twice, so the function should be safe to repeat.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::{
     Extension, Json, Router,
@@ -44,12 +45,15 @@ use serde_json::{Map, Value, json};
 use sha2::Sha256;
 
 use crate::plugin_manager::models::plugin_def::PluginInboundDef;
+use crate::scheduler::queue::{self, Job, MAX_PAYLOAD_BYTES, NewJob, QueueError};
 use crate::state::AppState;
 use crate::webhooks_api::{Admin, admin, failure, internal};
 
 /// Largest body accepted.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 const DEFAULT_TOLERANCE_SECS: u64 = 300;
+/// The job kind of a call to a hook with `queue = true`.
+pub const KIND: &str = "inbound";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -184,19 +188,25 @@ fn visible_headers(headers: &HeaderMap, signature_header: &str) -> Map<String, V
     out
 }
 
-fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     failure(StatusCode::NOT_FOUND, "not found")
 }
 
-/// `POST /api/hooks/<organization>/<plugin>/<name>`.
-async fn receive(
-    State(state): State<AppState>,
+/// Whose refused calls are counted together: one address at one organization, so a system that serves several (the NetOps
+/// edge) is not shut out of all of them by one wrong secret. Organizations that do not exist share one count.
+fn refusals_of(ip: Option<IpAddr>, org: Option<&str>) -> String {
+    format!("{}|{}", ip.map(|ip| ip.to_string()).unwrap_or_default(), org.unwrap_or_default())
+}
+
+/// The caller's address and the key its refusals are counted under, unless it had too many of them at this organization. A
+/// call that proves itself costs nothing of the request budget: a busy system may call often. Refused calls do (see
+/// [`leave`]), so secrets cannot be guessed at speed.
+pub(crate) async fn enter(
+    state: &AppState,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    Path((org, plugin, name)): Path<(String, String, String)>,
-    Query(query): Query<std::collections::HashMap<String, String>>,
-    headers: HeaderMap,
-    request: Request<Body>,
-) -> Response {
+    headers: &HeaderMap,
+    org: &str,
+) -> Result<(Option<IpAddr>, String), Response> {
     let peer_ip = peer.map(|Extension(ConnectInfo(address))| address.ip());
     let trusted = state
         .config
@@ -204,58 +214,63 @@ async fn receive(
         .as_ref()
         .map(|server| server.trusted_proxies.as_slice())
         .unwrap_or_default();
-    let ip = crate::access::ip::client_ip(&headers, peer_ip, trusted);
-    if !state.limits.request_limiter.allow(ip) {
-        return crate::access::identity::with_retry_after(failure(StatusCode::TOO_MANY_REQUESTS, "too many requests"));
-    }
+    let ip = crate::access::ip::client_ip(headers, peer_ip, trusted);
     // The organization must exist; nothing else is learned from the answer.
-    match crate::access::org_databases::list_cached(&state).await {
-        Ok(names) if names.iter().any(|candidate| *candidate == org) => {}
-        Ok(_) => return not_found(),
-        Err(error) => return internal(error),
+    let known = match crate::access::org_databases::list_cached(state).await {
+        Ok(names) => names.iter().any(|candidate| candidate == org),
+        Err(error) => return Err(internal(error)),
+    };
+    let refusals = refusals_of(ip, known.then_some(org));
+    if state.limits.refused_hook_limiter.blocked(&refusals) {
+        return Err(crate::access::identity::with_retry_after(failure(StatusCode::TOO_MANY_REQUESTS, "too many requests")));
     }
-    let Ok(db) = state.org(&org).await else {
-        return not_found();
-    };
-    let Ok(core) = state.core().await else {
-        return failure(StatusCode::INTERNAL_SERVER_ERROR, "database error");
-    };
-    let installed = match crate::plugin_manager::installed::list_cached(&state.cache, &org, &db).await {
-        Ok(rows) => rows,
-        Err(error) => return internal(error),
-    };
-    let Some(row) = installed.into_iter().find(|row| row.plugin_name == plugin && row.is_enabled) else {
-        return not_found();
-    };
-    let Ok(loaded) = state.plugin_runtime.ensure_loaded(&core, &plugin, &row.version).await else {
-        return not_found();
-    };
-    let Some(def) = loaded.manifest.inbound.iter().find(|hook| hook.name == name).cloned() else {
-        return not_found();
-    };
-    let mut response = match db
+    if !known {
+        return Err(leave(state, &refusals, Err(not_found())));
+    }
+    Ok((ip, refusals))
+}
+
+/// The answer to a call that came through [`enter`], counted when it is a refusal.
+pub(crate) fn leave(state: &AppState, refusals: &str, answer: Result<Response, Response>) -> Response {
+    let answer = answer.unwrap_or_else(|refused| refused);
+    if matches!(answer.status(), StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED | StatusCode::PAYLOAD_TOO_LARGE) {
+        state.limits.refused_hook_limiter.record(refusals);
+    }
+    answer
+}
+
+/// The body of a call that proved itself with a secret in force, or the answer that refuses it. Both are counted.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn proven(
+    state: &AppState,
+    db: &crate::databases::Db,
+    org: &str,
+    plugin: &str,
+    def: &PluginInboundDef,
+    ip: Option<IpAddr>,
+    headers: &HeaderMap,
+    request: Request<Body>,
+) -> Result<axum::body::Bytes, Response> {
+    let name = &def.name;
+    let mut response = db
         .query("SELECT * FROM inbound_hooks WHERE plugin = $plugin AND name = $name LIMIT 1;")
-        .bind(("plugin", plugin.clone()))
+        .bind(("plugin", plugin.to_string()))
         .bind(("name", name.clone()))
         .await
         .and_then(|r| r.check())
-    {
-        Ok(response) => response,
-        Err(error) => return internal(error),
-    };
+        .map_err(internal)?;
     let rows: Vec<Value> = response.take(0).unwrap_or_default();
     let Some(hook) = rows.first().filter(|hook| hook.get("enabled").and_then(Value::as_bool) == Some(true)) else {
-        return not_found();
+        return Err(not_found());
     };
 
     // The body, up to its limit, without reading more than that.
-    let body = match axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES).await {
-        Ok(bytes) => bytes,
-        Err(_) => return failure(StatusCode::PAYLOAD_TOO_LARGE, "the body is larger than 1 MiB"),
-    };
+    let body = axum::body::to_bytes(request.into_body(), MAX_BODY_BYTES)
+        .await
+        .map_err(|_| failure(StatusCode::PAYLOAD_TOO_LARGE, "the body is larger than 1 MiB"))?;
 
     let Ok(secrets_box) = state.secrets() else {
-        return failure(StatusCode::INTERNAL_SERVER_ERROR, "the encryption key is unavailable");
+        return Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "the encryption key is unavailable"));
     };
     let mut secrets = Vec::new();
     if let Some(current) = hook.get("secret").and_then(Value::as_str).and_then(|s| secrets_box.decrypt(s).ok()) {
@@ -271,9 +286,8 @@ async fn receive(
     {
         secrets.push(previous);
     }
-    let header_name = def.header_name();
-    let given = headers.get(&header_name).and_then(|value| value.to_str().ok());
-    if let Err(reason) = verify(&def, &secrets, given, &body, chrono::Utc::now().timestamp()) {
+    let given = headers.get(def.header_name()).and_then(|value| value.to_str().ok());
+    if let Err(reason) = verify(def, &secrets, given, &body, chrono::Utc::now().timestamp()) {
         log::warn!("{org}: inbound hook {plugin}.{name} refused a call from {ip:?}: {}", reason.describe());
         let _ = db
             .query(
@@ -281,34 +295,31 @@ async fn receive(
                  WHERE plugin = $plugin AND name = $name;",
             )
             .bind(("why", reason.describe().to_string()))
-            .bind(("plugin", plugin.clone()))
+            .bind(("plugin", plugin.to_string()))
             .bind(("name", name.clone()))
             .await;
-        return failure(StatusCode::UNAUTHORIZED, "invalid signature");
+        return Err(failure(StatusCode::UNAUTHORIZED, "invalid signature"));
     }
-
-    let raw = String::from_utf8_lossy(&body).into_owned();
-    let content_type = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let parsed = if content_type.contains("json") || raw.trim_start().starts_with(['{', '[']) {
-        serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    };
-    let payload = json!({
-        "hook": name,
-        "body": parsed,
-        "raw": raw,
-        "content_type": content_type,
-        "headers": visible_headers(&headers, &header_name),
-        "query": query,
-        "received_at": chrono::Utc::now().to_rfc3339(),
-        "remote_ip": state.limits.ip_policy.apply(ip),
-    });
     let _ = db
         .query("UPDATE inbound_hooks SET received += 1, last_received_at = time::now() WHERE plugin = $plugin AND name = $name;")
-        .bind(("plugin", plugin.clone()))
+        .bind(("plugin", plugin.to_string()))
         .bind(("name", name.clone()))
         .await;
+    Ok(body)
+}
+
+/// Runs the function of a plugin for a call that proved itself, as `actor`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run(
+    state: &AppState,
+    org: &str,
+    actor: &str,
+    ip: Option<IpAddr>,
+    headers: &HeaderMap,
+    plugin: &str,
+    function: &str,
+    payload: Value,
+) -> Result<Value, Response> {
     let request_id = headers
         .get(crate::request_log::REQUEST_ID_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -319,31 +330,148 @@ async fn receive(
         .and_then(|v| v.to_str().ok())
         .map(crate::access::audit::clip_user_agent)
         .unwrap_or_default();
-    match crate::plugin_manager::api::run_system_call_from(
-        &state,
-        &org,
-        &format!("hook:{plugin}.{name}"),
-        state.limits.ip_policy.apply(ip),
-        &agent,
-        &plugin,
-        &def.function,
-        payload,
-        &request_id,
-    )
-    .await
-    {
-        Ok(Value::Object(answer)) => Json(Value::Object(answer)).into_response(),
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
+    let ip = state.limits.ip_policy.apply(ip);
+    match crate::plugin_manager::api::run_system_call_from(state, org, actor, ip, &agent, plugin, function, payload, &request_id).await {
+        Ok(Value::Object(answer)) => Ok(Value::Object(answer)),
+        Ok(_) => Ok(json!({ "ok": true })),
         Err(error) => {
-            log::warn!("{org}: inbound hook {plugin}.{name}: {}", error.message);
-            // Never the plugin's own words to a stranger; a permanent failure tells the sender not to retry.
-            if error.permanent {
+            log::warn!("{org}: {actor}: {}", error.message);
+            // Never the plugin's own words to a stranger. A client error (the plugin refused it: a 4xx, such as a
+            // bad webhook code) tells the sender not to retry; only a server-side failure asks for one.
+            Err(if error.permanent || (400..500).contains(&error.status) {
                 failure(StatusCode::UNPROCESSABLE_ENTITY, "the hook cannot take this")
             } else {
                 failure(StatusCode::INTERNAL_SERVER_ERROR, "the hook failed")
-            }
+            })
         }
     }
+}
+
+/// `POST /api/hooks/<organization>/<plugin>/<name>`.
+async fn receive(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    Path((org, plugin, name)): Path<(String, String, String)>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+    headers: HeaderMap,
+    request: Request<Body>,
+) -> Response {
+    match enter(&state, peer, &headers, &org).await {
+        Ok((ip, refusals)) => leave(&state, &refusals, take(&state, ip, &org, &plugin, &name, query, &headers, request).await),
+        Err(response) => response,
+    }
+}
+
+/// The call itself, for an organization that exists.
+#[allow(clippy::too_many_arguments)]
+async fn take(
+    state: &AppState,
+    ip: Option<IpAddr>,
+    org: &str,
+    plugin: &str,
+    name: &str,
+    query: std::collections::HashMap<String, String>,
+    headers: &HeaderMap,
+    request: Request<Body>,
+) -> Result<Response, Response> {
+    let db = state.org(org).await.map_err(|_| not_found())?;
+    let core = state.core().await.map_err(internal)?;
+    let installed = crate::plugin_manager::installed::list_cached(&state.cache, org, &db).await.map_err(internal)?;
+    let row = installed.into_iter().find(|row| row.plugin_name == plugin && row.is_enabled).ok_or_else(not_found)?;
+    let loaded = state.plugin_runtime.ensure_loaded(&core, plugin, &row.version).await.map_err(|_| not_found())?;
+    let def = loaded.manifest.inbound.iter().find(|hook| hook.name == name).ok_or_else(not_found)?;
+    let body = proven(state, &db, org, plugin, def, ip, headers, request).await?;
+
+    let raw = String::from_utf8_lossy(&body).into_owned();
+    let content_type = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let mut payload = json!({
+        "hook": name,
+        "raw": raw,
+        "content_type": content_type,
+        "headers": visible_headers(headers, &def.header_name()),
+        "query": query,
+        "received_at": chrono::Utc::now().to_rfc3339(),
+        "remote_ip": state.limits.ip_policy.apply(ip),
+    });
+    if def.queue {
+        return put_on_queue(&db, plugin, def, headers, payload).await;
+    }
+    parse_body(&mut payload);
+    let answer = run(state, org, &format!("hook:{plugin}.{name}"), ip, headers, plugin, &def.function, payload).await?;
+    Ok(Json(answer).into_response())
+}
+
+/// `body`: what `raw` holds when it is JSON, else null.
+fn parse_body(payload: &mut Value) {
+    let text = |key: &str| payload[key].as_str().unwrap_or_default();
+    let raw = text("raw");
+    let parsed = if text("content_type").contains("json") || raw.trim_start().starts_with(['{', '[']) {
+        serde_json::from_str::<Value>(raw).unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    payload["body"] = parsed;
+}
+
+/// Store a call that proved itself for the job queue and say so. `body` is left out: [`run_queued`] reads it from `raw`.
+async fn put_on_queue(
+    db: &crate::databases::Db,
+    plugin: &str,
+    def: &PluginInboundDef,
+    headers: &HeaderMap,
+    payload: Value,
+) -> Result<Response, Response> {
+    // shortcut: a queued call is as small as any job; keep the body in the file store when a sender needs more.
+    if serde_json::to_vec(&payload).map_or(true, |bytes| bytes.len() > MAX_PAYLOAD_BYTES) {
+        return Err(failure(StatusCode::PAYLOAD_TOO_LARGE, "the call is larger than 64 KiB"));
+    }
+    let request_id = headers.get(crate::request_log::REQUEST_ID_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let job = NewJob {
+        plugin: Some(plugin.to_string()),
+        function: Some(def.function.clone()),
+        payload: Some(payload),
+        max_attempts: 5,
+        enqueued_by: Some(format!("hook:{plugin}.{}", def.name)),
+        request_id,
+        ..NewJob::new(KIND, "default")
+    };
+    match queue::enqueue(db, job).await {
+        Ok(_) => Ok((StatusCode::ACCEPTED, Json(json!({ "ok": true, "queued": true }))).into_response()),
+        // Too many waiting: the sender keeps the call and tries again later.
+        Err(QueueError::Refused(why)) => {
+            log::warn!("inbound hook {plugin}.{} could not queue a call: {why}", def.name);
+            Err(failure(StatusCode::SERVICE_UNAVAILABLE, "try again later"))
+        }
+        Err(error) => Err(internal(error)),
+    }
+}
+
+/// Run a call [`put_on_queue`] stored, as the hook.
+pub(crate) async fn run_queued(state: &AppState, org: &str, job: &Job) -> Result<(), (String, bool)> {
+    let (Some(plugin), Some(function), Some(mut payload)) = (&job.plugin, &job.function, job.payload.clone()) else {
+        return Err(("the job names no hook".into(), true));
+    };
+    parse_body(&mut payload);
+    let actor = format!("hook:{plugin}.{}", payload["hook"].as_str().unwrap_or_default());
+    let ip = payload["remote_ip"].as_str().map(str::to_string);
+    let agent = crate::access::audit::clip_user_agent(payload["headers"]["user-agent"].as_str().unwrap_or_default());
+    let request_id = job.request_id.clone().unwrap_or_else(|| format!("job-{}", job.key));
+    crate::plugin_manager::api::run_system_call_from(state, org, &actor, ip, &agent, plugin, function, payload, &request_id)
+        .await
+        .map(|_| ())
+        .map_err(|error| {
+            // As for a call that waits: what the plugin refused, it refuses again.
+            let permanent = error.permanent || (400..500).contains(&error.status);
+            (format!("{plugin}.{function}: {}", error.message), permanent)
+        })
+}
+
+/// The hooks an administrator manages under a plugin's name; Aether's own for the edge under [`crate::edge::OWNER`].
+async fn hooks_of(state: &AppState, admin: &Admin, plugin: &str) -> Result<Vec<PluginInboundDef>, Response> {
+    if plugin == crate::edge::OWNER {
+        return Ok(vec![crate::edge::hook()]);
+    }
+    Ok(declared(state, admin, plugin).await?.manifest.inbound.clone())
 }
 
 /// The plugin as loaded in the administrator's organization, or a response saying why not.
@@ -367,6 +495,9 @@ async fn declared(
 }
 
 fn address(org: &str, plugin: &str, name: &str) -> String {
+    if plugin == crate::edge::OWNER {
+        return format!("/api/edge/{org}");
+    }
     format!("/api/hooks/{org}/{plugin}/{name}")
 }
 
@@ -381,8 +512,8 @@ async fn describe(
         Ok(admin) => admin,
         Err(response) => return response,
     };
-    let loaded = match declared(&state, &admin, &plugin).await {
-        Ok(loaded) => loaded,
+    let declared = match hooks_of(&state, &admin, &plugin).await {
+        Ok(declared) => declared,
         Err(response) => return response,
     };
     let mut response = match admin
@@ -396,9 +527,7 @@ async fn describe(
         Err(error) => return internal(error),
     };
     let rows: Vec<Value> = response.take(0).unwrap_or_default();
-    let hooks: Vec<Value> = loaded
-        .manifest
-        .inbound
+    let hooks: Vec<Value> = declared
         .iter()
         .map(|def| {
             let row = rows.iter().find(|row| row.get("name").and_then(Value::as_str) == Some(def.name.as_str()));
@@ -408,6 +537,7 @@ async fn describe(
                 "function": def.function,
                 "verify": def.verify,
                 "header": def.header_name(),
+                "queue": def.queue,
                 "address": address(&admin.identity.org_db, &plugin, &def.name),
                 "has_secret": row.is_some(),
                 "enabled": row.is_some_and(|row| row.get("enabled").and_then(Value::as_bool) == Some(true)),
@@ -433,11 +563,11 @@ async fn make_secret(
         Ok(admin) => admin,
         Err(response) => return response,
     };
-    let loaded = match declared(&state, &admin, &plugin).await {
-        Ok(loaded) => loaded,
+    let declared = match hooks_of(&state, &admin, &plugin).await {
+        Ok(declared) => declared,
         Err(response) => return response,
     };
-    let Some(def) = loaded.manifest.inbound.iter().find(|hook| hook.name == name) else {
+    let Some(def) = declared.iter().find(|hook| hook.name == name) else {
         return failure(StatusCode::NOT_FOUND, "the plugin declares no such hook");
     };
     let secret = crate::webhooks::generate_secret();
@@ -564,11 +694,25 @@ mod tests {
             verify: verify.into(),
             header: header.map(str::to_string),
             tolerance_secs: tolerance,
+            queue: false,
         }
     }
 
     fn secrets(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn refused_calls_at_one_organization_do_not_shut_out_another() {
+        let limiter = crate::access::ratelimit::FailureLimiter::new(2);
+        let edge: Option<IpAddr> = Some([10, 87, 0, 2].into());
+        for _ in 0..2 {
+            limiter.record(&refusals_of(edge, Some("org_acme")));
+        }
+        assert!(limiter.blocked(&refusals_of(edge, Some("org_acme"))));
+        assert!(!limiter.blocked(&refusals_of(edge, Some("org_beta"))));
+        assert!(!limiter.blocked(&refusals_of(Some([10, 87, 0, 3].into()), Some("org_acme"))));
+        assert!(!limiter.blocked(&refusals_of(edge, None)));
     }
 
     #[test]
@@ -639,6 +783,20 @@ mod tests {
         assert!(!constant_time_eq(b"abc", b"abcd"));
         assert!(!constant_time_eq(b"", b"a"));
         assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn a_body_is_parsed_only_when_it_is_json() {
+        for (raw, content_type, body) in [
+            (r#"{"a":1}"#, "application/json", json!({ "a": 1 })),
+            (r#" [1]"#, "text/plain", json!([1])),
+            ("a=1", "application/x-www-form-urlencoded", Value::Null),
+            ("{broken", "application/json", Value::Null),
+        ] {
+            let mut payload = json!({ "raw": raw, "content_type": content_type });
+            parse_body(&mut payload);
+            assert_eq!(payload["body"], body, "{raw}");
+        }
     }
 
     #[test]

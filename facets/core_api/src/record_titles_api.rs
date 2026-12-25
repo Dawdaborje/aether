@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use surrealdb::types::{RecordId, SurrealValue};
 
 use aether_core::access::{audit::Actor, identity::identify};
-use aether_core::data_model::definition::{ModelDef, fill_template, template_fields};
+use aether_core::data_model::definition::{IndexKind, ModelDef, fill_template, template_fields};
+use aether_core::data_model::query::index_words;
 use aether_core::data_model::rules::{Operation, RuleSet};
 use aether_core::plugin_manager::models::plugin_def::PluginManifest;
 use aether_core::plugin_manager::{installed, revisions, surface};
@@ -72,6 +73,8 @@ struct Readable {
     template: Option<String>,
     /// The column searched for options, from `title_field` (or the template's first field).
     search_column: String,
+    /// Whether that column has a `fulltext_partial` index, which finds and ranks by the beginnings of words.
+    partial: bool,
 }
 
 impl Readable {
@@ -209,9 +212,13 @@ async fn readable(
         .title_field
         .clone()
         .or_else(|| columns.first().map(|(name, _)| name.clone()));
-    let Some(search_column) = search_name.and_then(|name| column_of(&name)) else {
+    let Some(search_column) = search_name.as_deref().and_then(column_of) else {
         return Ok(None);
     };
+    let partial = model
+        .fields
+        .iter()
+        .any(|field| Some(&field.name) == search_name.as_ref() && field.index == Some(IndexKind::FulltextPartial));
 
     let roles =
         aether_core::plugin_manager::api::effective_roles(state, &identity.org_db, &org, user_id)
@@ -249,6 +256,7 @@ async fn readable(
         columns,
         template: model.title_template.clone(),
         search_column,
+        partial,
     }))
 }
 
@@ -370,21 +378,24 @@ async fn options(
         else {
             return Ok(Vec::new());
         };
+        let column = &model.search_column;
         let needle = body.q.trim().to_lowercase();
-        let filter = if needle.is_empty() {
-            String::new()
+        let words = index_words(&needle);
+        let (score, filter, order, bound) = if needle.is_empty() {
+            ("", String::new(), column.clone(), None)
+        } else if model.partial && !words.is_empty() {
+            (", search::score(1) AS _score", format!("WHERE {column} @1@ $q"), format!("_score DESC, {column}"), Some(words))
         } else {
-            format!("WHERE string::lowercase(<string> {}) CONTAINS $q", model.search_column)
+            ("", format!("WHERE string::lowercase(<string> {column}) CONTAINS $q"), column.clone(), Some(needle))
         };
         let sql = format!(
-            "SELECT <string> id AS id, {} FROM {} {filter} ORDER BY {} LIMIT {limit};",
+            "SELECT <string> id AS id, {}{score} FROM {} {filter} ORDER BY {order} LIMIT {limit};",
             model.select(),
             model.table,
-            model.search_column
         );
         let mut query = model.org.query(sql);
-        if !needle.is_empty() {
-            query = query.bind(("q", needle));
+        if let Some(bound) = bound {
+            query = query.bind(("q", bound));
         }
         let mut response = query
             .await

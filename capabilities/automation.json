@@ -6,7 +6,7 @@
     {
       "code": "read",
       "name": "See Automations",
-      "description": "List automations and their runs, dry-run one, and see what one may be built on; a person sees their own. Maps to automation::list, runs, simulate and sources."
+      "description": "List automations and their runs, dry-run one, and see what one may be built on; a person sees their own. Maps to automation::list, runs, repeats, simulate and sources."
     },
     {
       "code": "run",
@@ -21,7 +21,7 @@
     {
       "code": "manage",
       "name": "Manage Automations",
-      "description": "Switch automations off and on and retry dead runs. Administrators only. Maps to automation::enable, disable and retry."
+      "description": "Switch automations off and on, stop a repeating record and retry dead runs. A person switches only their own. Maps to automation::enable, disable, repeat and retry."
     }
   ]
 }

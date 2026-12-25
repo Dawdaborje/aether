@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue};
 
-use crate::data_model::query::{Unchecked, compile_filter};
+use crate::data_model::query::{Unchecked, compile_ranked};
 use crate::data_model::{Aggregate, Filter};
 
 use super::context::{ModelGrant, PluginHostContext};
@@ -1324,13 +1324,32 @@ pub(super) async fn guarded_condition(
     )>,
     HostError,
 > {
+    Ok(guarded_search(ctx, grant, model, filter).await?.map(|(condition, binds, hidden, _)| (condition, binds, hidden)))
+}
+
+/// [`guarded_condition`], and how many `search` terms of the filter are numbered for `search::score`.
+async fn guarded_search(
+    ctx: &PluginHostContext,
+    grant: &ModelGrant,
+    model: &str,
+    filter: &Map<String, JsonValue>,
+) -> Result<
+    Option<(
+        String,
+        Vec<(String, JsonValue)>,
+        std::collections::HashSet<String>,
+        usize,
+    )>,
+    HostError,
+> {
     let parsed = Filter::parse(filter)?;
     let (hidden, _) = guard::field_limits(ctx, grant).await?;
     guard::check_unreadable(&hidden, parsed.fields(), model)?;
     let compiled = match &grant.schema {
-        Some(schema) => compile_filter(&parsed, schema.as_ref(), "f")?,
-        None => compile_filter(&parsed, &Unchecked, "f")?,
+        Some(schema) => compile_ranked(&parsed, schema.as_ref(), "f")?,
+        None => compile_ranked(&parsed, &Unchecked, "f")?,
     };
+    let searches = compiled.searches.unwrap_or(0);
     let Some(scope) = guard::scope(ctx, grant, Operation::Read, "r").await? else {
         return Ok(None);
     };
@@ -1346,7 +1365,7 @@ pub(super) async fn guarded_condition(
         (true, false) => scope.sql,
         (false, false) => format!("({}) AND ({})", compiled.sql, scope.sql),
     };
-    Ok(Some((condition, binds, hidden)))
+    Ok(Some((condition, binds, hidden, searches)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1359,7 +1378,8 @@ pub struct CountRequest {
 #[derive(Debug, Deserialize)]
 pub struct SearchRequest {
     pub model: String,
-    /// Free-text needle; expanded to `or` of `{ field: { like: q } }` over `fields`.
+    /// Free-text needle; expanded to `or` of `{ field: { like: q } }` over `fields`, or `search` for a field with a
+    /// `fulltext_partial` index.
     #[serde(default)]
     pub q: Option<String>,
     /// Fields to search when `q` is set. Empty + non-empty `q` is an error.
@@ -1377,13 +1397,15 @@ pub struct SearchRequest {
     pub expand: Vec<String>,
 }
 
-/// Merge a free-text `q` into a filter as an OR of case-insensitive `like` clauses.
+/// Merge a free-text `q` into a filter as an OR of case-insensitive `like` clauses, or `search` for the fields
+/// that are `partial`: a plain word index does not serve somebody who is still typing the word.
 ///
 /// Empty / whitespace `q` leaves `filter` unchanged. Non-empty `q` with no `fields` is an error.
 pub fn expand_search_filter(
     filter: Map<String, JsonValue>,
     q: Option<&str>,
     fields: &[String],
+    partial: impl Fn(&str) -> bool,
 ) -> Result<Map<String, JsonValue>, HostError> {
     let needle = q.map(str::trim).filter(|v| !v.is_empty());
     let Some(needle) = needle else {
@@ -1407,7 +1429,8 @@ pub fn expand_search_filter(
         .iter()
         .map(|field| {
             let name = field.trim();
-            serde_json::json!({ name: { "like": needle } })
+            let op = if partial(name) { "search" } else { "like" };
+            serde_json::json!({ name: { op: needle } })
         })
         .collect();
     if filter.is_empty() {
@@ -1616,13 +1639,19 @@ pub async fn db_search(
 ) -> Result<JsonValue, HostError> {
     ctx.require_cap("db::query")?;
     let req: SearchRequest = parse_req(payload)?;
-    let filter = expand_search_filter(req.filter, req.q.as_deref(), &req.fields)?;
+    let schema = require_model(ctx, &req.model, false)?.schema.clone();
+    let partial = |field: &str| schema.as_ref().is_some_and(|schema| schema.is_fulltext_partial(field));
+    let filter = expand_search_filter(req.filter, req.q.as_deref(), &req.fields, partial)?;
+    // Best matches first, when every field searched can be ranked and no order was asked.
+    let typed = req.q.as_deref().is_some_and(|q| !q.trim().is_empty());
+    let ranked = typed && req.fields.iter().all(|field| partial(field.trim()));
+    let order = req.order.or_else(|| ranked.then(|| RELEVANCE.to_string()));
     let find_payload = serde_json::json!({
         "model": req.model,
         "filter": filter,
         "limit": req.limit,
         "offset": req.offset,
-        "order": req.order,
+        "order": order,
         "expand": req.expand,
     });
     let count_payload = serde_json::json!({
@@ -1645,6 +1674,9 @@ pub async fn db_search(
     }))
 }
 
+/// The `order` that puts the best matches of the filter's `search` terms first.
+const RELEVANCE: &str = "relevance";
+
 /// `db::find` without the rows of child fields.
 pub(super) async fn find_records(
     ctx: &PluginHostContext,
@@ -1654,17 +1686,30 @@ pub(super) async fn find_records(
     let req: FindRequest = parse_req(payload)?;
     let grant = require_model(ctx, &req.model, false)?;
 
-    let Some((condition, binds, hidden)) =
-        guarded_condition(ctx, grant, &req.model, &req.filter).await?
+    let Some((condition, binds, hidden, searches)) =
+        guarded_search(ctx, grant, &req.model, &req.filter).await?
     else {
         return Ok(serde_json::json!({ "ok": true, "data": [] }));
     };
-    let mut body = String::from("LET $rows = SELECT * FROM type::table($__table)");
+    // A model with a field of that name is sorted by the field.
+    let ranked = req.order.as_deref() == Some(RELEVANCE)
+        && !grant.schema.as_ref().is_some_and(|schema| schema.column_id(RELEVANCE).is_ok());
+    if ranked && !Filter::parse(&req.filter)?.searches() {
+        return Err(HostError::InvalidPayload("`order: relevance` needs a `search` in the filter".into()));
+    }
+    let score: Vec<String> = (1..=searches).map(|n| format!("search::score({n})")).collect();
+    let mut body = match ranked && searches > 0 {
+        true => format!("LET $rows = SELECT *, {} AS _score FROM type::table($__table)", score.join(" + ")),
+        false => String::from("LET $rows = SELECT * FROM type::table($__table)"),
+    };
     if !condition.is_empty() {
         body.push_str(" WHERE ");
         body.push_str(&condition);
     }
-    if let Some(order) = &req.order {
+    if ranked {
+        // By id between equals, so pages do not overlap.
+        body.push_str(if searches > 0 { " ORDER BY _score DESC, id" } else { " ORDER BY id" });
+    } else if let Some(order) = &req.order {
         // A leading `-` sorts the other way (`-rate_date`: newest first).
         let (name, direction) = match order.strip_prefix('-') {
             Some(name) => (name, " DESC"),
@@ -2809,23 +2854,23 @@ mod tests {
     fn empty_q_leaves_the_filter_alone() {
         let filter = Map::from_iter([("status".into(), JsonValue::String("active".into()))]);
         let fields = vec!["name".into()];
-        let expanded = expand_search_filter(filter.clone(), Some("  "), &fields).unwrap();
+        let expanded = expand_search_filter(filter.clone(), Some("  "), &fields, |_| false).unwrap();
         assert_eq!(expanded, filter);
-        let expanded = expand_search_filter(filter.clone(), None, &fields).unwrap();
+        let expanded = expand_search_filter(filter.clone(), None, &fields, |_| false).unwrap();
         assert_eq!(expanded, filter);
     }
 
     #[test]
     fn q_without_fields_is_rejected() {
-        let err = expand_search_filter(Map::new(), Some("ann"), &[]).unwrap_err();
+        let err = expand_search_filter(Map::new(), Some("ann"), &[], |_| false).unwrap_err();
         assert!(matches!(err, HostError::InvalidPayload(_)));
     }
 
     #[test]
-    fn q_becomes_an_or_of_likes_anded_with_the_caller_filter() {
+    fn q_becomes_an_or_of_likes_or_searches_anded_with_the_caller_filter() {
         let filter = Map::from_iter([("status".into(), JsonValue::String("active".into()))]);
         let fields = vec!["name".into(), "email".into()];
-        let expanded = expand_search_filter(filter, Some("ann"), &fields).unwrap();
+        let expanded = expand_search_filter(filter, Some("ann"), &fields, |field| field == "email").unwrap();
         assert_eq!(
             JsonValue::Object(expanded),
             serde_json::json!({
@@ -2833,7 +2878,7 @@ mod tests {
                     { "status": "active" },
                     { "or": [
                         { "name": { "like": "ann" } },
-                        { "email": { "like": "ann" } }
+                        { "email": { "search": "ann" } }
                     ] }
                 ]
             })

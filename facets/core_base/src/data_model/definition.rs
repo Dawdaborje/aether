@@ -133,6 +133,9 @@ pub enum IndexKind {
     Unique,
     /// Word search (`search` filter), ranked; text and string fields only. Not a substring match: see `like`.
     Fulltext,
+    /// `Fulltext` that also finds a word by its beginning ("inv" finds "invoice"). Larger, and slower to write.
+    #[serde(rename = "fulltext_partial")]
+    FulltextPartial,
 }
 
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -1408,7 +1411,7 @@ fn field_problems(model: &str, field: &FieldDef, problems: &mut Vec<String>) {
     if field.max_length == Some(0) {
         problems.push(format!("{model}.{name}: `max_length` must be at least 1"));
     }
-    if field.index == Some(IndexKind::Fulltext) {
+    if matches!(field.index, Some(IndexKind::Fulltext | IndexKind::FulltextPartial)) {
         if !matches!(field.kind, FieldType::String | FieldType::Text) {
             problems.push(format!(
                 "{model}.{name}: a fulltext index needs a string or text field"

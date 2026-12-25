@@ -43,6 +43,11 @@ function on_signed(input)
     return { received = true, body = input.body }
 end
 
+-- Queued: the sender has its answer before this runs.
+function on_later(input)
+    return db.create("lead", { title = input.hook .. ":" .. input.body.title, owner = input.body.owner })
+end
+
 function on_broken(input)
     error("boom: internal detail")
 end
@@ -92,3 +97,10 @@ function mail_assign(input) return mail.assign({ key = input.key, alias = input.
 -- Native app operations (see [[nexus.operations]]): they run as the caller, so the record rules apply.
 function nexus_my_leads(input) return db.find("lead", {}) end
 function nexus_rename_lead(input) return db.update("lead", input.id, { title = input.title }) end
+
+-- Aether Edge: what it asks for, and what it hands over (edge_e2e.py).
+function edge_state(input)
+    return { devices = { { address = "10.88.0.2" } }, tasks = { { id = "read:1", device = "10.88.0.2", plugin = "tokplug", run = "read", every = 60 } } }
+end
+function edge_login(input) return { accept = input.body.user_name == "GOOD", hook = input.hook } end
+function edge_done(input) return { got = input.body.results } end

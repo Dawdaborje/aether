@@ -103,6 +103,9 @@ pub enum OrganizationError {
 
     #[error("you cannot perform that action on your own account")]
     CannotTargetSelf,
+
+    #[error("this account is not the organization's: the person made it themself, is also in another organization, or is a super user")]
+    AccountNotGoverned,
 }
 
 #[derive(Debug, SurrealValue)]
@@ -1565,7 +1568,8 @@ pub async fn add_member(
     let _ = get_profile(databases, db_name).await?;
     match (new_user, existing_login) {
         (Some((username, email, password)), None) => {
-            create_user(databases, username, email, password).await?;
+            let user_id = create_user(databases, username, email, password).await?;
+            mark_made_for(databases, db_name, &user_id).await?;
             assign_user(databases, username, db_name).await?;
         }
         (None, Some(login)) => {
@@ -1999,7 +2003,41 @@ pub async fn set_member_active(
     Ok(())
 }
 
-/// Set a member's core login password. Owner only.
+/// Remember that `db_name` made this account.
+pub async fn mark_made_for(databases: &crate::databases::Databases, db_name: &str, user_id: &str) -> Result<(), OrganizationError> {
+    databases
+        .platform()
+        .await?
+        .query("UPDATE type::record('users', $key) SET made_for = $org;")
+        .bind(("key", user_id.strip_prefix("users:").unwrap_or(user_id).to_string()))
+        .bind(("org", format!("organizations:{db_name}")))
+        .await?
+        .check()?;
+    Ok(())
+}
+
+/// May this organization decide how the person signs in? An account works on the whole server, and an owner can make anyone a
+/// member, so being a member is not enough: the account was made for this organization (or there is no other), the person
+/// is in no other, and is not a super user.
+pub async fn governs_account(databases: &crate::databases::Databases, db_name: &str, user_id: &str) -> Result<bool, OrganizationError> {
+    let mut response = databases
+        .platform()
+        .await?
+        .query(
+            "LET $account = (SELECT is_super_user, made_for FROM ONLY type::record('users', $key)); \
+             LET $in = array::distinct((SELECT VALUE organization_id FROM organization_users WHERE user_id = $user AND deleted_at = NONE)); \
+             RETURN $account != NONE AND $account.is_super_user != true AND $in = [$org] \
+                 AND ($account.made_for = $org OR count(SELECT VALUE id FROM organizations) = 1);",
+        )
+        .bind(("key", user_id.strip_prefix("users:").unwrap_or(user_id).to_string()))
+        .bind(("user", user_id.to_string()))
+        .bind(("org", format!("organizations:{db_name}")))
+        .await?
+        .check()?;
+    Ok(response.take::<Option<bool>>(2)?.unwrap_or(false))
+}
+
+/// Set a member's core login password. Owner only, and only for an account the organization governs.
 pub async fn set_member_password(
     databases: &crate::databases::Databases,
     db_name: &str,
@@ -2034,6 +2072,9 @@ pub async fn set_member_password(
             target_user_id.to_string(),
             db_name.to_string(),
         ));
+    }
+    if !governs_account(databases, db_name, target_user_id).await? {
+        return Err(OrganizationError::AccountNotGoverned);
     }
     let hashed = hash_password(new_password)
         .map_err(|err| OrganizationError::PasswordHash(err.to_string()))?;
@@ -2118,7 +2159,8 @@ pub async fn invite_member(
         {
             continue;
         }
-        create_user(databases, &candidate, email, &password).await?;
+        let user_id = create_user(databases, &candidate, email, &password).await?;
+        mark_made_for(databases, db_name, &user_id).await?;
         assign_user(databases, &candidate, db_name).await?;
         return Ok((candidate, password));
     }
@@ -2215,6 +2257,7 @@ pub async fn accept_account_invite(
             }
             Err(error) => return Err(error),
         };
+        mark_made_for(databases, db_name, &user_id).await?;
         assign_user(databases, &candidate, db_name).await?;
         if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
             set_org_display_name(databases, db_name, &user_id, name).await?;

@@ -893,13 +893,13 @@ async fn sources_hold_only_what_the_person_may_read() -> TestResult {
     world.member("users:ann", "notes.writer").await?;
     world.member("users:cat", "notes.lead").await?;
     world.member("users:bob", "org_admin").await?;
-    let ann = world.command("users:ann", "automation::sources", json!({})).await?;
+    let ann = world.command("users:ann", "automation::sources", json!({ "model": "notes.note" })).await?;
     let note = source(&ann, "notes.note").ok_or_else(|| format!("no note in {ann}"))?;
     assert_eq!(names(&note["fields"]), ["title", "stamp"], "{ann}");
     assert_eq!(note["fields"][0], json!({ "name": "title", "label": "Title", "type": "string", "options": [], "settable": true }));
     assert_eq!(note["label"], "Note", "{ann}");
     assert_eq!(ann["admin"], false);
-    let cat = world.command("users:cat", "automation::sources", json!({})).await?;
+    let cat = world.command("users:cat", "automation::sources", json!({ "model": "notes.note" })).await?;
     assert_eq!(names(&source(&cat, "notes.note").ok_or("no note")?["fields"]), ["title", "stamp", "private"]);
     let bob = world.command("users:bob", "automation::sources", json!({})).await?;
     assert_eq!(bob["admin"], true);
@@ -915,14 +915,16 @@ async fn sources_name_roles_actions_and_what_can_be_changed() -> TestResult {
         return Ok(());
     };
     world.member("users:ann", "notes.writer").await?;
-    let told = world.command("users:ann", "automation::sources", json!({})).await?;
+    let told = world.command("users:ann", "automation::sources", json!({ "model": "notes.note" })).await?;
     let note = source(&told, "notes.note").ok_or_else(|| format!("no note in {told}"))?;
     assert_eq!(names(&note["roles"]), ["writer", "lead"], "{told}");
     assert_eq!(note["roles"][0]["label"], "Writer");
     assert_eq!(names(&note["actions"]), ["notes.mark", "notes.bill", "tags.tag"], "{told}");
     assert!(note["actions"][0]["input"]["properties"]["mark"].is_object(), "{told}");
     assert_eq!((&note["scoped"], &note["shared"], &note["can_change"]), (&json!(false), &json!(false), &json!(true)));
-    assert!(source(&told, "tags.tag").is_some(), "{told}");
+    let all = world.command("users:ann", "automation::sources", json!({})).await?;
+    assert!(source(&all, "tags.tag").is_some(), "{all}");
+    assert!(source(&all, "notes.note").is_some_and(|note| note.get("fields").is_none()), "the list is short: {all}");
     Ok(())
 }
 
@@ -1119,4 +1121,237 @@ async fn each_channel_counts_against_the_message_cap() -> TestResult {
     assert_eq!(runs[0]["actions"][0]["detail"], "messages", "{runs:?}");
     assert!(world.notices().await?.is_empty() && world.emails().await?.is_empty());
     Ok(())
+}
+
+const BILL: &str = r#"{ "model_id": "mdl_e1b2c3d4e5", "name": "bill", "fields": [
+    { "id": "fld_e1b2c3d4e5", "name": "number", "type": "string", "sequence": { "pattern": "B-{###}" } },
+    { "id": "fld_f1b2c3d4e5", "name": "customer", "type": "string" },
+    { "id": "fld_g1b2c3d4e5", "name": "day", "type": "date" },
+    { "id": "fld_h1b2c3d4e5", "name": "note", "type": "string" },
+    { "id": "fld_i1b2c3d4e5", "name": "monthly", "type": "bool" },
+    { "id": "fld_j1b2c3d4e5", "name": "state", "type": "select", "default": "draft",
+      "options": [{ "id": "opt_a1b2c3d4e5", "value": "draft" }, { "id": "opt_b1b2c3d4e5", "value": "sent" }] },
+    { "id": "fld_k1b2c3d4e5", "name": "repeat_of", "type": "link", "target": "bill" },
+    { "id": "fld_l1b2c3d4e5", "name": "lines", "type": "child", "target": "bill_line", "inverse": "bill", "order": "position" } ] }"#;
+
+const BILL_LINE: &str = r#"{ "model_id": "mdl_f1b2c3d4e5", "name": "bill_line", "fields": [
+    { "id": "fld_m1b2c3d4e5", "name": "bill", "type": "link", "target": "bill", "required": true },
+    { "id": "fld_n1b2c3d4e5", "name": "position", "type": "int" },
+    { "id": "fld_o1b2c3d4e5", "name": "item", "type": "string" },
+    { "id": "fld_p1b2c3d4e5", "name": "qty", "type": "int" } ] }"#;
+
+impl World {
+    /// The `bills` plugin: a bill marked `monthly` repeats on the first, with `more` added to its `repeat`.
+    async fn bills(&self, more: &str) -> TestResult {
+        let dir = self.packages.join("bills");
+        for folder in ["models", "automations"] {
+            tokio::fs::create_dir_all(dir.join(folder)).await?;
+        }
+        tokio::fs::write(
+            dir.join("plugin.toml"),
+            "[plugin]\nname = \"bills\"\nlabel = \"Bills\"\nversion = \"0.1.0\"\nscript = \"main.rhai\"\n\
+             capabilities = [\"db::query\", \"db::mutate\"]\naccess_models = [{ name = \"bill\", permissions = [\"read\", \"write\", \"delete\"] }, \
+             { name = \"bill_line\", permissions = [\"read\", \"write\", \"delete\"] }]\n[[roles]]\nname = \"clerk\"\nlabel = \"Clerk\"\n",
+        )
+        .await?;
+        tokio::fs::write(
+            dir.join("main.rhai"),
+            "fn add(input) { db::create(\"bill\", input) }\nfn change(input) { db::update(\"bill\", input.id, input.data) }\n\
+             fn remove(input) { db::delete(\"bill\", input.id) }\n",
+        )
+        .await?;
+        tokio::fs::write(dir.join("models/bill.json"), BILL).await?;
+        tokio::fs::write(dir.join("models/bill_line.json"), BILL_LINE).await?;
+        tokio::fs::write(
+            dir.join("automations/bill.json"),
+            format!(
+                r#"{{ "model": "bill", "automations": [{{ "name": "monthly", "act_as": "clerk",
+                    "on": {{ "create": true, "update": true }}, "when": {{ "monthly": true }},
+                    "do": [{{ "repeat": {{ "every": "1 month", "on_day": 1, "copy": ["customer", "monthly", "lines"],
+                        "reset": {{ "state": "draft", "day": "$today" }}{more} }} }}] }}] }}"#
+            ),
+        )
+        .await?;
+        load_plugin(&self.databases.platform().await?, &self.app_dir, &dir).await?;
+        install_plugins(&self.databases, "acme", &["bills".parse::<PluginSpec>()?]).await?;
+        Ok(())
+    }
+
+    async fn bill(&self, function: &str, payload: Value) -> Result<Value, Box<dyn std::error::Error>> {
+        aether_core::plugin_manager::api::run_system_call(&self.state, "acme", "bills", function, payload, "r1")
+            .await
+            .map_err(|error| error.message.into())
+    }
+
+    async fn monthly(&self) -> Result<String, Box<dyn std::error::Error>> {
+        let made = self
+            .bill("add", json!({ "customer": "Ann", "note": "first only", "monthly": true, "state": "sent",
+                "lines": [{ "item": "rent", "qty": 1 }, { "item": "water", "qty": 3 }] }))
+            .await?;
+        self.settle().await?;
+        Ok(made["id"].as_str().ok_or("no id")?.to_string())
+    }
+
+    async fn series(&self) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+        let mut response = self
+            .db
+            .query("SELECT <string> record::id(id) AS id, source, last, next, active, made FROM repeat_series ORDER BY next;")
+            .await?
+            .check()?;
+        Ok(response.take(0)?)
+    }
+
+    /// Every bill with its lines, as stored: number, customer, note, state, repeat_of, `position item qty`.
+    async fn stored_bills(&self) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+        let mut response = self
+            .db
+            .query(
+                "SELECT <string> id AS id, fld_e1b2c3d4e5 AS number, fld_f1b2c3d4e5 AS customer, fld_g1b2c3d4e5 AS day, \
+                 fld_h1b2c3d4e5 AS note, fld_j1b2c3d4e5 AS state, <string> (fld_k1b2c3d4e5 ?? '') AS repeat_of, \
+                 (SELECT VALUE string::concat(<string> fld_n1b2c3d4e5, ' ', fld_o1b2c3d4e5, ' ', <string> fld_p1b2c3d4e5) \
+                  FROM mdl_f1b2c3d4e5 WHERE <string> fld_m1b2c3d4e5 = <string> $parent.id).sort() AS lines \
+                 FROM mdl_e1b2c3d4e5 ORDER BY number;",
+            )
+            .await?
+            .check()?;
+        Ok(response.take(0)?)
+    }
+
+    /// The sweep at noon on `day`, and all it leads to.
+    async fn noon(&self, day: &str) -> TestResult {
+        self.tick(&format!("{day}T12:00:00Z")).await?;
+        self.settle().await
+    }
+}
+
+/// A copy writes a record with its lines from inside a run: deeper than a test thread's stack in a debug build.
+fn deep<F: Future<Output = TestResult>>(test: impl FnOnce() -> F + Send + 'static) -> TestResult {
+    let run = move || -> TestResult { tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(test()) };
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| run().map_err(|error| error.to_string()))?
+        .join()
+        .map_err(|_| "the test panicked")??;
+    Ok(())
+}
+
+fn day_after(day: &str, months: u32) -> String {
+    let day: chrono::NaiveDate = day.parse().unwrap_or_default();
+    (day + chrono::Months::new(months)).to_string()
+}
+
+#[test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+fn a_bill_repeats_with_its_lines_once_a_month_and_a_copy_starts_no_series() -> TestResult {
+    deep(|| async {
+    let Some(world) = World::new("repeat", STAMP).await? else {
+        return Ok(());
+    };
+    world.bills("").await?;
+    let first = world.monthly().await?;
+    // Changing it again starts nothing more.
+    world.bill("change", json!({ "id": first, "data": { "note": "still first only" } })).await?;
+    world.settle().await?;
+    let series = world.series().await?;
+    assert_eq!(series.len(), 1, "{series:?} {:?}", world.runs().await?);
+    let next = series[0]["next"].as_str().ok_or("no date")?.to_string();
+    assert!(next.ends_with("-01"), "{next}");
+
+    // The day before: nothing. On the day: one copy, however many sweeps there are.
+    let before: chrono::NaiveDate = next.parse()?;
+    world.noon(&(before - chrono::Days::new(1)).to_string()).await?;
+    assert_eq!(world.stored_bills().await?.len(), 1);
+    let noon = format!("{next}T12:00:00Z");
+    let (one, two) = tokio::join!(world.tick(&noon), world.tick(&noon));
+    one?;
+    two?;
+    world.settle().await?;
+    world.noon(&next).await?;
+    let bills = world.stored_bills().await?;
+    assert_eq!(bills.len(), 2, "{bills:?} {:?}", world.runs().await?);
+    let copy = &bills[1];
+    assert_eq!(copy["number"], "B-002");
+    assert_eq!(copy["customer"], "Ann");
+    assert_eq!(copy["note"], Value::Null, "only what `copy` names");
+    assert_eq!(copy["state"], "draft");
+    assert_eq!(copy["day"], chrono::Utc::now().date_naive().to_string());
+    assert_eq!(copy["repeat_of"], first.as_str());
+    assert_eq!(copy["lines"], json!(["1 rent 1", "2 water 3"]));
+
+    // The copy is monthly too, and changing it starts no second series.
+    let made = copy["id"].as_str().ok_or("no id")?.to_string();
+    world.bill("change", json!({ "id": made, "data": { "customer": "Bea" } })).await?;
+    world.settle().await?;
+    let series = world.series().await?;
+    assert_eq!(series.len(), 1, "{series:?}");
+    assert_eq!((&series[0]["last"], &series[0]["made"], &series[0]["next"]), (&json!(made), &json!(1), &json!(day_after(&next, 1))));
+
+    // The next one is made from the newest; three missed months make one bill.
+    world.noon(&day_after(&next, 4)).await?;
+    let bills = world.stored_bills().await?;
+    assert_eq!(bills.len(), 3, "{bills:?}");
+    assert_eq!((&bills[2]["customer"], &bills[2]["repeat_of"]), (&json!("Bea"), &json!(made)));
+    assert_eq!(world.series().await?[0]["next"], day_after(&next, 5));
+
+    // With the newest deleted, the first record is what is left to copy.
+    let newest = bills[2]["id"].clone();
+    world.bill("remove", json!({ "id": newest })).await?;
+    world.noon(&day_after(&next, 5)).await?;
+    let bills = world.stored_bills().await?;
+    assert_eq!(bills.last().ok_or("none")?["repeat_of"], first.as_str(), "{bills:?}");
+    Ok(())
+    })
+}
+
+#[test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+fn a_series_is_stopped_and_goes_on_and_skips_what_it_missed() -> TestResult {
+    deep(|| async {
+    let Some(world) = World::new("repeatstop", STAMP).await? else {
+        return Ok(());
+    };
+    world.bills(r#", "catch_up": "skip""#).await?;
+    world.member("users:bob", "org_admin").await?;
+    world.member("users:eve", "notes.lead").await?;
+    world.monthly().await?;
+    let seen = world.command("users:bob", "automation::repeats", json!({})).await?;
+    let id = seen[0]["id"].clone();
+    let next = seen[0]["next"].as_str().ok_or_else(|| format!("no series in {seen}"))?.to_string();
+    // Not hers: neither shown nor stopped.
+    assert_eq!(world.command("users:eve", "automation::repeats", json!({})).await?, json!([]));
+    assert!(world.command("users:eve", "automation::repeat", json!({ "id": id, "active": false })).await.is_err());
+
+    world.command("users:bob", "automation::repeat", json!({ "id": id, "active": false })).await?;
+    world.noon(&next).await?;
+    assert_eq!(world.stored_bills().await?.len(), 1, "stopped");
+    world.command("users:bob", "automation::repeat", json!({ "id": id, "active": true })).await?;
+    world.noon(&day_after(&next, 1)).await?;
+    assert_eq!(world.stored_bills().await?.len(), 1, "the missed one is skipped");
+    world.noon(&day_after(&next, 2)).await?;
+    assert_eq!(world.stored_bills().await?.len(), 2);
+
+    // Switched off, the automation makes nothing.
+    world.command("users:bob", "automation::disable", json!({ "plugin": "bills", "name": "monthly" })).await?;
+    world.noon(&day_after(&next, 3)).await?;
+    assert_eq!(world.stored_bills().await?.len(), 2);
+    Ok(())
+    })
+}
+
+#[test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+fn a_series_ends_on_its_last_day() -> TestResult {
+    deep(|| async {
+    let Some(world) = World::new("repeatend", STAMP).await? else {
+        return Ok(());
+    };
+    let first = day_after(&chrono::Utc::now().date_naive().format("%Y-%m-01").to_string(), 1);
+    world.bills(&format!(r#", "until": "{first}""#)).await?;
+    world.monthly().await?;
+    world.noon(&first).await?;
+    world.noon(&day_after(&first, 1)).await?;
+    assert_eq!(world.stored_bills().await?.len(), 2);
+    assert_eq!(world.series().await?[0]["active"], false);
+    Ok(())
+    })
 }

@@ -57,6 +57,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/nexus/v1/start", get(start))
         .route("/api/nexus/v1/start/join", post(start_join))
         .route("/api/nexus/v1/catalog", get(catalog))
+        .route("/api/nexus/v1/theme", get(theme))
         .route("/api/nexus/v1/pages/{id}", get(page))
         .route("/api/nexus/v1/pages/{id}/data/{source}", get(page_data))
         .route("/api/nexus/v1/pages/{id}/actions/{action}", post(page_action))
@@ -880,6 +881,45 @@ async fn catalog(State(state): State<AppState>, Extension(rid): Extension<Reques
         return (StatusCode::NOT_MODIFIED, cache).into_response();
     }
     body["etag"] = json!(etag);
+    (cache, Json(body)).into_response()
+}
+
+/// `GET /theme`: the organization's look for the app — plain colours, a corner radius, the product name and a logo URL,
+/// built from the same `organization_theme` the web uses. It is for the shell only; setup and the server check keep the
+/// app's own look (NXS-SEC-80). A `204` means no usable custom theme, and the app keeps its built-in look.
+async fn theme(State(state): State<AppState>, Extension(rid): Extension<RequestId>, headers: HeaderMap) -> Response {
+    let session = match session(&state, &rid, &headers).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let org = &session.owner.org_db;
+    if let Err(response) = enabled(&state, &rid, org).await {
+        return response;
+    }
+    let rich = match crate::theme_api::organization_theme(&state, org, &rid.0, crate::theme_api::Override::Published).await {
+        Ok(Some(body)) => body,
+        Ok(None) => return StatusCode::NO_CONTENT.into_response(),
+        Err(response) => return response,
+    };
+    let default = serde_json::to_value(aether_web::api::theme::default_theme("organization")).unwrap_or(Value::Null);
+    let Some(body) = crate::nexus_theme::app_theme(&rich, &default, "MyAether") else {
+        log::info!("{} the theme of `{org}` is not usable for the app; built-in look", rid.0);
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    let etag = format!("\"{}\"", &auth::hash(&body.to_string())[..32]);
+    let cache = [
+        (header::ETAG, etag.clone()),
+        (header::CACHE_CONTROL, "private, no-cache".to_string()),
+    ];
+    let unchanged = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|candidate| candidate.trim().trim_start_matches("W/") == etag);
+    if unchanged {
+        return (StatusCode::NOT_MODIFIED, cache).into_response();
+    }
     (cache, Json(body)).into_response()
 }
 

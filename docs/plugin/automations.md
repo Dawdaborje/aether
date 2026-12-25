@@ -93,6 +93,33 @@ label = "Automations"
 | `assign` | gives a `string` field to a holder of `from: "role:<name>"`, by `round_robin` or `least_loaded`; needs `db::mutate` |
 | `notify` | `to` is `role:<name>`, `user:<id>` or `$record.<field>` (one or a list); `title` and `body`, or a `template`; `via` is `["app"]` (the default), `["email"]` or both; `title`, `body` and `link` take `{{field}}` |
 | `call` | runs `<plugin>.<action>`, an `[[automation_action]]` of this plugin or a dependency, with `with` |
+| `repeat` | makes the record again on the calendar ([below](#repeats)); needs `db::mutate` |
+
+### Repeats
+
+An invoice marked `monthly` comes back on the first of each month as a new draft:
+
+```json
+{ "name": "monthly", "act_as": "robot", "on": { "create": true, "update": true }, "when": { "monthly": true },
+  "do": [ { "repeat": { "every": "1 month", "on_day": 1, "until": "2027-12-31",
+                        "copy": ["customer", "monthly", "lines"], "reset": { "status": "draft", "date": "$today" } } } ] }
+```
+
+| Key | What it is |
+|---|---|
+| `every` | `1 day`, `2 weeks`, `1 month`, `1 year`: counted from the day the series starts |
+| `on_day` | with months and years, the day of the month; a month without it uses its last day |
+| `until` | the last day a copy may be made (optional) |
+| `copy` | the fields taken over, child rows included; anything not named starts empty or with its default. Numbers from a sequence, calculated fields and `many2many` fields cannot be copied |
+| `reset` | fields given a value of their own, as in `set`; `$today` is the day the copy is made. A workflow field must get a state new records may start in |
+| `catch_up` | after the server was down: `once` (the default) makes one copy for all that was missed, `skip` none |
+
+- The first copy comes on the first date after the day the automation ran. Each copy is made from the newest one, so a
+  price changed in March is the price in April. If the newest was deleted, the first record is copied.
+- A model with a `link` field named `repeat_of` to itself gets the record each copy was made from.
+- A record starts one series per automation, and a copy starts none. When the day comes `when` is not asked again: stop
+  a series with `automation::repeat { id, active: false }`, or switch the automation off to pause all of them.
+- An automation has at most one `repeat`. Actions beside it run when the series starts, not for each copy.
 
 ### Message templates
 

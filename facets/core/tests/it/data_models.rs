@@ -1387,6 +1387,81 @@ mod rules_enforcement {
 
     #[tokio::test]
     #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+    async fn a_search_ranks_what_the_rules_show_and_the_total_is_right() -> TestResult {
+        use aether_core::data_model::definition::IndexKind;
+        let Some(world) = World::new("ranked").await? else {
+            return Ok(());
+        };
+        let mut model = ticket_model();
+        world.apply(std::slice::from_ref(&model)).await?;
+        // Applied before tables had a running total.
+        let table = model.model_id.clone().unwrap_or_default();
+        world
+            .session
+            .query(format!("REMOVE INDEX cx_{table} ON TABLE {table}; UPDATE model_schema SET snapshot.counted = false;"))
+            .await?
+            .check()?;
+        let root = {
+            let mut root = as_user(&world, &model, "users:root", &[]).await?;
+            root.bypass_rules = true;
+            root
+        };
+        for (owner, title) in [
+            ("users:bob", "Paper for the printer, and one old invoice from the shop"),
+            ("users:bob", "Invoice"),
+            ("users:bob", "Voices"),
+            ("users:cy", "Invoice invoice"),
+        ] {
+            kernel_command(&root, "db::create", json!({ "model": "ticket", "data": { "owner": owner, "title": title } })).await?;
+        }
+        // The indexes arrive over records that exist.
+        for field in &mut model.fields {
+            if field.name == "title" {
+                field.index = Some(IndexKind::FulltextPartial);
+            }
+        }
+        world.apply(std::slice::from_ref(&model)).await?;
+        let bob = as_user(&world, &model, "users:bob", &[]).await?;
+        let mut root = as_user(&world, &model, "users:root", &[]).await?;
+        root.bypass_rules = true;
+        let ordered = |reply: &Value| -> Vec<String> {
+            reply["data"]["rows"].as_array().into_iter().flatten().filter_map(|row| row["title"].as_str().map(str::to_string)).collect()
+        };
+
+        // Part of a word finds the word, best match first, and never another person's record.
+        let found = kernel_command(&bob, "db::search", json!({ "model": "ticket", "q": "inv", "fields": ["title"] })).await?;
+        assert_eq!(ordered(&found), ["Invoice", "Paper for the printer, and one old invoice from the shop"], "{found}");
+        assert_eq!(found["data"]["total"], 2);
+        assert!(found["data"]["rows"][0].get("_score").is_none(), "{found}");
+        // A page is cut after the rules, not before.
+        let page = json!({ "model": "ticket", "q": "invoice", "fields": ["title"], "limit": 1, "offset": 1 });
+        assert_eq!(ordered(&kernel_command(&bob, "db::search", page).await?).len(), 1);
+        // One letter still finds something, and an order that is asked for is kept.
+        let letter = kernel_command(&bob, "db::search", json!({ "model": "ticket", "q": "v", "fields": ["title"] })).await?;
+        assert_eq!(letter["data"]["total"], 3, "{letter}");
+        let by_title = json!({ "model": "ticket", "q": "inv", "fields": ["title"], "order": "-title" });
+        assert!(ordered(&kernel_command(&bob, "db::search", by_title).await?)[0].starts_with("Paper"));
+        // Beside a field without the index: everything is found, in no order of relevance.
+        let both = kernel_command(&root, "db::search", json!({ "model": "ticket", "q": "users:cy", "fields": ["title", "owner"] })).await?;
+        assert_eq!(ordered(&both), ["Invoice invoice"], "{both}");
+        let refused = kernel_command(&bob, "db::find", json!({ "model": "ticket", "order": "relevance" })).await;
+        assert!(refused.is_err_and(|error| error.to_string().contains("relevance")));
+
+        // The running total: right for what was there before it, and after a create and a delete.
+        let total = async || kernel_command(&root, "db::count", json!({ "model": "ticket" })).await.map(|reply| reply["data"].clone());
+        assert_eq!(total().await?, 4);
+        let made = kernel_command(&root, "db::create", json!({ "model": "ticket", "data": { "owner": "users:cy", "title": "x" } })).await?;
+        assert_eq!(total().await?, 5);
+        kernel_command(&root, "db::delete", json!({ "model": "ticket", "id": made["data"]["id"] })).await?;
+        assert_eq!(total().await?, 4);
+        let mut plan = world.session.query(format!("SELECT count() AS n FROM {table} GROUP ALL EXPLAIN FULL;")).await?;
+        let plan: Option<Value> = plan.take(0)?;
+        assert!(plan.is_some_and(|plan| plan.to_string().contains("CountScan")));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
     async fn rules_decide_who_sees_and_changes_what() -> TestResult {
         let Some(world) = World::new("rules").await? else {
             return Ok(());

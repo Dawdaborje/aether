@@ -984,6 +984,8 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
         ("simulate", "automation::simulate"),
         ("enable", "automation::enable"),
         ("disable", "automation::disable"),
+        ("repeats", "automation::repeats"),
+        ("repeat", "automation::repeat"),
         ("retry", "automation::retry"),
         ("save", "automation::save"),
         ("delete", "automation::delete"),

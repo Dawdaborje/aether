@@ -83,8 +83,8 @@ A list shows its records as a **table** unless the model says more. `view` takes
 (`YYYY-MM-DD`), `datetime` (RFC 3339), `select` (one of `options`, each with its own id so an option
 can be renamed too), `link` (a record id of another model, its `target`: of the same plugin, or of another plugin, see below), `json`,
 `decimal` and `many2many`, described next.
-A field can be `required`, have a `default`, and be indexed (`"index": "plain"`, `"unique"` or `"fulltext"`).
-`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words; ordering by relevance is planned, see [Full-text search](../roadmap/fulltext_search.md) and [Queries](queries.md)). It does not change `like`, which stays a substring match. Searching a field without the index is an error.
+A field can be `required`, have a `default`, and be indexed (`"index": "plain"`, `"unique"`, `"fulltext"` or `"fulltext_partial"`).
+`fulltext` is for a `string` or `text` field and makes the `search` filter work on it (whole words, best matches first when asked, see [Queries](queries.md)). `fulltext_partial` also finds a word by its beginning ("inv" finds "invoice"): use it for what people type into a search box, such as a name, a number or a title. The list search box and record pickers then search with it and rank what they find. It costs about a fifth more per write for each field; `fulltext` about a tenth. It does not change `like`, which stays a substring match. Searching a field without the index is an error.
 The tables are schemafull: the database enforces the types as well.
 
 ### Decimal: exact numbers

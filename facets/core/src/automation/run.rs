@@ -20,6 +20,7 @@ use crate::scheduler::queue::Job;
 use crate::state::AppState;
 
 use super::place::Company;
+use super::repeat::{self, Subject};
 use super::{fill, setting, variables};
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -216,7 +217,11 @@ async fn act(
     let known = known_to(&ctx, &schema, &definition, &row.record, row.trigger.clone()).await?;
     let company = company.as_ref();
     let step = Step { state, org_db, row, job, definition: &definition, ctx: &ctx, known: &known, run: id, company };
-    for action in definition.actions.iter().skip(trace.len()) {
+    // When a series' day comes only its copy is made; the other actions were for the write that started it.
+    let repeating = row.trigger["kind"] == repeat::OP;
+    let subject = Subject { plugin: &row.plugin, record: &row.record, scope: row.scope.as_deref(), chain: &row.chain };
+    let actions = definition.actions.iter().filter(|action| !repeating || matches!(action, Action::Repeat(_)));
+    for action in actions.skip(trace.len()) {
         let (kind, done) = match action {
             Action::Set(values) => (
                 "set",
@@ -232,6 +237,19 @@ async fn act(
             Action::Notify { to, text, via, link } => ("notify", step.notify(to, text, via, link.as_deref()).await),
             Action::Call { action, with } => ("call", step.call(action, with).await),
             Action::Assign { field, from_role, strategy } => ("assign", step.assign(field, from_role, *strategy).await),
+            Action::Repeat(rule) if repeating => (
+                "repeat",
+                Box::pin(repeat::copy(state, org_db, &ctx, &schema, &definition, rule, &known, &subject))
+                    .await
+                    .map(|()| None)
+                    .map_err(ended),
+            ),
+            Action::Repeat(rule) => (
+                "repeat",
+                Box::pin(repeat::begin(state, org_db, &schema, &definition, rule, &subject))
+                    .await
+                    .map_err(|error| Ended::Failed(error.to_string())),
+            ),
         };
         let (outcome, detail) = match &done {
             Ok(None) => ("succeeded", None),

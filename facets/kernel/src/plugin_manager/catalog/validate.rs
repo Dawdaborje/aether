@@ -159,6 +159,7 @@ pub async fn check_plugin_offline(plugin_path: &Path) -> Result<OfflineCheck, Ca
     for declared in declared_files(&manifest) {
         resolve_package_file(&package_dir, declared).await?;
     }
+    super::package::check_edge_script(&package_dir, &manifest).await?;
     collect_asset_files(&package_dir).await?;
     if let Some(icon) = manifest.plugin.icon_path.as_deref().filter(|path| !path.is_empty()) {
         resolve_package_file(&package_dir, icon).await?;

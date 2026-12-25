@@ -608,6 +608,8 @@ const COMMANDS: &[Command] = &[
     command("automation", "simulate", "automation::simulate", &[Merge]),
     command("automation", "enable", "automation::enable", &[Merge]),
     command("automation", "disable", "automation::disable", &[Merge]),
+    command("automation", "repeats", "automation::repeats", &[Merge]),
+    command("automation", "repeat", "automation::repeat", &[Merge]),
     command("automation", "retry", "automation::retry", &[Merge]),
     command("automation", "save", "automation::save", &[Merge]),
     command("automation", "delete", "automation::delete", &[Merge]),

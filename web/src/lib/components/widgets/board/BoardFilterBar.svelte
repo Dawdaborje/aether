@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BoardPeriod from './BoardPeriod.svelte';
 	import type { BoardFilter } from './types';
 
 	let {
@@ -23,21 +24,12 @@
 		['last_90_days', 'Last 90 days'],
 		['last_month', 'Last month'],
 		['last_quarter', 'Last quarter'],
-		['last_year', 'Last year'],
-		['custom', 'Custom range…']
+		['last_year', 'Last year']
 	];
 
 	const control =
 		'h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-	function periodChoice(value: unknown): string {
-		if (value && typeof value === 'object') return 'custom';
-		return typeof value === 'string' && value !== 'none' ? value : '';
-	}
-	function range(value: unknown): { from: string; to: string } {
-		const object = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-		return { from: String(object.from ?? ''), to: String(object.to ?? '') };
-	}
 	function chosen(value: unknown): unknown[] {
 		return Array.isArray(value) ? value : [];
 	}
@@ -67,44 +59,26 @@
 					{filter.label}
 				</label>
 				{#if filter.kind === 'period'}
-					{@const choice = periodChoice(values[filter.name])}
-					<div class="flex items-center gap-2">
-						<select
-							id="board-{filter.name}"
-							class={control}
-							value={choice}
-							onchange={(e) => {
-								const next = e.currentTarget.value;
-								onchange(
-									filter.name,
-									next === 'custom' ? { from: '', to: '' } : next,
-									next !== 'custom'
-								);
-							}}
-						>
-							{#each PERIODS as [value, label] (value)}
-								<option {value}>{label}</option>
-							{/each}
-						</select>
-						{#if choice === 'custom'}
-							{@const r = range(values[filter.name])}
-							<input
-								type="date"
-								class={control}
-								aria-label="{filter.label} from"
-								value={r.from}
-								onchange={(e) => onchange(filter.name, { ...r, from: e.currentTarget.value }, true)}
-							/>
-							<span class="text-xs text-muted-foreground">to</span>
-							<input
-								type="date"
-								class={control}
-								aria-label="{filter.label} to"
-								value={r.to}
-								onchange={(e) => onchange(filter.name, { ...r, to: e.currentTarget.value }, true)}
-							/>
-						{/if}
-					</div>
+					<BoardPeriod
+						id="board-{filter.name}"
+						label={filter.label}
+						value={values[filter.name]}
+						choices={filter.options?.map((o) => [String(o.value), o.label]) ?? PERIODS}
+						onchange={(next) => onchange(filter.name, next, true)}
+					/>
+				{:else if filter.kind === 'select' && filter.single}
+					{@const options = filter.options ?? []}
+					<select
+						id="board-{filter.name}"
+						class={control}
+						value={options.findIndex((o) => same(o.value, chosen(values[filter.name])[0]))}
+						onchange={(e) =>
+							onchange(filter.name, [options[Number(e.currentTarget.value)].value], true)}
+					>
+						{#each options as option, i (JSON.stringify(option.value))}
+							<option value={i}>{option.label}</option>
+						{/each}
+					</select>
 				{:else if filter.kind === 'select'}
 					<div
 						class="flex max-w-xl flex-wrap gap-1"

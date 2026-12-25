@@ -8,7 +8,7 @@ order: 70
 # Automation: rules that act, assignment, repeats, notifications, approvals
 
 **Status: partly built.** Build steps 1 to 3 (triggers, `set`, `notify`, `call`, `assign`, schedules, the run log,
-dry run, saving at run time, per-company data, message templates in-app and by email) and step 4 ([approvals](approvals.md)) work; repeat does not. To write automations,
+dry run, saving at run time, per-company data, message templates in-app and by email), step 4 ([approvals](approvals.md)) and step 5 (repeat) work. To write automations,
 follow [the plugin guide](../plugin/automations.md): it describes what exists. The examples below are the design and
 use some parts that do not (`create`, `event` and `transition` triggers, `$record.team.lead`). The open
 choices were decided on 2026-12-08; see the last section.
@@ -106,6 +106,17 @@ qualifies the record is left unassigned and an alert is raised, not skipped.
 Creates the next record from the current one on schedule, through the same write path, with a `repeat_of` link. Pausing
 or ending is one flag; a missed run is caught up or skipped by a setting (`catch_up`, as the scheduler does).
 
+**Built 2026-12-24**; the keys are in [the plugin guide](../plugin/automations.md#repeats). How it works:
+
+- The action starts a **series** (`repeat_series`) for the record. `repeat_records` says which series a record belongs
+  to, so a copy, which often matches the same `when`, goes on with the series instead of starting one.
+- Dates are days in the organization's time zone, counted in whole steps from the day the series started: a bill of
+  31 January comes on 28 February and again on 31 March.
+- When the day comes, the scheduler's sweep puts the newest record of the series in the outbox under a key made of the
+  series and the day, and then moves the series on. A crash between the two, or a second server, makes no second copy.
+- The copy is made by an ordinary run of the automation: its role, its record rules, the run log and the retries. It
+  does not count toward `automation.max_per_hour`, because a refused copy would be missing for good.
+
 ## Approvals
 
 **Built 2026-12-18, on its own page: [Approvals](approvals.md).** The summary below is the first sketch; where they
@@ -184,7 +195,7 @@ the rest of the plugin's text:
 ## Settings and tables
 
 Settings: `automation.max_depth`, `automation.max_per_hour`, `automation.run_keep_days`. Tables: `automation_state`
-(enabled, counters), `automation_runs`, `approval_requests`, `approval_answers`, `repeat_series`.
+(enabled, counters), `automation_runs`, `approval_requests`, `approval_answers`, `repeat_series`, `repeat_records`.
 
 ## Not in scope
 
@@ -198,7 +209,7 @@ or variables (this is not a programming language; use a plugin function via `cal
 2. Schedule triggers and `assign`.
 3. Templates (built; email only, SMS waits for phone numbers on accounts).
 4. Approvals (built).
-5. Repeat.
+5. Repeat (built).
 
 ## Decisions
 

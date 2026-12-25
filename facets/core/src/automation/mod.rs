@@ -14,6 +14,7 @@ mod commands;
 mod creator;
 pub(crate) mod place;
 pub(crate) mod dispatch;
+mod repeat;
 pub(crate) mod run;
 mod schedule;
 mod sources;

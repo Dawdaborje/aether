@@ -137,4 +137,17 @@ describe('SeriesChart', () => {
 		}
 		expect(container.textContent).not.toContain(long);
 	});
+
+	it('a line stops where values are missing instead of falling to zero', async () => {
+		const { container } = await render(SeriesChart, {
+			card: card({
+				kind: 'line',
+				series: [{ name: 'Amount', measure: 'amount', values: [4, 7, null as unknown as number] }]
+			})
+		});
+		await tick();
+		expect(container.querySelectorAll('circle')).toHaveLength(2);
+		const path = container.querySelector('path[stroke-width="2"], path.lc-spline-line')!;
+		expect(path.getAttribute('d')).not.toContain('NaN');
+	});
 });
