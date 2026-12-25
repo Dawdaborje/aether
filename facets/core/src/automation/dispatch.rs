@@ -199,7 +199,9 @@ async fn dispatch(
     };
     let definition = AutomationDef::stored(&stored.model, &stored.model_table, &stored.version, stored.body.clone())
         .map_err(AutomationError::Other)?;
-    let triggered = definition.on.iter().any(|trigger| match trigger {
+    // The next copy of a series that has started: neither `on` nor `when` is asked again.
+    let repeating = row.op == super::repeat::OP && definition.repeat().is_some();
+    let triggered = repeating || definition.on.iter().any(|trigger| match trigger {
         Trigger::Create => row.op == "create",
         Trigger::Delete => row.op == "delete",
         Trigger::Update { fields } => {
@@ -227,6 +229,7 @@ async fn dispatch(
     }
     let data = super::place::database(state, org_db, schema, row.scope.as_deref()).await?;
     let condition = match matches(&data, schema, &definition, row).await {
+        _ if repeating => None,
         Ok(false) => return Ok(()),
         Ok(true) => None,
         Err(problem) => Some(("refused", format!("when: {problem}"))),
@@ -241,7 +244,8 @@ async fn dispatch(
         Some(("skipped", "loop".into()))
     } else if condition.is_some() {
         condition
-    } else if rate_spent(state, org_db, host).await? {
+    // A refused copy would be missing for good; a series makes at most one a day.
+    } else if !repeating && rate_spent(state, org_db, host).await? {
         Some(("refused", "rate".into()))
     } else {
         None

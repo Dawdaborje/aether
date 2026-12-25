@@ -2,13 +2,26 @@
 title: "Full-text search: ranked word search on model fields"
 description: "What the fulltext field index does today, and the design for 0.6.0: relevance order, list search and record pickers on the index, highlights and part-word search."
 section: roadmap
-status: proposal
+status: stable
 order: 471
 ---
 # Full-text search (design for 0.6.0)
 
-**Status: partly built. Everything under "Design for 0.6.0" is a design, not built yet; it is planned for 0.6.0.**
-Do not write plugins that depend on it. What works today is listed under "Built today".
+**Status: built 2026-12-24, except highlights. How to use it: [Queries](../architecture/queries.md) and
+[Models](../architecture/models.md).** The design below is kept for its reasons. Where it was built differently:
+
+- Part-word search is its own index kind, `"index": "fulltext_partial"`, not an option of `fulltext`.
+- `q` in `db::search` and record pickers use word search only on `fulltext_partial` fields. A plain word index does
+  not serve somebody who is still typing: "inv" would stop finding "invoice".
+- Relevance adds up the scores of all `search` terms instead of taking the first.
+- A part-word index finds nothing when the query holds a piece it does not store (`-`, one letter), so the kernel leaves
+  those out, and uses `like` when nothing remains.
+- Highlights are not built: no screen shows them, and they need existing indexes to be rebuilt.
+
+Measured on SurrealDB 4.0.2 with 12 000 records of about 46 words: the index is used together with the kernel's own
+conditions, also for an `OR` of two indexed fields. An `OR` with a field that has no index reads the whole table, as
+before. One write took 2.8 ms without an index, 3.2 with `fulltext` on the title, 3.5 on title and text, and 3.4 and 4.5
+with `fulltext_partial`. Filling an empty table in bulk was about 8 times slower with two part-word indexes.
 
 ## Built today
 

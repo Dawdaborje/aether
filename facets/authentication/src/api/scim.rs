@@ -213,6 +213,7 @@ pub async fn create(
                 .await
                 .and_then(|r| r.check())
                 .map_err(broken)?;
+            org_admin::mark_made_for(state.databases(), &org.db_name, &record_id_string(&user)).await.map_err(refused)?;
             user
         }
     };

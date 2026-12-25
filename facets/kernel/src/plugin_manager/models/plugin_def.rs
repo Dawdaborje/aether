@@ -1179,6 +1179,7 @@ pub const INBOUND_VERIFY: [&str; 3] = ["aether", "hmac-sha256", "token"];
 /// function = "on_payment"
 /// verify = "hmac-sha256"       # "aether" (t= and v1= like our webhooks), "hmac-sha256" or "token"
 /// header = "x-signature"       # the header with the signature or the token
+/// queue = true                 # answer `202` at once and run the function from the job queue
 /// ```
 ///
 /// An administrator makes the hook's secret and gives it to the other system (see the API page). Until
@@ -1197,6 +1198,10 @@ pub struct PluginInboundDef {
     /// For `aether`: how far the signed time may be from now, in seconds (default 300).
     #[serde(default)]
     pub tolerance_secs: Option<u64>,
+    /// Answer `202` once the call is stored and run `function` from the job queue, with retries. The
+    /// caller learns nothing of the outcome, and the call is at most 64 KiB.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue: bool,
 }
 
 /// What Aether Edge does for the plugin: the program near an organization's devices, which runs scripts on them and answers

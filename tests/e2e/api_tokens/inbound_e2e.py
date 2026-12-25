@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import time
+from urllib.parse import quote
 
 from e2e_lib import *
 from inbound_lib import ORG, PASSWORD2, USER2, post, sign_in
@@ -26,13 +27,13 @@ member = sign_in(USER2, PASSWORD2)
 URL = lambda name: f"/api/hooks/{ORG}/tokplug/{name}"
 
 # Start from no secrets, so the script can be run again.
-for leftover in ["payments", "key", "signed", "broken"]:
+for leftover in ["payments", "key", "signed", "broken", "later"]:
     admin.call("DELETE", f"/api/ui/inbound/tokplug/{leftover}")
 
 # --- the administrator sees the plugin's hooks, none usable yet
 code, described = admin.call("GET", "/api/ui/inbound/tokplug")
 hooks = {h["name"]: h for h in described.get("hooks", [])}
-check("the plugin's four hooks are listed", code == 200 and set(hooks) == {"payments", "key", "signed", "broken"}, (code, described))
+check("the plugin's five hooks are listed", code == 200 and set(hooks) == {"payments", "key", "signed", "broken", "later"}, (code, described))
 check("each says how it is verified and where it lives", hooks["payments"]["verify"] == "hmac-sha256" and hooks["payments"]["header"] == "x-signature" and hooks["payments"]["address"] == URL("payments"), hooks["payments"])
 check("none has a secret yet", not any(h["has_secret"] for h in hooks.values()), hooks)
 body = b'{"amount": 5}'
@@ -54,7 +55,7 @@ code, body_ = admin.call("POST", "/api/ui/inbound/noplugin/x/secret")
 check("nor does a plugin that is not installed", code == 404, (code, body_))
 
 secrets = {}
-for name in ["payments", "key", "signed", "broken"]:
+for name in ["payments", "key", "signed", "broken", "later"]:
     code, made = admin.call("POST", f"/api/ui/inbound/tokplug/{name}/secret")
     check(f"{name}: a secret is made and shown once", code == 201 and made.get("secret", "").startswith("whsec_") and made["address"] == URL(name), (code, made))
     secrets[name] = made.get("secret")
@@ -127,6 +128,24 @@ code, answer = post(URL("key"), big, {"x-api-key": rotated["secret"]})
 check("a body over 1 MiB is refused (413)", code == 413, (code, answer))
 code, answer = post(URL("broken"), b"x", {"x-api-key": secrets["broken"]})
 check("a plugin that fails answers 500 without its own words", code == 500 and "boom" not in json.dumps(answer), (code, answer))
+
+# --- queued: answered before the plugin runs
+title = f"queued {time.time()}"
+me = admin.call("GET", "/api/auth/me")[1]["user"]["id"]  # leads are shown to their owner only
+code, answer = post(URL("later"), json.dumps({"title": title, "owner": me}).encode(), {"content-type": "application/json", "x-api-key": secrets["later"]})
+check("a queued hook answers 202", code == 202 and answer == {"ok": True, "queued": True}, (code, answer))
+code, answer = post(URL("later"), b"{}", {"x-api-key": "wrong"})
+check("but only to a caller with the key", code == 401, (code, answer))
+code, answer = post(URL("later"), b"x" * (70 * 1024), {"x-api-key": secrets["later"]})
+check("a queued call over 64 KiB is refused (413)", code == 413, (code, answer))
+code, made = create_token(admin, {"name": title, "scopes": {"models": ["tokplug.lead:read"]}})
+wanted = quote(json.dumps({"title": f"later:{title}"}))
+for _ in range(60):
+    code, listed = machine("GET", f"/api/v1/tokplug/lead?filter={wanted}", made["token"])
+    if listed.get("data"):
+        break
+    time.sleep(1)
+check("and the function runs once, soon after", len(listed.get("data", [])) == 1, (code, listed))
 
 # --- removing
 code, body_ = admin.call("DELETE", "/api/ui/inbound/tokplug/payments")

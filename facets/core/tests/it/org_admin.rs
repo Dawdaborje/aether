@@ -5,9 +5,9 @@ use aether_core::config_manager::models::MediaConfig;
 use aether_core::media::build_media_backend;
 use aether_core::org_admin::{
     FirstMember, OrganizationError, OrganizationRequest, StorageTarget, accept_account_invite,
-    assign_user, can_manage_users, create_organization, create_user, grant_member_role,
+    assign_user, can_manage_users, create_organization, create_user, governs_account, grant_member_role,
     invite_member, is_org_developer, list_members, list_platform_users, set_developer_by_login,
-    set_member_active, set_org_developer, soft_kick_member,
+    set_member_active, set_member_password, set_org_developer, soft_kick_member,
 };
 use aether_core::roles;
 use surrealdb::{
@@ -570,5 +570,51 @@ async fn a_developer_of_one_organization_is_not_one_of_another() -> TestResult {
         !is_org_developer(&world.databases, &globex, &dev, false).await?,
         "revoked by login"
     );
+    Ok(())
+}
+
+/// A stranger who started an organization makes everyone they can name a member, then goes for their accounts.
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn an_owner_sets_the_password_only_of_accounts_made_for_the_organization() -> TestResult {
+    let Some(world) = world().await? else {
+        return Ok(());
+    };
+    let dbs = &world.databases;
+    let (acme, _) = create_organization(dbs, &request("Acme", new_user("ada")), &world.storage).await?;
+    let ada = user_id(&world, "ada").await?;
+    // The only organization of the server: whoever is in it, except a super user.
+    let platform = create_user(dbs, "pat", "pat@acme.io", "correct horse").await?;
+    assign_user(dbs, "pat", &acme).await?;
+    set_member_password(dbs, &acme, &platform, "another horse", &ada).await?;
+
+    let mallory = create_user(dbs, "mallory", "mallory@evil.io", "correct horse").await?;
+    let (evil, _) = create_organization(dbs, &request("Evil", FirstMember::Existing { login: "mallory" }), &world.storage).await?;
+    let (employee, _) = invite_member(dbs, &acme, "emp@acme.io", None).await?;
+    let employee = user_id(&world, &employee).await?;
+    let nobody = create_user(dbs, "newcomer", "new@home.io", "correct horse").await?;
+    let root = create_user(dbs, "root", "root@server.io", "correct horse").await?;
+    aether_core::super_users::set(dbs, &root, true, None).await?;
+
+    for (login, id) in [("emp@acme.io", &employee), ("newcomer", &nobody), ("root", &root)] {
+        assign_user(dbs, login, &evil).await?;
+        let refused = set_member_password(dbs, &evil, id, "stolen horse", &mallory).await;
+        assert!(matches!(refused, Err(OrganizationError::AccountNotGoverned)), "{login}: {refused:?}");
+        assert!(!governs_account(dbs, &evil, id).await?, "{login}");
+    }
+    // Being dragged into a second organization also takes the first one's say away, until the person has left it.
+    assert!(!governs_account(dbs, &acme, &employee).await?);
+    soft_kick_member(dbs, &evil, &employee, &mallory).await?;
+    set_member_password(dbs, &acme, &employee, "another horse", &ada).await?;
+    let (own, _) = invite_member(dbs, &evil, "own@evil.io", None).await?;
+    set_member_password(dbs, &evil, &user_id(&world, &own).await?, "another horse", &mallory).await?;
+
+    // Accounts from before the mark: one that was only ever in one organization is that one's.
+    world.db.use_ns(format!("{}core", world.namespace)).use_db("main").await?;
+    let migration = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/core/065_account_made_for.surql"))?;
+    world.db.query("UPDATE users SET made_for = NONE;").query(migration).await?.check()?;
+    assert!(governs_account(dbs, &acme, &platform).await?);
+    assert!(!governs_account(dbs, &acme, &employee).await?, "was in two");
+    assert!(!governs_account(dbs, &evil, &root).await?);
     Ok(())
 }

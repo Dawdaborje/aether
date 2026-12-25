@@ -241,7 +241,7 @@ fn cannot_run(
         problems.push("a plugin with automations needs code (`wasm_file` or `script`)".to_string());
     }
     for definition in definitions {
-        let writes = definition.actions.iter().any(|a| matches!(a, Action::Set(_) | Action::Assign { .. }));
+        let writes = definition.actions.iter().any(|a| matches!(a, Action::Set(_) | Action::Assign { .. } | Action::Repeat(_)));
         if writes && !manifest.plugin.capabilities.iter().any(|cap| cap == "db::mutate") {
             problems.push(format!("automation `{}` changes records: the plugin needs `db::mutate`", definition.name));
         }

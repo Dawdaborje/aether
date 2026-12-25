@@ -17,7 +17,7 @@ use super::dispatch::Stored;
 use super::{AutomationError, fill, setting};
 
 /// The organization's time zone (`org.timezone`), UTC when none is set.
-async fn zone(state: &AppState, org_db: &str) -> String {
+pub(super) async fn zone(state: &AppState, org_db: &str) -> String {
     let org = OrgRef { slug: org_db.to_string(), db_name: org_db.to_string() };
     for scope in [Scope::Org(&org), Scope::Global] {
         if let Ok(Some(value)) = get_setting_plain_in(state, "org.timezone", scope).await
@@ -29,8 +29,12 @@ async fn zone(state: &AppState, org_db: &str) -> String {
     "UTC".into()
 }
 
-/// Queue the records of every schedule whose slot has come by `now`. Answers how many.
+/// Queue the records of every schedule whose slot has come by `now`, and the repeats whose day has. Answers how many.
 pub async fn schedule(state: &AppState, org_db: &str, now: DateTime<Utc>) -> Result<usize, AutomationError> {
+    let mut queued = super::repeat::due(state, org_db, now).await.unwrap_or_else(|error| {
+        log::warn!("{org_db}: repeats could not be checked: {error}");
+        0
+    });
     let db = state.org(org_db).await.map_err(|error| AutomationError::Other(error.to_string()))?;
     let mut response = db
         .query(
@@ -42,11 +46,10 @@ pub async fn schedule(state: &AppState, org_db: &str, now: DateTime<Utc>) -> Res
         .check()?;
     let definitions: Vec<Stored> = response.take(0)?;
     if definitions.is_empty() {
-        return Ok(0);
+        return Ok(queued);
     }
     let off: Vec<(String, String)> = response.take(1)?;
     let zone = zone(state, org_db).await;
-    let mut queued = 0;
     for stored in definitions {
         if off.iter().any(|(plugin, name)| *plugin == stored.plugin && *name == stored.name) {
             continue;

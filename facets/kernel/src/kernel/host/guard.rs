@@ -348,7 +348,7 @@ pub async fn scope(
             binds: Vec::new(),
         },
         Decision::Only(filter) => {
-            let Compiled { sql, binds } = match &grant.schema {
+            let Compiled { sql, binds, .. } = match &grant.schema {
                 Some(schema) => compile_filter(&filter, schema.as_ref(), prefix)?,
                 None => compile_filter(&filter, &Unchecked, prefix)?,
             };
@@ -431,7 +431,7 @@ pub async fn workflow_scope(
         Decision::Deny => Ok(None),
         Decision::Open => free(),
         Decision::Only(filter) => {
-            let Compiled { sql, binds } = match &grant.schema {
+            let Compiled { sql, binds, .. } = match &grant.schema {
                 Some(schema) => compile_filter(&filter, schema.as_ref(), prefix)?,
                 None => compile_filter(&filter, &Unchecked, prefix)?,
             };
@@ -487,7 +487,7 @@ pub fn approval_scope(grant: &ModelGrant, ctx: &PluginHostContext, to: &str, pre
     } else {
         Filter::Cmp { field: workflow.field.clone(), op: Op::Eq, value: JsonValue::String(to.to_string()) }
     };
-    let Compiled { sql, binds } = match &grant.schema {
+    let Compiled { sql, binds, .. } = match &grant.schema {
         Some(schema) => compile_filter(&filter, schema.as_ref(), prefix)?,
         None => compile_filter(&filter, &Unchecked, prefix)?,
     };
@@ -569,7 +569,7 @@ pub async fn workflow_moves(
                         .collect(),
                 ),
             };
-            let Compiled { sql, binds } = compile(&from, &format!("{prefix}{index}x"))?;
+            let Compiled { sql, binds, .. } = compile(&from, &format!("{prefix}{index}x"))?;
             out.push(Move {
                 name: transition.name.clone(),
                 label: transition.label.clone(),
@@ -593,7 +593,7 @@ pub async fn workflow_moves(
         .filter(|(transition, _)| transition.approval.is_none())
         .enumerate()
     {
-        let Compiled { sql, binds } = compile(&filter, &format!("{prefix}{index}x"))?;
+        let Compiled { sql, binds, .. } = compile(&filter, &format!("{prefix}{index}x"))?;
         out.push(Move {
             name: transition.name.clone(),
             label: transition.label.clone(),

@@ -208,6 +208,7 @@ name = "payments"
 function = "on_payment"          # the plugin function that gets the call
 verify = "hmac-sha256"           # how the caller proves who it is: "aether", "hmac-sha256" or "token"
 header = "x-signature"           # the header that carries the signature or the key
+queue = true                     # optional: answer 202 at once and run the function from the job queue
 ```
 
 The address is `POST /api/hooks/<organization>/<plugin>/<name>`. The organization is in the address because the caller is
@@ -247,8 +248,13 @@ about the clock from a wrong secret. During the day after a rotation both secret
   text; `headers` leaves out cookies, credentials and anything named like a signature, key, secret or token. What the
   function returns (an object) is the answer. A failure answers `500` ("the hook failed") with none of the plugin's words,
   or `422` when it can never work, so the sender knows whether to try again.
-- **Synchronous.** The call waits for the function (a plugin call is limited to 10 seconds). The sender may retry, so the
-  function should be safe to repeat; a function that needs more time should queue its own work with `scheduler::enqueue`.
+- **Waiting, or queued.** By default the call waits for the function (a plugin call is limited to 10 seconds) and answers
+  what it returns. With `queue = true` the call is checked, stored and answered `202 {"ok": true, "queued": true}`; the
+  function then runs from the [job queue](scheduler.md) with the same argument, as the same `hook:<plugin>.<name>`, and
+  up to 5 times when it fails (once when it refuses with a 4xx). Use it for senders that give up after a few seconds.
+  The sender learns nothing of the outcome: failures are in the job list. A queued call is at most 64 KiB with its
+  headers (`413` beyond), and `503` asks the sender to try again when the plugin has 10 000 jobs waiting.
+- **Twice.** Either way the same call can come more than once, so the function should be safe to repeat.
 
 ## Commands
 
@@ -316,5 +322,5 @@ could build on tokens).
 | 4 | Webhook payload built as whom? | **Exactly the fields the emitting plugin lists in `webhook = [..]`**, nothing else (built). The first proposal said "as the subscriber, under their rules"; an event payload is written by the plugin and is not a record read, so the plugin's list is the control, and only administrators can subscribe. |
 | 5 | Block private addresses for webhook URLs? | **Yes**, with an explicit allow-list setting (`webhooks.allowed_hosts`) for on-premises use (built). |
 | 9 | Where is the organization in an inbound address? | **In the path** (`/api/hooks/<organization>/<plugin>/<name>`), not worked out from the request: the caller is a machine and any tenancy mode must work (built). |
-| 10 | Queue the work and answer at once, or wait? | **Wait** (synchronous) for now: simpler, and the sender learns the outcome; queuing is a later option (built as synchronous). |
+| 10 | Queue the work and answer at once, or wait? | **Wait** (synchronous) for now: simpler, and the sender learns the outcome; built as synchronous. Since 0.6.0 a hook may ask for the queue with `queue = true`; waiting stays the default, because the sender then learns the outcome. |
 | 8 | Who retries? | **The scheduler's own retries** (a delivery is a job that fails until it works or runs out of attempts), not a second mechanism (built). |

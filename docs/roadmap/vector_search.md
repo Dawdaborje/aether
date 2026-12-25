@@ -2,16 +2,25 @@
 title: "Vector search: an index for AI search by meaning"
 description: "How ai::search scores every stored chunk today, and the design for 0.6.0: one HNSW-indexed table per embedding model, filtering, migration and limits."
 section: roadmap
-status: proposal
+status: stable
 order: 472
 ---
 # Vector search (design for 0.6.0)
 
-**Status: design, not built yet. Planned for 0.6.0.** Do not write plugins that depend on anything on this page
-beyond what [AI](../architecture/ai.md) describes as built. `ai::index`, `ai::search` and `ai::forget` keep their payloads; only how
-the kernel stores and finds vectors changes.
+**Status: built 2026-12-24.** `ai::index`, `ai::search` and `ai::forget` keep their payloads. The design below is kept
+for its reasons. Where it was built differently:
 
-## Built today
+- The table's name holds the vector size too (`ai_vec_<hash>_<size>`), so a provider that changes a model under the same
+  name gets a new table instead of an error.
+- SurrealDB 4.0.2 applies the plugin and prefix conditions before the nearest-neighbour step, so `$fetch = k × 8` is not
+  needed. The exact scan still runs when fewer than `k` rows come back.
+- `ai_chunk` is emptied model by model the first time each model is used, not by a migration, which cannot know the
+  vector sizes. There is no command to drop a space.
+
+Measured with 6 000 vectors of 384 numbers: a search went from about 105 ms to 12 ms with the same five results in all 40
+tries, and indexing took a sixth longer.
+
+## Before 0.6.0
 
 - `ai::index` cuts text into pieces of about 1 KB, embeds them and inserts rows into `ai_chunk`
   (`kernel/host/ai.rs`): `plugin`, `source`, `ord`, `text`, `model`, `embedding` (`array<float>`). The table comes

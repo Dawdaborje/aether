@@ -255,6 +255,10 @@ pub async fn admit(state: &AppState, org: &OrgRef, own: bool, rules: &Rules, ide
         if !linked && (!member || elsewhere || developer || owner) {
             return Err(Refused::OtherAccount);
         }
+        // The owner chose the provider and who is a member, so neither proves whose account it is.
+        if own && !linked && !aether_core::org_admin::governs_account(state.databases(), &org.db_name, &record_id_string(user)).await? {
+            return Err(Refused::OtherAccount);
+        }
     }
     if roles.is_empty() && rules.default_role.is_empty() && !(member && rules.pairs().next().is_none()) {
         return Err(Refused::NoRole);
@@ -277,6 +281,7 @@ pub async fn admit(state: &AppState, org: &OrgRef, own: bool, rules: &Rules, ide
                 .check()?;
             let user = made.take::<Vec<Found>>(0)?.pop().ok_or_else(|| Refused::Failed("no account was made".into()))?.id;
             link(state, &user, identity, email.clone()).await?;
+            aether_core::org_admin::mark_made_for(state.databases(), &org.db_name, &record_id_string(&user)).await?;
             user
         }
     };

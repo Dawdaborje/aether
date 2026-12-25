@@ -1,6 +1,6 @@
 //! When recurring work is due: cron expressions, fixed intervals and retry backoff.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use croner::Cron;
 
 /// Shortest interval a task may repeat at. Anything faster belongs in a plugin's own loop.
@@ -20,6 +20,10 @@ pub enum ScheduleError {
     TimeZone(String),
     #[error("give either `cron` or `every`, not both and not neither")]
     NeedOne,
+    #[error("`{0}` is not a step on the calendar; write it like 1 day, 2 weeks, 1 month or 1 year")]
+    Step(String),
+    #[error("`on_day` is a day of the month from 1 to 31, for a step in months or years")]
+    OnDay,
 }
 
 /// How often a task repeats.
@@ -104,6 +108,58 @@ impl Recurrence {
     }
 }
 
+/// The day it is at `now` in `zone` (an IANA name); in UTC when the zone is not known.
+pub fn day_in(zone: &str, now: DateTime<Utc>) -> NaiveDate {
+    now.with_timezone(&zone.parse().unwrap_or(chrono_tz::UTC)).date_naive()
+}
+
+/// A step on the calendar: `2 weeks`, or `1 month` on a given day of the month.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalendarStep {
+    /// Days, or months when `monthly`.
+    count: u32,
+    monthly: bool,
+    on_day: Option<u32>,
+}
+
+impl CalendarStep {
+    pub fn parse(every: &str, on_day: Option<u32>) -> Result<Self, ScheduleError> {
+        let bad = || ScheduleError::Step(every.to_string());
+        let (count, unit) = every.trim().split_once(' ').ok_or_else(bad)?;
+        let count: u32 = count.parse().ok().filter(|count| (1..=1000).contains(count)).ok_or_else(bad)?;
+        let (days, monthly) = match unit.trim() {
+            "day" | "days" => (1, false),
+            "week" | "weeks" => (7, false),
+            "month" | "months" => (1, true),
+            "year" | "years" => (12, true),
+            _ => return Err(bad()),
+        };
+        if on_day.is_some_and(|day| !monthly || !(1..=31).contains(&day)) {
+            return Err(ScheduleError::OnDay);
+        }
+        Ok(Self { count: count * days, monthly, on_day })
+    }
+
+    /// The first date after `after`, counted in whole steps from `start` so that a month without
+    /// a 31st does not move the ones that follow.
+    pub fn next(&self, start: NaiveDate, after: NaiveDate) -> Option<NaiveDate> {
+        (1..).map_while(|step: u32| self.nth(start, step)).find(|date| *date > after)
+    }
+
+    fn nth(&self, start: NaiveDate, step: u32) -> Option<NaiveDate> {
+        let count = self.count.checked_mul(step)?;
+        if !self.monthly {
+            return start.checked_add_days(Days::new(count.into()));
+        }
+        // A day the month does not have is its last one.
+        let date = start.checked_add_months(Months::new(count))?;
+        match self.on_day {
+            Some(day) => (1..=day).rev().find_map(|day| date.with_day(day)),
+            None => Some(date),
+        }
+    }
+}
+
 /// `30s`, `15m`, `6h`, `1d` as seconds.
 pub fn parse_interval(text: &str) -> Result<i64, ScheduleError> {
     let text = text.trim();
@@ -151,6 +207,25 @@ mod tests {
         assert_eq!(parse_interval("5s"), Err(ScheduleError::TooShort));
         for bad in ["", "m", "10", "10x", "-5m", "1.5h", "99999999999999999999d"] {
             assert!(parse_interval(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn calendar_steps_keep_their_day() {
+        let day = |text: &str| text.parse::<NaiveDate>().unwrap();
+        let next = |every: &str, on_day, start: &str, after: &str| {
+            CalendarStep::parse(every, on_day).unwrap().next(day(start), day(after)).unwrap()
+        };
+        assert_eq!(next("1 month", None, "2026-01-31", "2026-01-31"), day("2026-02-28"));
+        assert_eq!(next("1 month", None, "2026-01-31", "2026-02-28"), day("2026-03-31"));
+        assert_eq!(next("1 month", Some(1), "2026-01-15", "2026-01-15"), day("2026-02-01"));
+        assert_eq!(next("1 month", Some(31), "2026-01-15", "2026-03-31"), day("2026-04-30"));
+        assert_eq!(next("1 year", None, "2024-02-29", "2026-06-01"), day("2027-02-28"));
+        assert_eq!(next("2 weeks", None, "2026-01-01", "2026-01-15"), day("2026-01-29"));
+        // Everything missed is passed over at once.
+        assert_eq!(next("1 day", None, "2026-01-01", "2026-07-01"), day("2026-07-02"));
+        for (every, on_day) in [("month", None), ("0 days", None), ("1 hour", None), ("-1 day", None), ("1 week", Some(1)), ("1 month", Some(32)), ("1 month", Some(0))] {
+            assert!(CalendarStep::parse(every, on_day).is_err(), "{every} {on_day:?}");
         }
     }
 

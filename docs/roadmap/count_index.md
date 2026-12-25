@@ -2,12 +2,16 @@
 title: "Count index: instant record counts"
 description: "How the kernel counts records today, and the design for 0.6.0: a count index on model tables used when a count has no condition."
 section: roadmap
-status: proposal
+status: stable
 order: 473
 ---
 # Count index (design for 0.6.0)
 
-**Status: design, not built yet. Planned for 0.6.0.** Do not write plugins that depend on it. `db::count` and
+**Status: built 2026-12-24.** Every model table has the index; an organization gets it for the models it has when the
+plugin is next upgraded. There is no `"count_index": false`: measured on SurrealDB 4.0.2, one write took 2.95 ms with it
+and 2.84 without, and 16 writers at once lost no count. Counting 40 000 records went from 18 ms to 0.1 ms, also when the
+table is named with `type::table($t)`. No kernel table got one: only `webhook_subscriptions` is counted without a
+condition, and it is small. The design below is kept for its reasons. `db::count` and
 `db::search` keep their payloads and answers; only how the kernel gets some counts changes.
 
 ## Built today

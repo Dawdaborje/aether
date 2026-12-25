@@ -11,7 +11,8 @@ use super::definition::{FieldDef, FieldType, ModelDef};
 use super::query::Filter;
 use super::rules::{RuleSet, collect_variables, qualify, variable_name};
 use super::runtime::check_type;
-use crate::scheduler::schedule::Recurrence;
+use crate::scheduler::schedule::{CalendarStep, Recurrence};
+use crate::scheduler::tasks::CatchUp;
 
 /// Where a plugin's automation files are, relative to the package.
 pub const AUTOMATION_DIR: &str = "automations";
@@ -80,7 +81,24 @@ pub enum Action {
         from_role: String,
         strategy: Strategy,
     },
+    Repeat(Repeat),
 }
+
+/// A new record made from this one, again and again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Repeat {
+    pub step: CalendarStep,
+    /// The last day a copy may be made.
+    pub until: Option<chrono::NaiveDate>,
+    /// Fields taken over, child rows included.
+    pub copy: Vec<String>,
+    /// Fields given a value of their own; `$today` is the day the copy is made.
+    pub reset: Map<String, Value>,
+    pub catch_up: CatchUp,
+}
+
+/// The link a copy points back with, when its model has one of this name to itself.
+pub const REPEAT_OF: &str = "repeat_of";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Recipient {
@@ -183,6 +201,38 @@ struct RawAction {
     with: Option<Map<String, Value>>,
     #[serde(default)]
     assign: Option<RawAssign>,
+    #[serde(default)]
+    repeat: Option<RawRepeat>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRepeat {
+    every: String,
+    #[serde(default)]
+    on_day: Option<u32>,
+    #[serde(default)]
+    until: Option<String>,
+    copy: Vec<String>,
+    #[serde(default)]
+    reset: Map<String, Value>,
+    #[serde(default)]
+    catch_up: CatchUp,
+}
+
+impl RawRepeat {
+    fn read(self) -> Result<Repeat, String> {
+        Ok(Repeat {
+            step: CalendarStep::parse(&self.every, self.on_day).map_err(|error| format!("repeat: {error}"))?,
+            until: self
+                .until
+                .map(|text| text.parse().map_err(|_| format!("repeat: `until` is a date such as 2027-12-31, not `{text}`")))
+                .transpose()?,
+            copy: self.copy,
+            reset: self.reset,
+            catch_up: self.catch_up,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -339,6 +389,14 @@ pub fn parse_saved(
 }
 
 impl AutomationDef {
+    /// Its `repeat`; an automation has at most one.
+    pub fn repeat(&self) -> Option<&Repeat> {
+        self.actions.iter().find_map(|action| match action {
+            Action::Repeat(repeat) => Some(repeat),
+            _ => None,
+        })
+    }
+
     /// The templates its `notify` steps name.
     pub fn templates(&self) -> impl Iterator<Item = &str> {
         self.actions.iter().filter_map(|action| match action {
@@ -397,6 +455,8 @@ impl AutomationDef {
                         field: assign.field,
                         strategy: assign.strategy,
                     })
+                } else if let Some(repeat) = action.repeat {
+                    repeat.read().map(Action::Repeat)
                 } else {
                     Err("an action does nothing".to_string())
                 }
@@ -492,9 +552,12 @@ impl Context<'_> {
             .filter_map(|action| self.action(action, &raw.act_as, wrong))
             .collect();
         if on.contains(&Trigger::Delete)
-            && actions.iter().any(|a| matches!(a, Action::Set(_) | Action::Assign { .. }))
+            && actions.iter().any(|a| matches!(a, Action::Set(_) | Action::Assign { .. } | Action::Repeat(_)))
         {
-            wrong.push("cannot change a record on `delete`: it is gone".into());
+            wrong.push("cannot change or repeat a record on `delete`: it is gone".into());
+        }
+        if actions.iter().filter(|a| matches!(a, Action::Repeat(_))).count() > 1 {
+            wrong.push("has more than one `repeat`".into());
         }
         AutomationDef {
             name: raw.name,
@@ -598,20 +661,20 @@ impl Context<'_> {
         if raw.with.is_some() && raw.call.is_none() {
             wrong.push("`with` belongs to a `call`".into());
         }
-        match (raw.set, raw.notify, raw.call, raw.assign) {
-            (Some(set), None, None, None) => {
+        match (raw.set, raw.notify, raw.call, raw.assign, raw.repeat) {
+            (Some(set), None, None, None, None) => {
                 for (name, value) in &set {
-                    self.check_set(name, value, act_as, wrong);
+                    self.check_set(name, value, act_as, false, wrong);
                 }
                 Some(Action::Set(set))
             }
-            (None, Some(notify), None, None) => self.notify(notify, wrong),
-            (None, None, Some(action), None) => {
+            (None, Some(notify), None, None, None) => self.notify(notify, wrong),
+            (None, None, Some(action), None, None) => {
                 let with = raw.with.unwrap_or_default();
                 self.check_call(&action, &with, wrong);
                 Some(Action::Call { action, with })
             }
-            (None, None, None, Some(assign)) => {
+            (None, None, None, Some(assign), None) => {
                 if let Some(field) = self.field(&assign.field, wrong)
                     && field.kind != FieldType::String
                 {
@@ -628,8 +691,27 @@ impl Context<'_> {
                     strategy: assign.strategy,
                 })
             }
+            (None, None, None, None, Some(repeat)) => match repeat.read() {
+                Ok(repeat) => {
+                    for name in &repeat.copy {
+                        if let Some(field) = self.field(name, wrong)
+                            && !copied(field)
+                        {
+                            wrong.push(format!("repeat: `{name}` cannot be copied"));
+                        }
+                    }
+                    for (name, value) in &repeat.reset {
+                        self.check_set(name, value, act_as, true, wrong);
+                    }
+                    Some(Action::Repeat(repeat))
+                }
+                Err(problem) => {
+                    wrong.push(problem);
+                    None
+                }
+            },
             _ => {
-                wrong.push("each action is one of `set`, `notify`, `call` or `assign`".into());
+                wrong.push("each action is one of `set`, `notify`, `call`, `assign` or `repeat`".into());
                 None
             }
         }
@@ -673,12 +755,16 @@ impl Context<'_> {
         Some(Action::Notify { to, text, via, link: raw.link })
     }
 
-    fn check_set(&self, name: &str, value: &Value, act_as: &str, wrong: &mut Vec<String>) {
+    /// `made`: the value is for a new record, not a change to this one.
+    fn check_set(&self, name: &str, value: &Value, act_as: &str, made: bool, wrong: &mut Vec<String>) {
         let Some(field) = self.field(name, wrong) else {
             return;
         };
         if field.compute.is_some() || field.related.is_some() || !field.kind.has_column() {
             wrong.push(format!("`{name}` cannot be set"));
+            return;
+        }
+        if made && field.kind == FieldType::Date && value == "$today" {
             return;
         }
         if let Some(variable) = value.as_str().and_then(variable_name) {
@@ -704,7 +790,15 @@ impl Context<'_> {
             return;
         }
         let Some(rules) = self.rules else { return };
-        if rules.workflow.as_ref().is_some_and(|w| w.field == name) {
+        if let Some(workflow) = rules.workflow.as_ref().filter(|w| w.field == name && made) {
+            let starts = match workflow.initial.is_empty() {
+                true => field.default.as_ref() == Some(value),
+                false => workflow.initial.iter().any(|state| value == state),
+            };
+            if !starts {
+                wrong.push(format!("a new record cannot start with `{name}` {value}"));
+            }
+        } else if rules.workflow.as_ref().is_some_and(|w| w.field == name) {
             let roles = [qualify(self.plugin, act_as)];
             let reachable = rules
                 .transitions_for(self.plugin, &roles)
@@ -777,6 +871,14 @@ impl Context<'_> {
             }
         }
     }
+}
+
+/// Whether a copy of a record takes this field over: not what the kernel fills in, nor graph edges.
+pub fn copied(field: &FieldDef) -> bool {
+    field.compute.is_none()
+        && field.related.is_none()
+        && field.sequence.is_none()
+        && field.kind != FieldType::Many2many
 }
 
 /// The first JSON Schema keyword in `schema` that the check above would silently ignore.
@@ -946,6 +1048,38 @@ mod tests {
         refused(json!({ "do": [{ "set": { "points": "$record.subject" } }] }), "subject");
         // `close` is the lead's move.
         refused(json!({ "do": [{ "set": { "state": "closed" } }] }), "closed");
+    }
+
+    #[test]
+    fn a_repeat_is_checked() {
+        let repeat = |patch: Value| {
+            let mut repeat = json!({ "every": "1 month", "on_day": 1, "until": "2027-12-31",
+                "copy": ["subject", "points"], "reset": { "state": "open", "due": "$now" } });
+            for (key, value) in patch.as_object().unwrap() {
+                repeat[key] = value.clone();
+            }
+            json!({ "do": [{ "repeat": repeat }] })
+        };
+        let found = check(&[one(repeat(json!({})))]).unwrap();
+        assert_eq!(found[0].repeat().unwrap().copy, ["subject", "points"]);
+        let stored = AutomationDef::stored("ticket", "t", "v", found[0].body.clone()).unwrap();
+        assert_eq!(stored.repeat(), found[0].repeat());
+
+        refused(repeat(json!({ "every": "monthly" })), "calendar");
+        refused(repeat(json!({ "every": "1 week" })), "on_day");
+        refused(repeat(json!({ "until": "soon" })), "until");
+        refused(repeat(json!({ "copy": ["nothing"] })), "nothing");
+        refused(repeat(json!({ "reset": { "points": "many" } })), "whole number");
+        refused(repeat(json!({ "reset": { "due": "$today" } })), "today");
+        // A new ticket starts open.
+        refused(repeat(json!({ "reset": { "state": "closed" } })), "cannot start");
+        let mut gone = repeat(json!({}));
+        gone["on"] = json!({ "delete": true });
+        refused(gone, "gone");
+        let mut twice = repeat(json!({}));
+        let again = twice["do"][0].clone();
+        twice["do"].as_array_mut().unwrap().push(again);
+        refused(twice, "more than one");
     }
 
     #[test]

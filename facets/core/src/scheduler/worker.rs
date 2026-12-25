@@ -404,6 +404,9 @@ async fn execute(state: &AppState, org_db: &str, job: &Job) -> Result<(), JobFai
         crate::automation::KIND => crate::automation::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),
+        crate::inbound::KIND => crate::inbound::run_queued(state, org_db, job)
+            .await
+            .map_err(|(message, permanent)| JobFailure { message, permanent }),
         crate::ai_jobs::KIND => crate::ai_jobs::run(state, org_db, job)
             .await
             .map_err(|(message, permanent)| JobFailure { message, permanent }),

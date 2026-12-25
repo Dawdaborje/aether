@@ -50,7 +50,7 @@ export interface FieldDef {
 	required?: boolean;
 	default?: unknown;
 	max_length?: number;
-	index?: 'plain' | 'unique';
+	index?: 'plain' | 'unique' | 'fulltext' | 'fulltext_partial';
 	options?: SelectOption[];
 	target?: string;
 	help?: string;

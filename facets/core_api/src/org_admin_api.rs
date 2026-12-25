@@ -276,6 +276,10 @@ fn map_org_error(error: OrganizationError) -> Response {
             StatusCode::FORBIDDEN,
             "Only the organization owner may do that.".into(),
         ),
+        OrganizationError::AccountNotGoverned => (
+            StatusCode::FORBIDDEN,
+            "You cannot change how this person signs in: they made the account themself, are also in another organization, or are a super user.".into(),
+        ),
         OrganizationError::CannotTargetOwner => (
             StatusCode::FORBIDDEN,
             "The organization owner cannot be removed or deactivated.".into(),
@@ -992,14 +996,17 @@ async fn send_password_reset(
         Ok(actor) => actor,
         Err(response) => return response,
     };
-    match is_owner(
-        state.databases(),
-        &db,
-        &actor.user_id,
-    )
-    .await
-    {
-        Ok(true) => {}
+    match is_owner(state.databases(), &db, &actor.user_id).await {
+        // The link travels through the organization's own email provider, or comes back in the answer: the owner can use it.
+        Ok(true) if user_id == actor.user_id => {}
+        Ok(true) => match aether_core::org_admin::governs_account(state.databases(), &db, &user_id).await {
+            Ok(true) => {}
+            // The person's way back in when no organization may help them.
+            Ok(false) if actor.is_super_user => {}
+            Ok(false) => return map_org_error(OrganizationError::AccountNotGoverned),
+            Err(error) => return map_org_error(error),
+        },
+        Ok(false) if actor.is_super_user => {}
         Ok(false) => return map_org_error(OrganizationError::OwnerRequired),
         Err(error) => return map_org_error(error),
     }
@@ -1048,6 +1055,11 @@ async fn send_password_reset(
             );
         }
     };
+    // A super user hands the link over: the organization's email provider could read it.
+    if actor.is_super_user {
+        log::info!("password reset: {} made a link for {user_id}", actor.user_id);
+        return Json(json!({ "ok": true, "email_sent": false, "email_error": null, "url": created.url })).into_response();
+    }
     let profile = get_profile(state.databases(), &db).await;
     let org_name = profile
         .as_ref()

@@ -45,16 +45,19 @@ Work that strengthens this table comes before work that only adds one more app.
 | Work | State |
 |---|---|
 | Approvals, setup contract, sign-up, global settings, super users and developers apart | Built, not released |
-| Themes and home cards for the native app, served by Aether | Not started |
-| Repeats ([Automation](../architecture/automation.md)) | Designed |
-| Second factor: the known gaps left after the first version, and a review of sign-in by somebody who did not write it | Listed, not started |
-| Full-text ranking, lists and pickers ([design](fulltext_search.md)); [vector index](vector_search.md); [count index](count_index.md) | Designed |
-| Inbound hooks that queue and answer `202` ([API and webhooks](../architecture/api_and_webhooks.md)) | Designed |
+| Themes and home cards for the native app, served by Aether | Built, not released |
+| Repeats ([Automation](../architecture/automation.md)) | Built, not released |
+| Second factor: the known gaps left after the first version | Built, not released |
+| A review of sign-in and sign-up | Done by its author (it closed a way for an owner to take over an account); one by somebody who did not write it is still to do |
+| Full-text ranking, lists and pickers ([page](fulltext_search.md)); [vector index](vector_search.md); [count index](count_index.md) | Built, not released |
+| Inbound hooks that queue and answer `202` ([API and webhooks](../architecture/api_and_webhooks.md)) | Built, not released |
 
 The index pages each list things to measure first: the write cost of the counter and of part-word search, and that SurrealDB uses the index together with the
 kernel's own conditions. If a measurement fails, that index moves to a later release instead of holding 0.6.0.
 
 **Done when:** the known failing tests are fixed, sign-up has had a security review, and a 0.5 installation has been upgraded to 0.6.0.
+
+The upgrade was tried on 2026-12-24: a 0.5.0 instance with data opened under a 0.6.0 build, kept every record, and its scripts still passed.
 
 After that, 0.6.0 takes no new features. Anything new goes to a later release.
 

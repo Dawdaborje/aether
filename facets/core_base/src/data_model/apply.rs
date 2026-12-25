@@ -83,6 +83,9 @@ pub struct AppliedModel {
     /// table (`model_id` is that table) and it is kept apart from the owner's own snapshot.
     #[serde(default)]
     pub extension: bool,
+    /// Whether the table keeps a running total. Older snapshots have none.
+    #[serde(default)]
+    pub counted: bool,
 }
 
 impl AppliedModel {
@@ -116,8 +119,12 @@ pub enum Op {
         table: String,
         field: String,
         unique: bool,
-        /// A `FULLTEXT` (BM25) index over words instead of a plain one.
-        fulltext: bool,
+        /// The analyzer of a `FULLTEXT` (BM25) index over words; none for an index over the value.
+        analyzer: Option<&'static str>,
+    },
+    /// The running total of the table's records, which `db::count` without a condition is answered from.
+    DefineCount {
+        table: String,
     },
     RemoveIndex {
         table: String,
@@ -289,7 +296,11 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
         indexes: BTreeMap::new(),
         edges: std::collections::BTreeSet::new(),
         extension,
+        counted: !extension,
     };
+    if !extension && !applied.is_some_and(|applied| applied.counted) {
+        ops.push(Op::DefineCount { table: table.clone() });
+    }
 
     for field in &def.fields {
         let Some(id) = field.id.as_deref() else {
@@ -394,7 +405,11 @@ pub fn plan(plugin: &str, def: &ModelDef, applied: Option<&AppliedModel>, row_co
                     table: table.clone(),
                     field: id.to_string(),
                     unique: kind == IndexKind::Unique,
-                    fulltext: kind == IndexKind::Fulltext,
+                    analyzer: match kind {
+                        IndexKind::Fulltext => Some("aether_text"),
+                        IndexKind::FulltextPartial => Some("aether_text_prefix"),
+                        _ => None,
+                    },
                 });
             }
         }
@@ -580,10 +595,12 @@ fn statements(plan: &Plan) -> Vec<String> {
                     .unwrap_or_default();
                 format!("DEFINE FIELD OVERWRITE {field} ON TABLE {table} TYPE {surql_type}{migrate} COMMENT '{comment}'")
             }
-            Op::DefineIndex { table, field, fulltext: true, .. } => format!(
-                "DEFINE ANALYZER IF NOT EXISTS aether_text TOKENIZERS class FILTERS lowercase, ascii; \
-                 DEFINE INDEX OVERWRITE ix_{field} ON TABLE {table} FIELDS {field} FULLTEXT ANALYZER aether_text BM25"
+            Op::DefineIndex { table, field, analyzer: Some(analyzer), .. } => format!(
+                "DEFINE ANALYZER IF NOT EXISTS {analyzer} TOKENIZERS class FILTERS lowercase, ascii{}; \
+                 DEFINE INDEX OVERWRITE ix_{field} ON TABLE {table} FIELDS {field} FULLTEXT ANALYZER {analyzer} BM25",
+                if *analyzer == "aether_text_prefix" { ", edgengram(2,10)" } else { "" }
             ),
+            Op::DefineCount { table } => format!("DEFINE INDEX OVERWRITE cx_{table} ON TABLE {table} COUNT"),
             Op::DefineIndex { table, field, unique, .. } => format!(
                 "DEFINE INDEX OVERWRITE ix_{field} ON TABLE {table} FIELDS {field}{}",
                 if *unique { " UNIQUE" } else { "" }
@@ -725,9 +742,10 @@ pub async fn apply_plans_at_once(
             match op {
                 Op::DefineIndex { table, field, .. } => indexes.push((format!("ix_{field}"), table.clone())),
                 Op::DefineCompositeIndex { table, index, .. } => indexes.push((format!("ix_{index}"), table.clone())),
+                Op::DefineCount { table } => indexes.push((format!("cx_{table}"), table.clone())),
                 _ => {}
             }
-            if matches!(op, Op::DefineIndex { .. } | Op::DefineCompositeIndex { .. }) {
+            if matches!(op, Op::DefineIndex { .. } | Op::DefineCompositeIndex { .. } | Op::DefineCount { .. }) {
                 script.push_str(" CONCURRENTLY");
             }
             script.push_str(";\n");
@@ -1101,6 +1119,24 @@ mod tests {
         let statements = statements(&plan).join("\n");
         assert!(statements.contains("DEFINE ANALYZER IF NOT EXISTS aether_text"));
         assert!(statements.contains("FULLTEXT ANALYZER aether_text BM25"));
+
+        after.fields[0].index = Some(IndexKind::FulltextPartial);
+        let changed = super::plan("notes", &after, Some(&plan.snapshot), 1);
+        let statements = super::statements(&changed).join("\n");
+        assert!(statements.contains("REMOVE INDEX"), "the old index goes: {statements}");
+        assert!(statements.contains("edgengram(2,10)") && statements.contains("FULLTEXT ANALYZER aether_text_prefix BM25"));
+    }
+
+    #[test]
+    fn a_table_gets_its_running_total_once_also_when_it_was_made_before_there_were_any() {
+        let def = first();
+        let counts = |plan: &Plan| plan.ops.iter().filter(|op| matches!(op, Op::DefineCount { .. })).count();
+        let new = plan("notes", &def, None, 0);
+        assert_eq!(counts(&new), 1);
+        assert!(plan("notes", &def, Some(&new.snapshot), 3).is_noop(Some(&new.snapshot)));
+        let mut older = new.snapshot.clone();
+        older.counted = false;
+        assert_eq!(counts(&plan("notes", &def, Some(&older), 3)), 1);
     }
 
     #[test]

@@ -586,7 +586,7 @@
 								/>
 							</div>
 						{/if}
-						{#if row.def.type !== 'json' && row.def.type !== 'text'}
+						{#if row.def.type !== 'json'}
 							<div class="space-y-1">
 								<label class="text-xs font-medium text-muted-foreground" for="index-{row.key}"
 									>Index</label
@@ -597,9 +597,15 @@
 									onchange={(event) =>
 										(row.def.index = (event.currentTarget.value || undefined) as FieldDef['index'])}
 								>
-									<option value="">None</option><option value="plain">Fast lookups</option><option
-										value="unique">Unique</option
-									>
+									<option value="">None</option>
+									{#if row.def.type !== 'text'}
+										<option value="plain">Fast lookups</option>
+										<option value="unique">Unique</option>
+									{/if}
+									{#if row.def.type === 'string' || row.def.type === 'text'}
+										<option value="fulltext">Word search</option>
+										<option value="fulltext_partial">Word search, also part words</option>
+									{/if}
 								</NativeSelect>
 							</div>
 						{/if}

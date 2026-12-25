@@ -5,8 +5,21 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Added
 
+- **Repeats.** An automation's `repeat` makes a record again on the calendar: `every` 1 month `on_day` 1, `until` a date,
+  with the fields to `copy` (child rows included) and to `reset`. Each copy is made from the newest one by an ordinary
+  run, once per date however many servers there are. `automation::repeats` lists the series and `automation::repeat`
+  stops one or lets it go on. See [Automations](docs/plugin/automations.md#repeats).
+- **Search that ranks and finds part words.** `"index": "fulltext_partial"` on a text field finds a word by its beginning;
+  the list search box and record pickers use it and show the best matches first. `"order": "relevance"` ranks any query
+  with a `search` term. See [Queries](docs/architecture/queries.md).
+- **Faster counts and AI search.** Every model table keeps a running total for `db::count` without a filter, added when a
+  plugin is installed or upgraded. `ai::search` uses a nearest-neighbour index; text indexed earlier moves over on first use.
+- **Inbound hooks that answer at once.** `queue = true` in `[[inbound]]` stores the checked call, answers `202` and runs
+  the function from the job queue, with retries. See [API and webhooks](docs/architecture/api_and_webhooks.md).
 - **A `band` header block for designed pages.** The block renderer (`<blocks>`) gains a `band` element — a two-colour diagonal
   header (theme `accent` and a new optional `accent2`) with an optional logo, title and subtitle — for guest portals and other
   pages people design themselves.
@@ -84,6 +97,11 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- **An organization's owner could take over accounts that are not the organization's.** An owner can make any account a
+  member, and could then set its password, get a reset link for it, or let the organization's own SSO claim it, a super
+  user's account included. All three now need an account that was made for that organization (see
+  [Organizations](docs/architecture/organizations.md)). It mattered on servers with many organizations, and most where
+  strangers may start one.
 - **A webhook no longer answers `500` when a plugin deliberately refuses a call.** A plugin's own client error — a 4xx, such as a bad or expired one-time code at `POST /api/hooks/<org>/<plugin>/<name>` — now comes back as `422` ("the hook cannot take this"), telling the sender not to retry; only a genuine server-side failure still answers `500`.
 
 ## [0.5.1] - 2026-12-17

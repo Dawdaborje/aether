@@ -43,6 +43,11 @@ function on_signed(input)
     return { received = true, body = input.body }
 end
 
+-- Queued: the sender has its answer before this runs.
+function on_later(input)
+    return db.create("lead", { title = input.hook .. ":" .. input.body.title, owner = input.body.owner })
+end
+
 function on_broken(input)
     error("boom: internal detail")
 end

@@ -693,8 +693,15 @@ impl ModelSchema {
 
     /// Whether the field carries a fulltext index.
     pub fn is_fulltext(&self, name: &str) -> bool {
+        use super::definition::IndexKind::{Fulltext, FulltextPartial};
         self.column(name)
-            .is_ok_and(|column| column.def.index == Some(super::definition::IndexKind::Fulltext))
+            .is_ok_and(|column| matches!(column.def.index, Some(Fulltext | FulltextPartial)))
+    }
+
+    /// Whether that index also finds words by their beginning.
+    pub fn is_fulltext_partial(&self, name: &str) -> bool {
+        self.column(name)
+            .is_ok_and(|column| column.def.index == Some(super::definition::IndexKind::FulltextPartial))
     }
 
     /// Digits after the point of a decimal field; `None` for any other kind.

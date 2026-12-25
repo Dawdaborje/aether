@@ -108,11 +108,13 @@ let context: Vec<_> = hits.as_array().into_iter().flatten().map(|h| h["text"].as
 let answer = ai::complete(&json!({ "system": "Answer only from the excerpts.", "prompt": format!("{}\n\nQuestion: ...", context.join("\n---\n")) }))?;
 ```
 
-The text is cut into pieces of about 1 KB, embedded with the organization's embedding model and stored in
-`ai_chunk`, per plugin: a plugin searches only what it indexed itself. Indexing a `source` again replaces its
+The text is cut into pieces of about 1 KB, embedded with the organization's embedding model and stored in a
+table for that model (`ai_vec_…`, listed in `ai_space`) with a nearest-neighbour index, per plugin: a plugin searches only what it indexed itself. Indexing a `source` again replaces its
 pieces unless `append` is set. One call takes about 16 KB (a call can wait only a few seconds); feed a long
 document in parts with `append`. `ai::forget { source }` removes a source. Vectors of different embedding models
 do not compare, so a search finds only pieces made with the model currently set in `ai.embed_model` (or the provider's default).
+Results come from the index and are approximate: with many thousands of pieces, a close one can now and then be missed. The index is kept in memory.
+Pieces indexed before 0.6.0 move from `ai_chunk` to their model's table the first time that model is used.
 
 ## The assistant: plugin functions as tools
 

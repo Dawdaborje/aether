@@ -22,7 +22,8 @@ spliced in.
   `like` is a case-insensitive substring; `nlike` is its opposite, and `starts` / `ends` test the beginning or end of the text
   (also case-insensitive). `between: [low, high]` is `gte low` and `lte high`, both ends included, on numbers and dates. `null: true` means the field is empty, `false` that it has a value.
   `nin` is also true for a record where the field is empty.
-* `search` is a word search on a field with a `"index": "fulltext"`: `{ "title": { "search": "invoice march" } }` matches records whose title has those words (case-insensitive, accents ignored), not part words, which is what `like` is for. A field without the index is refused. Combine it with other terms as usual; it does not yet order the results by relevance.
+* `search` is a word search on a field with a `"index": "fulltext"`: `{ "title": { "search": "invoice march" } }` matches records whose title has those words (case-insensitive, accents ignored), not part words. With `"index": "fulltext_partial"` a word also matches by its beginning, from two characters (`inv 2024` finds `INV-2024`); a single character is left out, and searched for as `like` when it is all there is. A field without either index is refused. Combine it with other terms as usual.
+* `"order": "relevance"` in `db::find` and `db::search` puts the best matches of the filter's `search` terms first (their scores added up), then sorts by id. It needs a `search` in the filter. A model with a field called `relevance` is sorted by that field.
 * `under` is for a link field that points at its own model (a `parent`, a `manager`): `{ "parent": { "under": "department:x" } }` matches records whose parent, or parent's parent, and so on up to 12 levels, is that record. A rule can name a whole team tree without a list of ids. It is strictly below: combine with `{ "id": "department:x" }` in an `or` to include the root.
 * `eq ne gt gte lt lte` also take `{ "field": "other" }` to compare with another field of the same record
   (`{ "end": { "gte": { "field": "start" } } }`). Both fields must be the same kind of number; for an ordering,
@@ -41,7 +42,8 @@ spliced in.
 | `db::search` | `model`, `filter`, `q`, `fields`, `order`, `limit`, `offset` | `{ "rows": […], "total": N }` |
 
 `db::search` ANDs `filter` with an OR of `{ field: { like: q } }` over `fields` when `q` is
-non-empty, then returns matching rows plus a total count. Prefer it for list pages that take free
+non-empty (`search` instead of `like` for a field with a `fulltext_partial` index; when every one of `fields` has it and no
+`order` is given, the best matches come first), then returns matching rows plus a total count. Prefer it for list pages that take free
 text from the faceted search bar.
 
 All four need `db::query`, are limited to the plugin's granted models and write a `data_access` row

@@ -318,6 +318,13 @@ async fn preview(
                 Action::Assign { field, from_role, .. } => {
                     json!({ "kind": "assign", "would": { "field": field, "from_role": from_role } })
                 }
+                Action::Repeat(repeat) => {
+                    let today = super::repeat::today(state, org_db, chrono::Utc::now()).await;
+                    match super::repeat::first(repeat, today) {
+                        Some(next) => json!({ "kind": "repeat", "would": { "next": next.to_string(), "copy": repeat.copy } }),
+                        None => json!({ "kind": "repeat", "refused": "ended" }),
+                    }
+                }
             });
         }
     }

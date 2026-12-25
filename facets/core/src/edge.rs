@@ -47,6 +47,7 @@ pub(crate) fn hook() -> PluginInboundDef {
         verify: "token".into(),
         header: Some("x-aether-edge".into()),
         tolerance_secs: None,
+        queue: false,
     }
 }
 
