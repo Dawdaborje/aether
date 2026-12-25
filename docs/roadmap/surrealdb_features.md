@@ -1,40 +1,40 @@
 ---
 title: "SurrealDB features worth using"
-description: "What SurrealDB 3.x and 4.0 offer that Aether does not use yet, which of it is worth adopting, and what SurrealDB Earth is."
+description: "Which SurrealDB 3.x and 4.0 features Aether uses since 0.6.0, which others are worth adopting, and what SurrealDB Earth is."
 section: roadmap
 status: proposal
 order: 470
 ---
 # SurrealDB features worth using
 
-**Status: proposal. Nothing here is built.** Aether uses the `surrealdb` 4.0.2 crate. This page was written on
-2026-12-14 from the code and SurrealDB's published pages; the code references were re-checked on 2026-12-15.
-Nothing was benchmarked. The 4.0 release notes page could not be fetched, so version tags come from the
-`DEFINE INDEX` reference (read in full on 2026-12-15): count index 3.0, DiskANN 3.1, spatial index 4.0, `OVERWRITE`
-behaviour 4.0. `search::rrf()` is not on that page.
+**Status: the full-text, vector and count indexes are built (2026-12-24, for 0.6.0). Everything else here is a proposal.**
+Aether uses the `surrealdb` 4.0.2 crate. This page was written on 2026-12-14 from the code and SurrealDB's published
+pages, and brought up to date on 2026-12-25. The three built indexes were measured; their pages have the numbers. Nothing
+else was benchmarked. The 4.0 release notes page could not be fetched, so version tags come from the `DEFINE INDEX`
+reference (read in full on 2026-12-15): count index 3.0, DiskANN 3.1, spatial index 4.0, `OVERWRITE` behaviour 4.0.
+`search::rrf()` is not on that page.
+
+## Built in 0.6.0
+
+| Feature | What Aether does with it | Left out |
+|---|---|---|
+| Full-text index (`FULLTEXT ANALYZER … BM25`, 3.0+) | `"index": "fulltext"` finds whole words, `"fulltext_partial"` also the beginning of a word. The `search` filter and `"order": "relevance"` use both; list search and record pickers use `fulltext_partial`. See [Full-text search](fulltext_search.md) | Highlights. Text from the middle of a word is not found: use `like` |
+| Vector index (`HNSW`) | `ai::search` finds the nearest texts through one table for each embedding model and vector size. See [Vector search](vector_search.md) | `DISKANN` (3.1), for collections too large for memory |
+| Count index (`DEFINE INDEX … COUNT`, 3.0+) | Every model table has one, so `db::count` without a filter is instant. See [Count index](count_index.md) | Counts with a filter or a record rule still read the records |
+
+What the open questions came to:
+
+- **Permissions.** The kernel's conditions are in the same query as the search, so pages do not come back short.
+- **Who declares the indexes.** The model does, field by field. The count index is added to every model.
+- **One index type per statement.** A field has one `index`, so a field with a full-text index has no plain one.
+- **One vector index per embedding model.** Changing the provider or model starts a new table; texts are embedded again
+  when the plugin indexes them again.
 
 ## Worth adopting
 
-| # | Feature | Today | Gain | Catch |
-|---|---|---|---|---|
-| 1 | Full-text index (`FULLTEXT ANALYZER … BM25`, 3.0+) | Built in part: `"index": "fulltext"` and the `search` filter. List search (`q`) and record pickers still use substring matching, which no index serves. Rest: [Full-text search](fulltext_search.md) (0.6.0) | Faster search on large tables, ranking, highlighting | Matches words, not any substring. Part-word search needs an n-gram analyzer. |
-| 2 | Vector index (`HNSW`; `DISKANN` from 3.1) | AI search scores every stored chunk (`kernel/host/ai.rs`). Design: [Vector search](vector_search.md) (0.6.0) | Search by meaning stays fast as data grows | The vector size is fixed per index and providers differ. Results are approximate; test with the `plugin` filter. |
-| 3 | Hybrid ranking (`search::rrf()`, 3.0+) | None | One ranking from 1 and 2; may replace the OpenSearch phase of [Deduplication](deduplication.md) | Needs 1 and 2. |
-| 4 | Count index (`DEFINE INDEX … COUNT`, 3.0+) | Many `count() … GROUP ALL` queries. Design: [Count index](count_index.md) (0.6.0) | Instant counts for a whole table or a fixed condition | The query must match the index condition exactly, so counts filtered by rules or parameters gain little. |
-
-Start with 1: every list and record picker benefits. 1, 2 and 4 have their own design pages, planned for 0.6.0.
-
-## Open questions for 1–3
-
-- **Permissions.** Results from an index come back before the kernel's permission and rule filters. Ranking and
-  `LIMIT` would then count rows the user may not see, so pages can come back short. Fetch extra and filter, or
-  push the permission condition into the query; decide before building.
-- **Who declares the indexes.** Models come from plugin manifests, so a full-text index per searchable field has to
-  be declared there (or derived from a field flag) and created with the model, like other indexes.
-- **One index type per statement.** From 4.0 a `DEFINE INDEX` takes only one of `UNIQUE`, `COUNT`, `FULLTEXT`,
-  `HNSW`, `DISKANN`, `SPATIAL`; a field that needs two kinds needs two indexes.
-- **One vector index per embedding model.** The vector size is fixed per index, so changing provider means a new
-  index and re-embedding the chunks in `ai_chunk`.
+| Feature | Today | Gain | Catch |
+|---|---|---|---|
+| Hybrid ranking (`search::rrf()`, 3.0+) | None. The two indexes it needs are built | One ranking from words and meaning; may replace the OpenSearch phase of [Deduplication](deduplication.md) | Has no release yet. Check first that the function exists in 4.0.2 |
 
 ## Worth it with the related feature
 
