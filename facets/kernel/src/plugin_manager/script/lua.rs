@@ -936,10 +936,11 @@ mod tests {
     #[tokio::test]
     async fn every_command_is_bound() -> TestResult {
         // Each one is called with nothing it could use: it may be refused, but it must exist.
+        // By `["name"]`, because `repeat` is a reserved word in Lua.
         let mut calls = String::new();
         for spec in COMMANDS {
             calls.push_str(&format!(
-                "do local ok, message = pcall({0}.{1}, {{}}) if not ok and tostring(message):find(\"nil value\") then missing[#missing + 1] = \"{0}.{1}\" end end\n",
+                "do local ok, message = pcall({0}[\"{1}\"], {{}}) if not ok and tostring(message):find(\"nil value\") then missing[#missing + 1] = \"{0}.{1}\" end end\n",
                 spec.module, spec.name
             ));
         }

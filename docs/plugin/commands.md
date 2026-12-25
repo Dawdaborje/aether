@@ -327,7 +327,7 @@ signed-in person. An administrator sees and steers all of them; anyone else only
 | `automation::sources { plugins?, model? }` | `automation::read` | `{ admin, sources }`: every model of an installed plugin the caller reads, as `{ plugin, model, label, scoped, shared, can_change }`; with `plugins` (a list of names) only those plugins' models. With `model` (`"plugin.model"`) that model only, also with `fields: [{ name, label, type, options, settable }]` (not those the caller may not see), `roles: [{ name, label }]` and `actions: [{ name, label, input }]`. The list without `model` is kept for each person for a minute, so a role or company they gain or lose can take that long to show |
 | `automation::enable`, `disable { plugin, name }` | `automation::manage` | per organization |
 | `automation::repeats { record? }` | `automation::read` | the series [`repeat`](automations.md#repeats) keeps, soonest first, at most 200: `{ id, plugin, name, source, last, next, start, active, made }`. With `record`, the series it is the first or the newest record of |
-| `automation::repeat { id, active }` | `automation::manage` | stops one series, or lets it go on; one's own, or any for an administrator |
+| `automation::repeat { id, active }` | `automation::manage` | stops one series, or lets it go on; one's own, or any for an administrator. `repeat` is a reserved word in Lua: write `automation["repeat"]({ ... })` there |
 | `automation::retry { run }` | `automation::manage` | queues a dead run once more; administrators only |
 
 ## approval::*
