@@ -404,7 +404,7 @@ pub async fn create_member(
     let mut email_error = None;
     if created {
         let org_name = org_label(&session, ctx).await;
-        let login_url = format!("{}/login", site_base(ctx));
+        let login_url = format!("{}/web/login", site_base(ctx));
         let (subject, plain, html) =
             member_mail::invite_bodies(&org_name, &username, &temporary_password, &login_url);
         let mail = queue_email(ctx, &email, &subject, &plain, &html).await;
@@ -463,7 +463,7 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
         )
         .await;
         let org_name = org_label(&session, ctx).await;
-        let login_url = format!("{}/login", site_base(ctx));
+        let login_url = format!("{}/web/login", site_base(ctx));
         let (subject, plain, html) = member_mail::joined_bodies(&org_name, &login_url);
         let mail = queue_email(ctx, &email, &subject, &plain, &html).await;
         member_mail::log_mail("org::invite joined", &mail);
@@ -524,7 +524,7 @@ pub async fn invite(ctx: &PluginHostContext, payload: &JsonValue) -> Result<Json
             payload: Some(JsonValue::Object(link_payload)),
             plugin: None,
             org_db: Some(ctx.database.clone()),
-            path: Some("/login/magic".into()),
+            path: Some("/web/login/magic".into()),
             ttl_secs: None,
             single_use: true,
             supersede: false,

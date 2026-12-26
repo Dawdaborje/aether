@@ -114,7 +114,7 @@ give exactly the previewed result.
 
 ## Other pages in this folder
 
-[SurrealDB features](surrealdb_features.md) is a list to choose from; only the full-text, vector and count indexes are planned. Splitting the kernel further
+[SurrealDB features](surrealdb_features.md) is a list to choose from; the full-text, vector and count indexes are built, nothing else there is planned. Splitting the kernel further
 ([Kernel improvements](kernel_improvements.md), step 1) has no release: do it when slow builds cost more than the work.
 
 ## After 1.0

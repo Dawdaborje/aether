@@ -1139,6 +1139,7 @@ async fn with_email(state: &AppState, org: Option<&str>) -> Result<(RecordId, St
     if let Some(org) = org {
         let id = aether_core::access::visitor::record_id_string(&user);
         aether_core::org_admin::assign_user_by_id(state.databases(), &id, "Ann", org).await?;
+        aether_core::org_admin::mark_made_for(state.databases(), org, &id).await?;
     }
     Ok((user, email))
 }

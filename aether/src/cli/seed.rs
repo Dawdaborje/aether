@@ -461,6 +461,28 @@ mod tests {
         Ok(())
     }
 
+    /// A bridge's settings stay hidden until it is switched on, which needs its entry in the list.
+    #[test]
+    fn every_bridge_with_settings_can_be_switched_on() -> Result<(), Box<dyn std::error::Error>> {
+        let mut listed = HashSet::new();
+        for file in SEEDS_BRIDGE_FILES.files() {
+            let category: BridgeCategory = serde_json::from_slice(file.contents())?;
+            listed.extend(category.items.into_iter().map(|bridge| bridge.feature_key));
+        }
+        let file = SEEDS_SETTINGS_FILES.get_file("bridges.json").ok_or("bridge settings seed is missing")?;
+        let seed: Value = serde_json::from_slice(file.contents())?;
+        let items = seed["groups"].as_array().into_iter().flatten().flat_map(|group| group["items"].as_array().into_iter().flatten());
+        let mut checked = 0;
+        for key in items.filter_map(|item| item["s_key"].as_str()) {
+            if let Some(name) = aether_core::messaging::bridge_name_from_setting_key(key) {
+                assert!(listed.contains(name), "`{name}` has settings but is not in seeds/bridges");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+        Ok(())
+    }
+
     #[test]
     fn global_settings_catalog_is_valid_json() -> Result<(), Box<dyn std::error::Error>> {
         let file = SEEDS_SETTINGS_FILES

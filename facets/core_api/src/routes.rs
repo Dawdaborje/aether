@@ -2,11 +2,21 @@ use aether_web::routes::router as web_router;
 
 use axum::{
     Router,
+    http::Uri,
+    response::Redirect,
     routing::{get, post},
 };
 
 use aether_core::application::settings_api;
 use aether_core::state::AppState;
+
+/// Emails sent by 0.6.0 and earlier link to these pages without `/web`.
+fn old_addresses<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    async fn to_web(uri: Uri) -> Redirect {
+        Redirect::temporary(&format!("/web{}", uri.path_and_query().map_or("", |address| address.as_str())))
+    }
+    Router::new().route("/login", get(to_web)).route("/login/{*rest}", get(to_web)).route("/approvals", get(to_web))
+}
 
 /// Aggregate facet routers (web UI + settings). Auth is nested by the binary
 /// to avoid a core ↔ authentication crate cycle.
@@ -30,6 +40,7 @@ pub fn routes() -> Router<AppState> {
 
     Router::new()
         .merge(web)
+        .merge(old_addresses())
         .merge(crate::theme_api::routes())
         .merge(crate::theme_customize_api::routes())
         .merge(crate::overlays_api::routes())
@@ -80,4 +91,22 @@ pub fn routes() -> Router<AppState> {
         .merge(aether_core::pages_api::routes())
         .merge(aether_core::manuals_api::routes())
         .nest("/api/settings", settings_api::routes())
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn a_link_from_an_old_email_keeps_its_token() {
+        // Two routes for one address would stop the server from starting.
+        let _ = super::routes();
+        for address in ["/login/magic?token=abc", "/login", "/approvals"] {
+            let request = Request::get(address).body(Body::empty()).expect("request");
+            let response = super::old_addresses::<()>().oneshot(request).await.expect("answer");
+            assert!(response.status().is_redirection());
+            assert_eq!(response.headers()["location"], format!("/web{address}"));
+        }
+    }
 }

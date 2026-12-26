@@ -24,6 +24,7 @@
 <script lang="ts">
 	import Self from './BlockList.svelte';
 	import BlockForm from './BlockForm.svelte';
+	import BlockLogo from './BlockLogo.svelte';
 	import { colorOf, formatValue, hrefOf, inkOn } from './safe';
 	import { leaving } from './leaving';
 	import { rowsOf } from './tree';
@@ -107,7 +108,9 @@
 				class:auto={block.width === 'auto'}
 				style:--b-accent={color}
 				style:--b-on-accent={color && inkOn(color)}
-				>{opening === block.id ? 'Loading…' : str(block.text)}</a
+				>{#if opening !== block.id}<BlockLogo name={block.logo} />{/if}{opening === block.id
+					? 'Loading…'
+					: str(block.text)}</a
 			>
 		{/if}
 	{:else if block.type === 'table'}
@@ -267,6 +270,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		gap: 0.6rem;
 		min-height: 2.75rem;
 		padding: 0.5rem 1rem;
 		border: 2px solid var(--b-accent);

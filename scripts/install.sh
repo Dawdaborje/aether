@@ -3,7 +3,7 @@
 # Builds the Aether project in release mode and installs the binary to the user's bin path.
 #
 # Usage:
-#   ./scripts/install.sh [--web] [--app] [--bin-dir <path>]
+#   ./scripts/install.sh [--web] [--app] [--name <name>] [--bin-dir <path>]
 #
 # Components:
 #   --web        Build only the frontend (web).
@@ -11,12 +11,15 @@
 # With neither flag, both components are built (the default).
 #
 # Options:
+#   --name <name>      Install the binary under this name, such as ae (default: aether).
+#                      A binary already installed under another name is left alone.
 #   --bin-dir <path>   Install the binary here (default: $HOME/.local/bin).
 #   -h, --help         Show this help.
 
 set -euo pipefail
 
 BIN_NAME="aether"
+INSTALL_NAME="${BIN_NAME}"
 BIN_DIR="${HOME}/.local/bin"
 WEB_DIR="web"
 
@@ -32,6 +35,14 @@ while [[ $# -gt 0 ]]; do
         --app)
             BUILD_APP=true
             shift
+            ;;
+        --name)
+            INSTALL_NAME="${2:-}"
+            if [[ ! "${INSTALL_NAME}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+                echo "error: --name takes a plain name, such as ae" >&2
+                exit 1
+            fi
+            shift 2
             ;;
         --bin-dir)
             BIN_DIR="$2"
@@ -84,15 +95,15 @@ if [[ "${BUILD_APP}" == true ]]; then
         exit 1
     fi
 
-    echo "==> Installing to ${BIN_DIR}/${BIN_NAME}"
+    echo "==> Installing to ${BIN_DIR}/${INSTALL_NAME}"
     mkdir -p "${BIN_DIR}"
-    install -m 0755 "${BUILT_BIN}" "${BIN_DIR}/${BIN_NAME}"
+    install -m 0755 "${BUILT_BIN}" "${BIN_DIR}/${INSTALL_NAME}"
 
     # Warn if the install directory isn't on PATH.
     case ":${PATH}:" in
         *":${BIN_DIR}:"*)
-            echo "${BIN_NAME} is installed and ${BIN_DIR} is on your PATH."
-            echo "Run '${BIN_NAME} --help' to get started."
+            echo "${INSTALL_NAME} is installed and ${BIN_DIR} is on your PATH."
+            echo "Run '${INSTALL_NAME} --help' to get started."
             ;;
         *)
             echo "note: ${BIN_DIR} is not on your PATH."
