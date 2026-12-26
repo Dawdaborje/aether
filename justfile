@@ -32,14 +32,14 @@ dev-serve-web:
 help:
     {{aether}} --help
 
-# Build both the frontend and app in release mode and install the aether binary
-install:
-    ./scripts/install.sh
+# Build both the frontend and app in release mode and install it, under another name if given: `just install ae`
+install name="aether":
+    ./scripts/install.sh --name {{quote(name)}}
 
 # Build only the frontend (aether_web) in release mode
 install-web:
     ./scripts/install.sh --web
 
-# Build only the Rust app in release mode and install the aether binary
-install-app:
-    ./scripts/install.sh --app
+# Build only the Rust app in release mode and install it, under another name if given: `just install-app ae`
+install-app name="aether":
+    ./scripts/install.sh --app --name {{quote(name)}}

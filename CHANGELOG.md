@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+### Added
+
+- **Install under another name.** `just install ae` installs the program as `ae` and leaves an installed `aether` alone, so two editions can
+  sit side by side.
+
+### Fixed
+
+- **Links in emails.** Password reset, invite and approval emails led to a page that does not exist. They now open the right one, and
+  so do the links in emails already sent.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

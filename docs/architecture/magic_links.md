@@ -47,6 +47,6 @@ organization and return the payload to the HTTP client.
 ## HTTP
 
 - Consume: `POST /api/auth/magic-link/consume` `{ token, new_password? }`
-- Password-reset and account-invite UI: `/login/magic?token=…`
+- Password-reset and account-invite UI: `/web/login/magic?token=…`
 - Admin send-reset: `POST /api/ui/organizations/{db}/members/{user_id}/password-reset`
   (owner or super user)

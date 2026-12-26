@@ -784,7 +784,7 @@ async fn add_org_member(
                     .map(|p| p.name.clone())
                     .unwrap_or_else(|_| db.clone());
                 let base = member_mail::public_base_for(&state, &db).await;
-                let login_url = format!("{base}/login");
+                let login_url = format!("{base}/web/login");
                 let (subject, plain, html) = member_mail::invite_bodies(
                     &org_name,
                     &login_name,
@@ -1036,7 +1036,7 @@ async fn send_password_reset(
             payload: None,
             plugin: None,
             org_db: Some(db.clone()),
-            path: Some("/login/magic".into()),
+            path: Some("/web/login/magic".into()),
             ttl_secs: Some(60 * 60),
             single_use: true,
             supersede: true,
