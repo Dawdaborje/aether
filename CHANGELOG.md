@@ -9,11 +9,15 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 - **Install under another name.** `just install ae` installs the program as `ae` and leaves an installed `aether` alone, so two editions can
   sit side by side.
+- **Bridge logos on buttons.** A page made of blocks can put a logo that a bridge brings on a button, such as Wave's on "Pay with Wave". See
+  [Pages](docs/plugin/pages.md#blocks-the-page).
 
 ### Fixed
 
 - **Links in emails.** Password reset, invite and approval emails led to a page that does not exist. They now open the right one, and
   so do the links in emails already sent.
+- **Modem Pay can be switched on.** It was missing from the list of bridges, so its secret key could not be entered on a new
+  installation. On a server that is already set up, run `aether --seed` once after updating.
 
 ## [0.6.0] - 2026-12-25
 

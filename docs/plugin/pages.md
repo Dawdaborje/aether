@@ -719,15 +719,18 @@ Each block has a `type` and an `id` that is unique on the page. An unknown type 
 |---|---|
 | `heading`, `text` | `text`, `size` (`s`, `m`, `l`), `align` (`left`, `center`, `right`), `color` |
 | `image` | `image` (a picture's id), `alt`, `size`, `align` |
-| `button` | `text`, `link`, `style` (`filled`, `outline`), `width` (`full`, `auto`), `color`. Not drawn when the link is not safe. |
+| `button` | `text`, `link`, `style` (`filled`, `outline`), `width` (`full`, `auto`), `color`, `logo`. Not drawn when the link is not safe. |
 | `columns` | `left`, `right`: lists of blocks |
 | `table` | `cells`: rows of words, all of the same length; `header`: the first row is a heading |
 | `space`, `line` | `size` for a space |
-| `form` | `function`, `button`, `fields`: `[{ name, label, type }]` (`text`, `code`, `tel`). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
+| `form` | `function`, `button`, `logo`, `fields`: `[{ name, label, type }]` (`text`, `code`, `tel`). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
 | `cards` | `items`: `[{ title, detail, note, link }]`, `layout` (`cards`, `list`), `empty` |
 | `code` | `text`, drawn large and selected with one tap |
 | `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` with `bar: true` for a bar. Not drawn without a value. |
 | `alert` | `text` or `from`. Not drawn when empty. |
+
+`logo` puts a logo that a bridge brings before the button's words, by name: the bridge's own (`modem_pay`) or one of its services'
+(`modem_pay/wave`). They are the files under `web/static/bridges`. Without such a file the button shows its words alone.
 
 `from` and `of` name a value of `values` or of the fragment; `values` wins when both have it. A `link` is `{ kind, value }`: `web` (https), `phone`, `whatsapp`, `route`
 (a page of this app) or `local` (http on a private address, such as the router the visitor is behind). `from` in place of

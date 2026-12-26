@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { BlockHost } from './BlockList.svelte';
+	import BlockLogo from './BlockLogo.svelte';
 	import type { Block } from './tree';
 
 	/** A small form of a block page: text boxes and one button that calls `function` with what was typed. */
@@ -41,7 +42,11 @@
 		/>
 	{/each}
 	{#if error}<p id="{uid}-error" role="alert">{error}</p>{/if}
-	<button disabled={busy}>{busy ? 'Loading…' : String(block.button ?? 'OK')}</button>
+	<button disabled={busy}
+		>{#if !busy}<BlockLogo name={block.logo} />{/if}{busy
+			? 'Loading…'
+			: String(block.button ?? 'OK')}</button
+	>
 </form>
 
 <style>
@@ -65,6 +70,10 @@
 		font-size: 1.1rem;
 	}
 	button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.6rem;
 		min-height: 2.75rem;
 		margin-top: 0.25rem;
 		border: 0;
