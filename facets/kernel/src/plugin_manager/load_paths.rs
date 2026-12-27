@@ -63,6 +63,8 @@ pub struct WorkspaceSource {
     pub description: Option<String>,
     /// Apps home layout: `folder` (default) or `flat`.
     pub launcher: Option<String>,
+    /// The categories of members that name none themselves.
+    pub categories: Vec<String>,
 }
 
 /// Packages to load plus the workspaces they came from (for launcher groups).
@@ -220,6 +222,7 @@ async fn expand_workspace(dir: &Path) -> Result<PathHit, LoadPathsError> {
             group_icon: manifest.workspace.group_icon,
             description: manifest.workspace.description,
             launcher: manifest.workspace.launcher,
+            categories: manifest.workspace.categories,
         }),
     })
 }
@@ -415,6 +418,7 @@ country = { path = "./country" }
 name = "base"
 group_label = "Base"
 group_icon = "./assets/base.svg"
+categories = ["base"]
 [workspace.plugins]
 currency = { path = "./currency" }
 "#,
@@ -431,6 +435,7 @@ currency = { path = "./currency" }
             plan.workspaces[0].group_icon.as_deref(),
             Some("./assets/base.svg")
         );
+        assert_eq!(plan.workspaces[0].categories, ["base"]);
     }
 
     #[tokio::test]

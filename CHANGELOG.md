@@ -11,6 +11,13 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
   sit side by side.
 - **Bridge logos on buttons.** A page made of blocks can put a logo that a bridge brings on a button, such as Wave's on "Pay with Wave". See
   [Pages](docs/plugin/pages.md#blocks-the-page).
+- **Workspaces and Apps tabs in Manage apps.** One lists the plugins by workspace, the other by category.
+
+### Changed
+
+- **Categories come from the manifests.** They were the workspace's name. A plugin is now listed under the `categories` of its
+  `plugin.toml`, else those of its `workspace.toml`, else Other. Load the plugins again once after updating. See
+  [Plugins](docs/plugin/README.md#categories).
 
 ### Fixed
 

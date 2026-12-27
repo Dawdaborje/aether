@@ -43,8 +43,10 @@ export interface AppNavLink {
 /** One tile of the Apps launcher, as `GET /api/ui/apps` returns it. */
 export interface AppTileData {
 	plugin: string;
-	/** The plugin's workspace; groups apps into categories. */
+	/** The plugin's workspace. */
 	category?: string | null;
+	/** What the app is for, from its manifest or its workspace's; empty when neither says. */
+	categories?: string[];
 	label: string;
 	icon: string | null;
 	/** `/api/ui/plugins/{name}/logo` when the revision ships a logo file. */

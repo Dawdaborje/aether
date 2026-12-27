@@ -15,6 +15,7 @@ function plugin(
 		description: null,
 		long_description: null,
 		category: 'hrms',
+		categories: [],
 		category_label: null,
 		kind: 'addon',
 		is_app: true,

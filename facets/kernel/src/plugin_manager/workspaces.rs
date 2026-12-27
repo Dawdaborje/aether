@@ -136,7 +136,8 @@ pub async fn register_workspaces(
                 group_icon = $group_icon,
                 description = $description,
                 logo_file = $logo_file,
-                launcher = $launcher;",
+                launcher = $launcher,
+                categories = $categories;",
         )
         .bind(("name", workspace.name.clone()))
         .bind(("label", workspace.label.clone()))
@@ -145,6 +146,7 @@ pub async fn register_workspaces(
         .bind(("description", workspace.description.clone()))
         .bind(("logo_file", logo_file))
         .bind(("launcher", launcher))
+        .bind(("categories", workspace.categories.clone()))
         .await
         .and_then(|response| response.check())
         .map_err(|error| WorkspaceError::Database(error.to_string()))?;

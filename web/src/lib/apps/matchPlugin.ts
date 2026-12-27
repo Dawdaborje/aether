@@ -1,4 +1,4 @@
-import { categoryLabel } from './categories';
+import { categoriesOf, categoryLabel } from './categories';
 import type { CatalogPlugin } from './catalogApi';
 
 /** Case-insensitive match of a catalog plugin against a search query. */
@@ -11,6 +11,7 @@ export function matchPlugin(plugin: CatalogPlugin, query: string): boolean {
 		plugin.description ?? '',
 		plugin.kind ?? '',
 		categoryLabel(plugin.category, plugin.category_label),
+		...categoriesOf(plugin),
 		plugin.app_route ?? '',
 		...plugin.dependencies,
 		...plugin.authors.map((author) => author.name)

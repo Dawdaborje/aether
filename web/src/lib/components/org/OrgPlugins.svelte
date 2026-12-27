@@ -9,6 +9,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { iconRef } from '$lib/icons';
 	import { appAccent } from '$lib/apps/accent';
+	import { categoriesOf, labelCounts } from '$lib/apps/categories';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Empty } from '$lib/components/ui/empty';
@@ -34,7 +35,7 @@
 		label: string;
 		description: string | null;
 		is_app: boolean;
-		category: string | null;
+		categories: string[];
 		icon: string | null;
 		logo_url: string | null;
 	};
@@ -94,7 +95,7 @@
 					label: plugin?.label || row.name,
 					description: plugin?.description ?? null,
 					is_app: plugin?.is_app ?? false,
-					category: plugin?.category ?? null,
+					categories: categoriesOf(plugin ?? {}),
 					icon: plugin?.icon ?? null,
 					logo_url: plugin?.logo_url ?? null
 				};
@@ -108,23 +109,18 @@
 	}
 
 	let query = $state(textParam(page.url.searchParams, 'q'));
-	/** Selected category; null shows all, '' shows plugins without one. */
+	/** Selected category; null shows all. */
 	let category = $state<string | null>(page.url.searchParams.get('category'));
 	syncFilters(() => ({ q: query, category }));
 
-	const categories = $derived(
-		[
-			...new Set((plugins ?? []).map((plugin) => plugin.category).filter((c): c is string => !!c))
-		].sort()
-	);
-	const hasUncategorized = $derived((plugins ?? []).some((plugin) => !plugin.category));
+	const categories = $derived(labelCounts(plugins ?? [], (plugin) => plugin.categories));
 
 	const visible = $derived.by(() => {
 		const needle = query.trim().toLowerCase();
 		return (plugins ?? []).filter((plugin) => {
-			if (category !== null && (plugin.category ?? '') !== category) return false;
+			if (category !== null && !plugin.categories.includes(category)) return false;
 			if (!needle) return true;
-			return [plugin.label, plugin.name, plugin.description ?? '', plugin.category ?? '']
+			return [plugin.label, plugin.name, plugin.description ?? '', ...plugin.categories]
 				.join(' ')
 				.toLowerCase()
 				.includes(needle);
@@ -340,19 +336,16 @@
 						: `${visible.length} of ${plugins.length}`}
 				</span>
 			</header>
-			{#if categories.length > 0}
+			{#if categories.length > 1}
 				<div class="mb-4 flex flex-wrap gap-2" role="group" aria-label="Category">
 					{@render chip('All', category === null, () => (category = null))}
-					{#each categories as name (name)}
+					{#each categories as { label: name } (name)}
 						{@render chip(
 							name,
 							category === name,
 							() => (category = category === name ? null : name)
 						)}
 					{/each}
-					{#if hasUncategorized}
-						{@render chip('Other', category === '', () => (category = category === '' ? null : ''))}
-					{/if}
 				</div>
 			{/if}
 			<!-- Carbon table toolbar; with rows selected it becomes the batch-action bar. -->
@@ -481,7 +474,7 @@
 								</div>
 							</Table.Cell>
 							<Table.Cell class="hidden text-muted-foreground lg:table-cell">
-								{plugin.category ?? 'Other'}
+								{plugin.categories.join(', ')}
 							</Table.Cell>
 							<Table.Cell class="hidden font-mono text-xs md:table-cell"
 								>v{plugin.version}</Table.Cell

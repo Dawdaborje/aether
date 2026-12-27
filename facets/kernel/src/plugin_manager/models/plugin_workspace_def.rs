@@ -29,6 +29,9 @@ pub struct PluginWorkspaceDefinition {
     /// (each member app is its own tile — used for Base).
     #[serde(default)]
     pub launcher: Option<String>,
+    /// What the plugins are for (`["finance"]`). Counts for every member that names no category of its own.
+    #[serde(default)]
+    pub categories: Vec<String>,
     /// Workspace-level soft deps on other workspaces (e.g. erp → crm).
     #[serde(default)]
     pub dependencies: Vec<String>,

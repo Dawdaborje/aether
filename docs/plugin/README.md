@@ -42,6 +42,8 @@ group_label = "Example"
 group_icon = "./assets/example.svg"
 # folder (default) | flat — flat lists each member on Apps home
 # launcher = "folder"
+# What the plugins are for; see Categories below.
+categories = ["finance"]
 
 [workspace.plugins]
 company = { path = "./company" }
@@ -50,6 +52,20 @@ company = { path = "./company" }
 Member plugins are declared in `[workspace.plugins]`, as `name = { path = "..." }`
 with the path relative to `workspace.toml`. This is the only supported form;
 `[[addons]]` is rejected.
+
+## Categories
+
+A category says what a plugin is for (`finance`, `sales`), whatever workspace it
+is in. Manage apps and each organization's app list filter by it. A plugin names its own in `plugin.toml`; the
+`label` may be left out, then `finance` is shown as `Finance`:
+
+```toml
+[plugin]
+categories = [{ name = "finance" }, { name = "hr", label = "People" }]
+```
+
+A plugin that names none has the `categories` of its `workspace.toml`. When that
+names none either, it is under **Other**.
 
 ## Creating a plugin
 

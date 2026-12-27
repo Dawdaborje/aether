@@ -23,6 +23,28 @@ export function categoryLabel(workspace: string | null | undefined, label?: stri
 		.join(' ');
 }
 
+/** What a plugin is for, from its manifest (or its workspace's); `Other` when neither says. */
+export function categoriesOf(plugin: { categories?: string[] | null }): string[] {
+	return plugin.categories?.length ? plugin.categories : [OTHER_CATEGORY];
+}
+
+/** Each label with how many items carry it, by name, `Other` last. */
+export function labelCounts<T>(
+	items: T[],
+	labelsOf: (item: T) => string[]
+): { label: string; count: number }[] {
+	const counts = new Map<string, number>();
+	for (const item of items)
+		for (const label of labelsOf(item)) counts.set(label, (counts.get(label) ?? 0) + 1);
+	return [...counts.entries()]
+		.sort(([a], [b]) => {
+			if (a === OTHER_CATEGORY) return 1;
+			if (b === OTHER_CATEGORY) return -1;
+			return a.localeCompare(b);
+		})
+		.map(([label, count]) => ({ label, count }));
+}
+
 /** Lucide icons for well-known workspaces, shown when a group has no logo of its own. */
 const CATEGORY_ICONS: Record<string, string> = {
 	hrms: 'users',
