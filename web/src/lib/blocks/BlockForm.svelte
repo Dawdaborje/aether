@@ -10,6 +10,8 @@
 		name: string;
 		label: string;
 		type?: string;
+		/** For a `choice`: one of these, the first unless another is picked. */
+		options?: { value: string; label: string; logo?: string }[];
 	}
 	const fields = $derived(Array.isArray(block.fields) ? (block.fields as Field[]) : []);
 	const uid = $props.id();
@@ -28,18 +30,31 @@
 
 <form onsubmit={submit} aria-busy={busy}>
 	{#each fields as field (field.name)}
-		<label for="{uid}-{field.name}">{field.label}</label>
-		<input
-			id="{uid}-{field.name}"
-			name={field.name}
-			type={field.type === 'tel' ? 'tel' : 'text'}
-			autocapitalize={field.type === 'code' ? 'characters' : undefined}
-			autocomplete={field.type === 'tel' ? 'tel' : 'off'}
-			spellcheck={field.type === 'code' ? false : undefined}
-			required={field.type === 'code'}
-			maxlength="200"
-			aria-describedby={error ? `${uid}-error` : undefined}
-		/>
+		{#if field.type === 'choice'}
+			<fieldset>
+				<legend>{field.label}</legend>
+				{#each field.options ?? [] as option, at (option.value)}
+					<label class="option">
+						<input type="radio" name={field.name} value={option.value} checked={at === 0} />
+						<BlockLogo name={option.logo} />
+						{option.label}
+					</label>
+				{/each}
+			</fieldset>
+		{:else}
+			<label for="{uid}-{field.name}">{field.label}</label>
+			<input
+				id="{uid}-{field.name}"
+				name={field.name}
+				type={field.type === 'tel' ? 'tel' : 'text'}
+				autocapitalize={field.type === 'code' ? 'characters' : undefined}
+				autocomplete={field.type === 'tel' ? 'tel' : 'off'}
+				spellcheck={field.type === 'code' ? false : undefined}
+				required={field.type === 'code'}
+				maxlength="200"
+				aria-describedby={error ? `${uid}-error` : undefined}
+			/>
+		{/if}
 	{/each}
 	{#if error}<p id="{uid}-error" role="alert">{error}</p>{/if}
 	<button disabled={busy}
@@ -68,6 +83,51 @@
 		color: inherit;
 		/* Under 16px an iPhone zooms in on the box. */
 		font-size: 1.1rem;
+	}
+	fieldset {
+		display: flex;
+		flex-direction: column;
+		margin: 0 0 0.5rem;
+		padding: 0;
+		border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+		border-radius: var(--b-radius);
+		overflow: hidden;
+	}
+	legend {
+		float: left;
+		width: 100%;
+		padding: 0.7rem 0.95rem;
+		font-size: 0.9rem;
+		font-weight: 600;
+	}
+	.option {
+		display: flex;
+		clear: both;
+		align-items: center;
+		gap: 0.7rem;
+		min-height: 3rem;
+		padding: 0 0.95rem;
+		border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+		font-size: 1rem;
+		cursor: pointer;
+		&:has(:checked) {
+			background: color-mix(in srgb, var(--b-accent) 9%, transparent);
+		}
+		&:has(:focus-visible) {
+			outline: 3px solid var(--b-accent);
+			outline-offset: -3px;
+		}
+	}
+	input[type='radio'] {
+		width: 1.2rem;
+		height: 1.2rem;
+		min-height: 0;
+		margin: 0;
+		padding: 0;
+		/* The app's own look for boxes takes the dot away. */
+		appearance: auto;
+		color-scheme: light;
+		accent-color: var(--b-accent);
 	}
 	button {
 		display: flex;

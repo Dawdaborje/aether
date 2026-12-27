@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A row of logos.** A page made of blocks can show the ways to pay with their logos: Wave, AfriMoney, QMoney, APS, MyNafa, Yonna, Visa and
+  Mastercard come with the Modem Pay bridge. A form can offer them as a `choice`, and `create_payment` takes the chosen `network` and
+  `account_number`, so the customer does not choose again at Modem Pay. See [Pages](docs/plugin/pages.md#blocks-the-page).
+- **A mark and a button on a card.** A card on a page made of blocks can have a `badge`, such as Recommended: it is as wide as the page and stands
+  out. Its `action`, such as Buy now, is drawn as a button. See
+  [Pages](docs/plugin/pages.md#blocks-the-page).
 - **Install under another name.** `just install ae` installs the program as `ae` and leaves an installed `aether` alone, so two editions can
   sit side by side.
 - **Bridge logos on buttons.** A page made of blocks can put a logo that a bridge brings on a button, such as Wave's on "Pay with Wave". See

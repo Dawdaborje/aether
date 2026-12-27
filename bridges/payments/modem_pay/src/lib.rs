@@ -24,7 +24,7 @@ pub const SPEC: Spec = Spec {
 pub const ACTIONS: &[Action] = &[
     Action {
         name: "create_payment",
-        help: "{ amount (whole dalasi, at least 10), reference, return_url, cancel_url (https), phone?, title? } -> { intent_secret, payment_url, expires_at }",
+        help: "{ amount (whole dalasi, at least 10), reference, return_url, cancel_url (https), phone?, title?, network? (wave, afrimoney, qmoney, aps, nafa, yonna, with account_number: 7 or 9 digits; or card) } -> { intent_secret, payment_url, expires_at }",
     },
     Action {
         name: "verify_payment",
@@ -120,6 +120,20 @@ impl ActionBridge for ModemPay {
                     only(phone, "+", 20, "phone")?;
                     data["customer_phone"] = json!(phone);
                 }
+                // The customer chose how to pay already: a wallet is charged at once and the link only asks them to approve it.
+                match params["network"].as_str().unwrap_or("") {
+                    "" => {}
+                    "card" => data["payment_methods"] = json!(["card"]),
+                    network => {
+                        only(network, "_", 30, "network")?;
+                        let number = params["account_number"].as_str().unwrap_or("");
+                        if !matches!(number.len(), 7 | 9) || !number.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err(SendError::permanent("`account_number` must be 7 or 9 digits, without the country code"));
+                        }
+                        data["network"] = json!(network);
+                        data["account_number"] = json!(number);
+                    }
+                }
                 let body = if WRAP_IN_DATA { json!({ "data": data, "from_sdk": false }) } else { data };
                 let client = reqwest::Client::new();
                 let data = self.send(client.post(format!("{}/payments", self.base_url)).json(&body)).await?;
@@ -177,6 +191,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_way_to_pay_goes_along_when_it_was_chosen() {
+        let sent = |extra: Value| async move {
+            let (port, seen) = serve_once(200, r#"{"data":{"intent_secret":"ik_1","payment_link":"https://checkout.example/x"}}"#).await;
+            let mut p = create();
+            for (k, v) in extra.as_object().into_iter().flatten() { p[k] = v.clone(); }
+            assert!(bridge(port).call("create_payment", &p).await.is_ok());
+            let body: Value = serde_json::from_str(seen.await.unwrap_or_default().split("\r\n\r\n").nth(1).unwrap_or("{}")).unwrap_or_default();
+            [body["data"]["network"].clone(), body["data"]["account_number"].clone(), body["data"]["payment_methods"].clone()]
+        };
+        assert_eq!(sent(json!({ "network": "afrimoney", "account_number": "7012345" })).await, [json!("afrimoney"), json!("7012345"), Value::Null]);
+        assert_eq!(sent(json!({ "network": "card" })).await, [Value::Null, Value::Null, json!(["card"])]);
+        assert_eq!(sent(json!({})).await, [Value::Null, Value::Null, Value::Null]);
+    }
+
+    #[tokio::test]
     async fn a_payment_is_verified_by_its_secret_and_keeps_modem_pays_own_state() {
         let reply = r#"{"data":{"status":"successful","amount":450,"currency":"GMD","metadata":{"reference":"pay:abc123"},"log":"big"}}"#;
         let (port, seen) = serve_once(200, reply).await;
@@ -201,6 +230,8 @@ mod tests {
             ("create_payment", with("return_url", json!("http://portal.example.com"))),
             ("create_payment", with("cancel_url", json!("https://x.example\nHost: evil"))),
             ("create_payment", with("phone", json!("123; drop"))),
+            ("create_payment", with("network", json!("wave"))),
+            ("create_payment", with("network", json!("wave\"}"))),
             ("verify_payment", json!({})),
             ("verify_payment", json!({ "intent_secret": "abc&x=1" })),
             ("refund_everything", json!({})),

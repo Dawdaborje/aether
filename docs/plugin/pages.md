@@ -723,8 +723,9 @@ Each block has a `type` and an `id` that is unique on the page. An unknown type 
 | `columns` | `left`, `right`: lists of blocks |
 | `table` | `cells`: rows of words, all of the same length; `header`: the first row is a heading |
 | `space`, `line` | `size` for a space |
-| `form` | `function`, `button`, `logo`, `fields`: `[{ name, label, type }]` (`text`, `code`, `tel`). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
-| `cards` | `items`: `[{ title, detail, note, link }]`, `layout` (`cards`, `list`), `empty` |
+| `form` | `function`, `button`, `logo`, `fields`: `[{ name, label, type }]` (`text`, `code`, `tel`, or `choice` with `options`: `[{ value, label, logo }]`, the first one picked). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
+| `cards` | `items`: `[{ title, detail, note, badge, action, link }]` (`badge`: a word such as Recommended; that card is as wide as the page and stands out. `action`: words such as Buy now, drawn as a button in the card), `layout` (`cards`, `list`), `empty` |
+| `logos` | `text`, `items`: `[{ logo, label }]`: small logos with their names in a row, such as the ways to pay. `logo` is a bridge's, as on a button |
 | `code` | `text`, drawn large and selected with one tap |
 | `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` with `bar: true` for a bar. Not drawn without a value. |
 | `alert` | `text` or `from`. Not drawn when empty. |
