@@ -341,11 +341,11 @@
 		opacity: 0.92;
 	}
 	.band .brand {
-		width: 4.5rem;
-		height: 4.5rem;
+		width: 7rem;
+		height: 7rem;
 		margin-bottom: 0.25rem;
 		padding: 0.25rem;
-		border-radius: 0.75rem;
+		border-radius: 1rem;
 		background: #fff;
 		object-fit: contain;
 		box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
