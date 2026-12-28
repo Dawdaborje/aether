@@ -119,12 +119,12 @@ export function fragmentValues(hash: string, names: string[]): Record<string, st
 
 const REMEMBERED = 'aether_kept_';
 
-/** Keeps short values in this browser's cookies for 30 days, for a form field with the same `remember`. */
+/** Keeps short values in this browser's cookies for 24 hours, for a form field with the same `remember`. An empty one is forgotten. */
 export function remember(values: unknown): void {
 	for (const [name, value] of Object.entries((values ?? {}) as Record<string, unknown>)) {
 		if (!/^[a-z_]{1,20}$/.test(name) || typeof value !== 'string' || value.length > 200) continue;
 		const secure = location.protocol === 'https:' ? '; Secure' : '';
-		document.cookie = `${REMEMBERED}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=2592000; SameSite=Lax${secure}`;
+		document.cookie = `${REMEMBERED}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${value ? 86400 : 0}; SameSite=Lax${secure}`;
 	}
 }
 

@@ -709,8 +709,9 @@ checks protect the visitor, not your data.
 | `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. |
 
 `source` answers `{ theme, blocks, values, remember, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
-`remember` keeps short values in the visitor's cookies for 30 days, such as `{ code: "ABCD-2345" }`: a form field with `remember: "code"`
-starts with it. Any page of this address can read them, so keep nothing secret there.
+`remember` keeps short values in the visitor's cookies for 24 hours, such as `{ code: "ABCD-2345" }`: a form field with `remember: "code"`
+starts with it. An empty value makes the browser forget it. A `send` name that the address does not have is sent as it was kept, so `source` can check
+it first. Any page of this address can read them, so keep nothing secret there.
 When a function fails, its message is shown on the page itself: write it for visitors.
 
 `theme`: `accent`, `text`, `card` (colours as `#rrggbb`), `font` (`plex`, `noto`, `system`, `serif`, `rounded`, `mono`), `radius`

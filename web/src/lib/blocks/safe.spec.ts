@@ -84,7 +84,10 @@ describe('links of a block', () => {
 		expect(remembered('code')).toBe('ABCD-2345; Path=/x');
 		expect(remembered('long')).toBeUndefined();
 		expect(remembered(undefined)).toBeUndefined();
+		expect(document.cookie).toContain('Max-Age=86400');
 		expect(document.cookie).toContain('Secure');
+		remember({ code: '' });
+		expect(document.cookie).toContain('Max-Age=0');
 		vi.unstubAllGlobals();
 	});
 });

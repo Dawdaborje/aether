@@ -35,6 +35,36 @@ describe('<blocks>', () => {
 		expect(call).toHaveBeenCalledWith('src', { r: '1', page: 'login' }, { quiet: true });
 	});
 
+	it('sends a kept value, and forgets it before the form is drawn', async () => {
+		document.cookie = 'aether_kept_code=OLD-2345; Path=/';
+		call.mockResolvedValue({
+			ok: true,
+			data: {
+				remember: { code: '' },
+				blocks: [
+					{
+						id: 'f',
+						type: 'form',
+						function: 'connect',
+						button: 'Connect',
+						fields: [{ name: 'code', label: 'Code', type: 'code', remember: 'code' }]
+					}
+				]
+			}
+		});
+		await render(BlocksWidget, {
+			node: { type: 'blocks', source: 'src', name: 'login', fragment: 'code', send: 'code' }
+		});
+		await until(() => expect(body().querySelector('form input')).not.toBeNull());
+		expect(call).toHaveBeenCalledWith(
+			'src',
+			{ code: 'OLD-2345', r: '1', page: 'login' },
+			{ quiet: true }
+		);
+		expect(body().querySelector<HTMLInputElement>('form input')?.value).toBe('');
+		expect(document.cookie).not.toContain('aether_kept_code');
+	});
+
 	it('draws nothing for a block it does not know, and no button without a safe place to go', async () => {
 		await show([
 			{ id: 'a', type: 'html', text: 'SECRET' },
