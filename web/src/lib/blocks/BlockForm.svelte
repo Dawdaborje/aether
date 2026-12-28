@@ -170,4 +170,15 @@
 		outline: 3px solid var(--b-accent);
 		outline-offset: 2px;
 	}
+
+	/* Tighter on a phone, see BlockPage. */
+	@media (max-width: 30rem) {
+		form {
+			gap: 0.25rem;
+		}
+		input:not([type='radio']) {
+			min-height: 2.75rem;
+			padding-block: 0.5rem;
+		}
+	}
 </style>

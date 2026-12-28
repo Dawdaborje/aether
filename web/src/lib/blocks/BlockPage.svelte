@@ -64,4 +64,15 @@
 		background: var(--b-card);
 		box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
 	}
+
+	/* Tighter on a phone, so a sign-in page fits its screen (360 by about 620 with the browser's bars). */
+	@media (max-width: 30rem) {
+		.page {
+			padding: 0.5rem;
+		}
+		.card {
+			gap: 0.5rem;
+			padding-bottom: 0.75rem;
+		}
+	}
 </style>

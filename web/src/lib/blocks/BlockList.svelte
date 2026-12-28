@@ -89,7 +89,9 @@
 	{:else if block.type === 'band'}
 		{@const url = host.picture(str(block.image))}
 		<div class="band">
-			{#if url}<img src={url} alt={str(block.alt) || str(block.title)} class="brand" />{/if}
+			{#if url}<img src={url} alt={str(block.alt) || str(block.title)} class="brand" />
+				<!-- Its place until it is here: a logo that comes late must not push the code box off the screen. -->
+			{:else if str(block.image)}<div class="brand wait"></div>{/if}
 			{#if str(block.title)}<strong>{str(block.title)}</strong>{/if}
 			{#if str(block.subtitle)}<span>{str(block.subtitle)}</span>{/if}
 			{#each list(block.links) as link, at (at)}
@@ -403,6 +405,9 @@
 		background: #fff;
 		object-fit: contain;
 	}
+	.band .wait {
+		visibility: hidden;
+	}
 	.space {
 		height: 1.5rem;
 		&.s {
@@ -694,6 +699,50 @@
 			font-size: 0.75rem;
 			text-align: center;
 			opacity: 0.6;
+		}
+	}
+
+	/* Tighter on a phone, see BlockPage. */
+	@media (max-width: 30rem) {
+		.band {
+			gap: 0.2rem;
+			margin-bottom: 0;
+			padding-block: 0.75rem;
+		}
+		.band .brand {
+			/* What the screen has left beside a header, two plans, ways to pay and a code box (31.75rem). */
+			width: 7rem;
+			width: clamp(4.5rem, 100svh - 31.75rem, 11rem);
+			height: auto;
+			aspect-ratio: 1;
+			margin-bottom: 0;
+			padding: 0.85rem;
+			padding: clamp(0.55rem, 12.5svh - 3.95rem, 1.4rem);
+		}
+		/* Follows the width, so these stay on one line on the narrowest phones. */
+		.band a {
+			margin-top: 0.3rem;
+			font-size: clamp(0.65rem, 3.5vw, 0.8rem);
+		}
+		h2:not(.s, .l) {
+			font-size: 1.3rem;
+		}
+		.cards a {
+			gap: 0;
+			padding-block: 0.5rem;
+		}
+		.cards strong {
+			font-size: clamp(0.8rem, 4.6vw, 1.05rem);
+		}
+		.cards .act {
+			font-size: clamp(0.75rem, 3.9vw, 1rem);
+		}
+		.cards .price {
+			margin-bottom: 0.25rem;
+			font-size: 1.6rem;
+		}
+		.logos {
+			gap: 0.25rem;
 		}
 	}
 </style>

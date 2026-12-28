@@ -46,6 +46,12 @@ describe('<blocks>', () => {
 		expect(body().querySelectorAll('.band a svg, a.button svg').length).toBe(3);
 	});
 
+	it('keeps the place of a logo that is not here yet', async () => {
+		await show([{ id: 'h', type: 'band', title: 'Cafe', image: 'late' }]);
+		await until(() => expect(body().querySelector('.band .wait')).not.toBeNull());
+		expect(body().querySelector<HTMLElement>('.band .wait')?.offsetHeight).toBeGreaterThan(90);
+	});
+
 	it('sends a kept value, and forgets it before the form is drawn', async () => {
 		document.cookie = 'aether_kept_code=OLD-2345; Path=/';
 		call.mockResolvedValue({
