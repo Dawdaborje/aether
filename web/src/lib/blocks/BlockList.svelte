@@ -394,14 +394,14 @@
 		}
 	}
 	.band .brand {
-		width: 10rem;
-		height: 10rem;
+		width: 11rem;
+		height: 11rem;
 		margin-bottom: 0.25rem;
-		padding: 0.25rem;
-		border-radius: 1rem;
+		padding: 1.4rem;
+		/* Not a border radius: that would also round off the picture inside the padding. */
+		clip-path: circle();
 		background: #fff;
 		object-fit: contain;
-		box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
 	}
 	.space {
 		height: 1.5rem;
