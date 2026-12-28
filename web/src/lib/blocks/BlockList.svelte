@@ -179,7 +179,7 @@
 	{:else if block.type === 'logos'}
 		<div class="logos">
 			{#if str(block.text)}<span class="lines">{str(block.text)}</span>{/if}
-			<ul>
+			<ul style:--in-line={Math.min(list(block.items).length, 7)}>
 				{#each list(block.items) as item, at (at)}
 					<li><BlockLogo name={item.logo} />{str(item.label)}</li>
 				{/each}
@@ -547,12 +547,14 @@
 		align-items: center;
 		gap: 0.4rem;
 		font-size: 0.85rem;
+		/* All on one line, up to seven; into the card's edges, so the names still fit on a phone. */
 		ul {
-			display: flex;
-			flex-wrap: wrap;
+			display: grid;
+			grid-template-columns: repeat(var(--in-line), minmax(0, 5rem));
 			justify-content: center;
-			gap: 0.5rem;
-			margin: 0;
+			gap: 0.25rem;
+			width: calc(100% + 1.5rem);
+			margin: 0 -0.75rem;
 			padding: 0;
 			list-style: none;
 		}
@@ -560,14 +562,13 @@
 			display: flex;
 			flex-direction: column;
 			align-items: center;
-			justify-content: space-between;
 			gap: 0.25rem;
-			min-width: 4.4rem;
-			padding: 0.5rem 0.4rem 0.35rem;
+			padding: 0.4rem 0 0.3rem;
 			border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
-			border-radius: var(--b-radius);
-			font-size: 0.75rem;
+			border-radius: calc(var(--b-radius) / 2);
+			font-size: clamp(0.55rem, 2.4vw, 0.7rem);
 			font-weight: 600;
+			white-space: nowrap;
 		}
 		.lines {
 			display: flex;
