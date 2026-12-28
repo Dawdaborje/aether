@@ -15,6 +15,8 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - **Values kept in the browser.** A page made of blocks can `remember` a short value, such as a voucher code, and a form starts with it.
 - **Fix: a router known by name.** A page of blocks hid a button, and ignored a form's answer, that led to the site's own router by its name
   (`acme-wifi.example.com` for `acme.example.com`). Guests could not sign in from there.
+- **One or two cards on a page made of blocks.** A single card fills the width; two stand side by side, also when one has a `badge`. Their text is
+  centred.
 - **A mark and a button on a card.** A card on a page made of blocks can have a `badge`, such as Recommended: it is as wide as the page and stands
   out. Its `action`, such as Buy now, is drawn as a button. See
   [Pages](docs/plugin/pages.md#blocks-the-page).

@@ -137,8 +137,14 @@
 	{:else if block.type === 'form'}
 		<BlockForm {block} {host} />
 	{:else if block.type === 'cards'}
-		<ul class="cards" class:rows={block.layout === 'list'}>
-			{#each list(block.items) as item, at (at)}
+		{@const items = list(block.items)}
+		<ul
+			class="cards"
+			class:rows={block.layout === 'list'}
+			class:one={items.length === 1}
+			class:two={items.length === 2 && block.layout !== 'list'}
+		>
+			{#each items as item, at (at)}
 				{@const href = hrefOf(item.link, host.values)}
 				<li class:marked={Boolean(str(item.badge))}>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
@@ -443,6 +449,23 @@
 		}
 		small {
 			opacity: 0.75;
+		}
+		&.one,
+		&.two {
+			text-align: center;
+			.badge {
+				align-self: center;
+			}
+		}
+		/* Side by side, also when one is marked. Its badge lies on the edge, so the texts stand level. */
+		&.two {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			.marked {
+				grid-column: auto;
+			}
+			.badge {
+				margin-top: -1.8rem;
+			}
 		}
 	}
 	.logos {
