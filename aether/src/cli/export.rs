@@ -72,7 +72,7 @@ pub async fn run(ctx: DbContext, args: &Args) -> Result<(), String> {
 /// The format a file name asks for.
 fn format_of(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    ["csv.gz", "csv", "xlsx", "json"]
+    ["csv.gz", "csv", "xlsx", "json", "pdf"]
         .into_iter()
         .find(|format| name.ends_with(&format!(".{format}")))
         .map(str::to_string)

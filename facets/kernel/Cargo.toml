@@ -14,6 +14,7 @@ aether_core_base = { path = "../core_base" }
 aether_sfu = { path = "../sfu" }
 aether_security = { path = "../security" }
 aether_report = { path = "../report" }
+aether_document = { path = "../document" }
 aether_web = { path = "../web" }
 aether_storage = { path = "../storage" }
 aether_localization = { path = "../localization" }

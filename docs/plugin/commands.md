@@ -32,6 +32,7 @@ refusal is an error with a message (a script can `try`/`catch` it).
 | `db::get`, `db::find`, `db::query` | `db::query` | `db::get`, `db::find` | done; `"omit": ["field", "field.inner"]` leaves fields out of the answer (Rust SDK: `get_omitting`, `find(..).omit(..)`), so a plugin does not read a large field it does not need into its WebAssembly |
 | `report::query` | `report::query` | `report::query` | done: grouped report, see [Queries](../architecture/queries.md) |
 | `report::export` | `report::export` | `report::export` | done: Excel or PDF of rows the plugin already has |
+| `document::render` | `document::render` | `document::render` | done: a PDF from a `.typ` template of the plugin and its data, see [Document generation](../architecture/document_generation.md) |
 | `report::sources` | `report::query` | `report::sources` | done: models and visible fields a report may read |
 | `ocr::parse`, `ocr::status` | `ocr::parse` | `ocr::parse`, `ocr::status` | done: text out of a stored PDF, Office file or image; every limit is a setting, see [Document parsing](../architecture/ocr.md) |
 | `ai::complete`, `ai::submit`, `ai::result`, `ai::status` | `ai::complete` | `ai::complete`, `ai::submit`, `ai::result`, `ai::status` | done: ask a language model through the organization's provider; off until enabled, with token budgets, see [AI](../architecture/ai.md) |
@@ -304,11 +305,11 @@ The model must keep a history (`"history": { "enabled": true }`). See [History](
 
 ## import::*, export::*
 
-Built. Run a file import with a dry run and undo, and write records to xlsx, CSV, gzipped CSV or JSON. See [Import and export](../architecture/import_export.md) for the arguments. Capabilities `import::run` and `export::run`; the Lua and Rhai modules are `imports` and `exports`.
+Built. Run a file import with a dry run and undo, and write records to xlsx, CSV, gzipped CSV, JSON or PDF. See [Import and export](../architecture/import_export.md) for the arguments. Capabilities `import::run` and `export::run`; the Lua and Rhai modules are `imports` and `exports`.
 
 | Command | Capability | Rhai | Status |
 |---|---|---|---|
-| `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` | `export::run` | `exports::run(#{ model })` | done: `format` is `auto`, `xlsx`, `csv` (default), `csv.gz` or `json`; more than `export.max_rows` is refused; `preview: true` answers the count, the first 50 rows and the totals; above `export.sync_max_rows` a signed-in person's export runs in the background and answers `{ job, status: "queued", ... }`; any other caller is refused above it |
+| `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, template?, title?, preview?, on_done?, ref? }` | `export::run` | `exports::run(#{ model })` | done: `format` is `auto`, `xlsx`, `csv` (default), `csv.gz`, `json` or `pdf` (with `template` and `title`); more than `export.max_rows` is refused; `preview: true` answers the count, the first 50 rows and the totals; above `export.sync_max_rows` a signed-in person's export runs in the background and answers `{ job, status: "queued", ... }`; any other caller is refused above it |
 | `export::status { job }` | `export::run` | `exports::status(#{ job })` | done: `{ job, status, format, rows, bytes, storage_key, download, error }`; another person's, unknown or expired job: "no such export" |
 
 ## automation::*
@@ -359,6 +360,5 @@ Designed in [the gaps roadmap](../roadmap/gaps_roadmap.md). None of these exist 
 | `encryption::status`, `rotate`, `destroy_key` | `encryption::read`, `encryption::manage` | [Field encryption](../roadmap/field_encryption.md) |
 | `sharing::share`, `revoke`, `list`, `link` | `sharing::manage` | [Sharing](../roadmap/sharing.md) |
 | `verify::matrix` | `verify::read` | [Verification](../roadmap/verification.md) |
-| `document::render` | `document::render` | [Document generation](../roadmap/document_generation.md) |
 | `print::render`, `batch`, `templates` | `print::render`, `print::read` | [Print](../roadmap/print.md) |
 | `federation::links`, `send`, `inbox`, `answer` | `federation::*` | [Federation](../roadmap/federation.md) |

@@ -55,7 +55,7 @@ the anchors of the [audit chain](../architecture/audit_chain.md), and later offl
 | [Sharing](sharing.md) | share a record with a person or a link, with expiry | proposal, no code |
 | [Automation](../architecture/automation.md) | when-this-then-that rules, assignment, auto-repeat, notifications, approvals | core and message templates built (triggers, schedules, actions, run log, saving, email) and [approvals](../architecture/approvals.md) built; repeat not |
 | [Verification](verification.md) | static checks, previews, upgrade pre-flight | proposal, no code |
-| [Document generation](document_generation.md) | one facet that renders templates to PDF and DOCX (Typst and Word first, HTML and CSS later) | proposal, no code |
+| [Document generation](../architecture/document_generation.md) | one facet that renders Typst templates to PDF, and tables of any length | built for PDF; Word and HTML templates are not |
 | [Print](print.md) | print buttons, batches, archiving and organization templates, on top of Document generation | proposal, no code |
 | [Views and reports](../architecture/views_reports.md) | pivot, graph, gantt, map, tree; saved reports | built (attachments on emailed reports not) |
 | [Customization](../architecture/customization.md) | per-organization fields, layouts and hooks | partly built (theme edits, saved views, overlays) |

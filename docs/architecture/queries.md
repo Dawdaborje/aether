@@ -36,7 +36,7 @@ spliced in.
 
 | Command | Payload | Returns |
 |---|---|---|
-| `db::find` | `model`, `filter`, `order`, `limit` (max 1000), `offset` | records |
+| `db::find` | `model`, `filter`, `order`, `limit` (max 1000), `offset`, `after` | records. `after` is a record id: the records after it, in id order. Use it to read a long list page by page; every page is as fast as the first, which `offset` and a filter on `id` are not |
 | `db::count` | `model`, `filter` | a number |
 | `db::aggregate` | `model`, `filter`, `group_by: [field]`, `aggs: { name: "count" \| {sum\|avg\|min\|max: field} }` | one row per group (one row without `group_by`), at most 1000 |
 | `db::search` | `model`, `filter`, `q`, `fields`, `order`, `limit`, `offset` | `{ "rows": […], "total": N }` |
@@ -114,7 +114,7 @@ into a table:
 { "format": "xlsx", "title": "Funnel", "columns": [{ "field": "name", "label": "Stage" }], "rows": [] }
 ```
 
-`format` is `xlsx` or `pdf`. The answer is `{ filename, content_type, data }` with `data` base64.
+`format` is `xlsx` or `pdf` (as many pages as it needs, see [Document generation](document_generation.md)). The answer is `{ filename, content_type, data }` with `data` base64.
 At most 10000 rows. The Rust SDK is `report::query` and `report::export`. Rhai and Lua call
 `report::query(#{ ... })` and `report::export(#{ ... })`.
 

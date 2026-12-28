@@ -72,6 +72,7 @@ pub fn with_services(
                 media,
                 scheduler: None,
                 files_root: None,
+                package: None,
                 bridges: None,
                 core: None,
                 public_base: String::new(),

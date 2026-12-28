@@ -380,6 +380,13 @@ fn register_commands(engine: &mut Engine, host: &Arc<Host>) {
     });
     engine.register_static_module("report", report.into());
 
+    let mut document = Module::new();
+    let h = host.clone();
+    document.set_native_fn("render", move |request: Map| {
+        h.data("document::render", to_json(&Dynamic::from_map(request))?)
+    });
+    engine.register_static_module("document", document.into());
+
     // `import` and `export` are words of the language, so the modules are `imports` and `exports`.
     let mut imports = Module::new();
     for name in ["start", "status", "result", "undo", "templates", "guess"] {

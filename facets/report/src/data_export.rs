@@ -35,6 +35,8 @@ pub enum DataFormat {
     Csv,
     CsvGz,
     Json,
+    /// For reading and printing. Written by `aether_document::Parts`, not by [`RowWriter`].
+    Pdf,
 }
 
 impl DataFormat {
@@ -46,7 +48,8 @@ impl DataFormat {
             "csv" => Ok(Some(DataFormat::Csv)),
             "csv.gz" => Ok(Some(DataFormat::CsvGz)),
             "json" => Ok(Some(DataFormat::Json)),
-            _ => Err(ReportError::Invalid("format is auto, xlsx, csv, csv.gz or json".into())),
+            "pdf" => Ok(Some(DataFormat::Pdf)),
+            _ => Err(ReportError::Invalid("format is auto, xlsx, csv, csv.gz, json or pdf".into())),
         }
     }
 
@@ -56,6 +59,7 @@ impl DataFormat {
             DataFormat::Csv => "csv",
             DataFormat::CsvGz => "csv.gz",
             DataFormat::Json => "json",
+            DataFormat::Pdf => "pdf",
         }
     }
 
@@ -65,6 +69,7 @@ impl DataFormat {
             DataFormat::Csv => "text/csv; charset=utf-8",
             DataFormat::CsvGz => "application/gzip",
             DataFormat::Json => "application/json",
+            DataFormat::Pdf => "application/pdf",
         }
     }
 }
@@ -169,6 +174,7 @@ impl RowWriter {
                 }
             }
             DataFormat::Json => Sink::Json(b"[".to_vec()),
+            DataFormat::Pdf => return Err(ReportError::Invalid("a pdf is not written row by row".into())),
             DataFormat::Xlsx => {
                 let mut workbook = Workbook::new();
                 let mut sheet = workbook.new_worksheet_with_constant_memory();
@@ -291,7 +297,8 @@ mod tests {
         assert_eq!(DataFormat::parse("auto").unwrap(), None);
         assert_eq!(DataFormat::parse("excel").unwrap(), Some(DataFormat::Xlsx));
         assert_eq!(DataFormat::parse("csv.gz").unwrap(), Some(DataFormat::CsvGz));
-        assert!(DataFormat::parse("pdf").is_err());
+        assert_eq!(DataFormat::parse("pdf").unwrap(), Some(DataFormat::Pdf));
+        assert!(DataFormat::parse("docx").is_err());
     }
 
     #[test]

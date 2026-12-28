@@ -853,6 +853,7 @@ fn with_cache(mut ctx: PluginHostContext) -> PluginHostContext {
         )),
         scheduler: None,
         files_root: None,
+        package: None,
         bridges: None,
         core: None,
         public_base: String::new(),

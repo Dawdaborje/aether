@@ -1,13 +1,13 @@
 ---
 title: "Import and export"
-description: "Import a CSV or XLSX file into a model with a dry run first, upsert keys, a file of failed rows and undo; export records to xlsx, CSV, gzipped CSV or JSON. Every row goes through the same rules as a write by the person importing."
+description: "Import a CSV or XLSX file into a model with a dry run first, upsert keys, a file of failed rows and undo; export records to xlsx, CSV, gzipped CSV, JSON or PDF. Every row goes through the same rules as a write by the person importing."
 section: architecture
 status: stable
 order: 210
 ---
 # Import and export
 
-**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV and JSON out. Not built: `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
+**Status: built.** CSV and XLSX in; xlsx, CSV, gzipped CSV, JSON and PDF out. Not built: `import.json` hooks (header aliases, value maps). They are listed under *Not built* below.
 
 Getting data in is the first thing every new organization needs. The importer's promise: **you see exactly what will happen before it happens, and you can take it back.**
 
@@ -95,7 +95,7 @@ function for the kernel to run.
 From the command line, as a member, under the same opt-in:
 
 ```sh
-aether export --org acme --username ann --model crm.lead [--out leads.csv] [--format csv|csv.gz|xlsx|json|auto]
+aether export --org acme --username ann --model crm.lead [--out leads.csv] [--format csv|csv.gz|xlsx|json|pdf|auto]
               [--fields name,email] [--filter '{"status":"won"}'] [--locale fr] [--include-id] [--force]
 ```
 
@@ -108,7 +108,7 @@ Only the person who started it can read its status and report or undo it (`impor
 
 ## Export
 
-`export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` writes the records of `model` matching `filter` to a file in the plugin's storage (`exports/<model>-<random>.<extension>`). It reads through the caller's rules, so an export contains exactly what the person can see. `fields` defaults to every field that is not deprecated, a many-to-many or a child table; `include_id` adds an `id` column first. Values stay as stored (ISO dates, decimals as plain text) and the headers are field names, so the file imports back with the same column names and changes nothing.
+`export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, template?, title?, preview?, on_done?, ref? }` writes the records of `model` matching `filter` to a file in the plugin's storage (`exports/<model>-<random>.<extension>`). It reads through the caller's rules, so an export contains exactly what the person can see. `fields` defaults to every field that is not deprecated, a many-to-many or a child table; `include_id` adds an `id` column first. Values stay as stored (ISO dates, decimals as plain text) and the headers are field names, so the file imports back with the same column names and changes nothing.
 
 **Numbers and dates as people write them.** Without `notation` or `locale` values are written as stored. `notation` is
 the one an import mapping takes, `{ decimal_comma, date_order }`; `locale` (`de`, `fr-FR`, `en-US`, `ja`, ...) picks it
@@ -118,7 +118,7 @@ Decimal and float fields use the comma where the notation does, and the file is 
 `notation` in the mapping. Only `csv` and `csv.gz` change: `xlsx` and `json` keep their values, and a `preview` shows
 rows as stored.
 
-**Formats.** `format` is `csv` (the default, UTF-8 with a BOM, so spreadsheets open it correctly), `xlsx`, `csv.gz`, `json` or `auto`. `auto` picks by the row count (see *Export size tiers*): xlsx up to `export.xlsx_max_rows`, csv up to `export.csv_max_rows`, csv.gz beyond. An explicit format that cannot hold that many rows is switched: `xlsx` above `export.xlsx_max_rows` (or the 1 048 575 rows of one sheet) becomes what `auto` would pick, `csv` above `export.csv_max_rows` becomes `csv.gz`; the answer then names the asked-for format in `switched_from` (otherwise `null`). `json` and `csv.gz` are never switched.
+**Formats.** `format` is `csv` (the default, UTF-8 with a BOM, so spreadsheets open it correctly), `xlsx`, `csv.gz`, `json`, `pdf` or `auto`. `auto` picks by the row count (see *Export size tiers*): xlsx up to `export.xlsx_max_rows`, csv up to `export.csv_max_rows`, csv.gz beyond. An explicit format that cannot hold that many rows is switched: `xlsx` above `export.xlsx_max_rows` (or the 1 048 575 rows of one sheet) becomes what `auto` would pick, `csv` above `export.csv_max_rows` becomes `csv.gz`; the answer then names the asked-for format in `switched_from` (otherwise `null`). `json`, `csv.gz` and `pdf` are never switched. A `pdf` is for reading and printing: it takes a `title` and a `template` of the plugin, its headers are the fields' labels, and it cannot be imported back (see [Document generation](document_generation.md)).
 
 **Counting first.** The kernel counts the matching records before writing anything. More than `export.max_rows` is refused with "more than <n> records match; narrow the filter"; a background export that passes the limit while writing (records added meanwhile) fails with the same message. A `json` export of more than `export.csv_max_rows` records is refused with "json exports are limited to <n> rows; use csv or csv.gz" (json keeps exact values, so it is not switched to another format). While the file is written, an export whose file passes `export.max_mb` megabytes stops with "the export is larger than <n> MB; narrow the filter or choose fewer fields" (xlsx is not measured this way; its row cutoff bounds it).
 
@@ -132,7 +132,7 @@ rows as stored.
 
 Above `export.sync_max_rows` a person's export therefore answers `{ job, status: "queued", … }` with no `storage_key`, `rows` or `bytes`; a caller written for the earlier answer reads them from `export::status` once it is `done`. If the job cannot be queued, the job is marked `failed` with the reason and `export::run` returns the error.
 
-A run may write for the scheduler's `lease_secs` less 15 seconds (105 s with the default 120 s lease, at least 10 s; on the machine below that is about 150 000 rows, see *End to end*), so it ends before the scheduler's own time limit (`lease_secs` less 5) cuts it off. An export that is not written by then fails, without another attempt, with "too large to export within <n> s; narrow the filter", and the person and `on_done` are told as for any failure. At most 2 background exports run at once in one process, since each holds its file in memory; another export found waiting is queued again 30 s later, without using an attempt.
+A run may write for the scheduler's `lease_secs` less 15 seconds (105 s with the default 120 s lease, at least 10 s; for how many rows that is, see *End to end*), so it ends before the scheduler's own time limit (`lease_secs` less 5) cuts it off. An export that is not written by then fails, without another attempt, with "too large to export within <n> s; narrow the filter", and the person and `on_done` are told as for any failure. At most 2 background exports run at once in one process, since each holds its file in memory; another export found waiting is queued again 30 s later, without using an attempt.
 
 **Status.** `export::status { job }` answers `{ job, status, format, rows, bytes, storage_key, download, error }`. `status` is `queued`, `running`, `done` or `failed`; `download` is set once it is `done`. Only the plugin and the person that started the export can read it: anyone else's job, an unknown one and an expired one all get the same "no such export" error.
 
@@ -189,7 +189,21 @@ Attaching the constant-memory sheet to the workbook (`add_worksheet_with_constan
 
 ### End to end
 
-`export::run` (csv, 12 columns: 5 text, 3 integers, 3 floats, 2 dates as text) through the real `db_find` paging, against SurrealDB 3.1.3 in memory on the same machine. The test binary was a debug build (a release build of the database client could not be linked in the machine's memory); during the run the database server took about 65 % of a core and the export about 26 %, so most of the time is the database's.
+**These times are from before 0.6.0 and are now too high for large exports.** Each page then asked for the records after
+the last id with a condition that was checked on every record of the table, so every page took longer than the one before.
+A page now starts reading at the last record (`after` in `db::find`). Measured 2026-12-28 on the database alone
+(SurrealDB 4.0.2 in memory, the same machine, 7 fields, pages of 1 000 with a text condition and the audit row):
+
+| page after row | before, 500 rows | now, 1 000 rows |
+|---:|---:|---:|
+| 0 | 35 ms | 48 ms |
+| 150 000 | 476 ms | |
+| 299 000 | 886 ms | |
+| 699 000 | | 44 ms (600 rows) |
+
+Reading all 700 000 rows took 30 s, the same 4.2 s for every 100 000. A whole `export::run` has not been measured again.
+
+The earlier measurement: `export::run` (csv, 12 columns: 5 text, 3 integers, 3 floats, 2 dates as text) through the real `db_find` paging, against SurrealDB 3.1.3 in memory on the same machine. The test binary was a debug build (a release build of the database client could not be linked in the machine's memory); during the run the database server took about 65 % of a core and the export about 26 %, so most of the time is the database's.
 
 | path | rows | seconds |
 |---|---:|---:|
@@ -200,7 +214,7 @@ Attaching the constant-memory sheet to the workbook (`add_worksheet_with_constan
 | job | 150 000 | 103.2 |
 | job | 300 000 | 451.8 |
 
-The time grows faster than the row count: each page asks for the records after the last id, ordered by id, and that query costs more the further into the table it starts. With the default 120 s lease (105 s for the export) a background export of about 150 000 rows is the largest that finishes on this machine; `export.max_rows` (10 000 000) is the refusal limit, not a size that can be written in one run.
+With the default 120 s lease a background export has 105 s. `export.max_rows` (10 000 000) is the refusal limit, not a size that can be written in one run. A PDF takes much longer to write than the other formats and reaches the limit first (see [Document generation](document_generation.md)).
 
 Storing the file takes the whole file at once, so every export is held in memory once when it is stored; that is why csv is capped by file size. xlsx exports need a writable temporary directory at runtime: rust_xlsxwriter's constant-memory mode spills rows to a temporary file.
 
@@ -214,7 +228,7 @@ Storing the file takes the whole file at once, so every export is held in memory
 | `import::undo { job }` | `import::run` | take back a finished real run |
 | `import::templates { model }` | `import::run` | field list and a CSV header line generated from the model |
 | `import::guess { model, headers }` | `import::run` | mapping proposal |
-| `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` | `export::run` | write the file now (`{ storage_key, rows, bytes, format, switched_from, job, download }`), queue it (`{ job, status: "queued", count, format, switched_from }`) or preview it |
+| `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, template?, title?, preview?, on_done?, ref? }` | `export::run` | write the file now (`{ storage_key, rows, bytes, format, switched_from, job, download }`), queue it (`{ job, status: "queued", count, format, switched_from }`) or preview it |
 | `export::status { job }` | `export::run` | `{ job, status, format, rows, bytes, storage_key, download, error }` |
 
 Lua calls them as `imports.start`, `imports.status`, ... and `exports.run`, `exports.status`, Rhai as `imports::start`, `imports::status`, ... and `exports::run`, `exports::status`; the Rust SDK has `import` and `export` modules (`export::run`, `export::status`). The import job is a scheduler job of kind `import` on the queue `import`; when it ends, the function named by `on_done` is called with `{ job, status, ref }`.

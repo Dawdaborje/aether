@@ -102,6 +102,7 @@
 					<option value="csv">CSV</option>
 					<option value="xlsx">Excel</option>
 					<option value="json">JSON</option>
+					<option value="pdf">PDF</option>
 				</NativeSelect>
 			</label>
 			{#if format === 'csv'}

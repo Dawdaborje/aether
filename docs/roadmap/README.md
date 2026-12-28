@@ -28,7 +28,6 @@ here unless its page says that part is built. What exists is described in [Archi
 | [Field encryption](field_encryption.md) | Per-field encryption with customer-held keys (proposal) |
 | [Sharing](sharing.md) | Share a record with a person or link, with expiry (proposal) |
 | [Verification](verification.md) | Static checks, previews on a copy, upgrade pre-flight (proposal) |
-| [Document generation](document_generation.md) | One facet that renders Typst and Word templates to PDF and DOCX; HTML and CSS later (proposal) |
 | [Print](print.md) | Print buttons, batches, archiving and organization templates (proposal) |
 | [Federation](federation.md) | Signed, consented exchange between organizations (proposal) |
 | [SurrealDB features](surrealdb_features.md) | SurrealDB 3.x and 4.0 features Aether uses, others worth adopting (proposal), and what SurrealDB Earth is |

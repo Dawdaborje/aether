@@ -312,7 +312,7 @@ async fn list(
     };
     let response = async {
         let limit = limit_of(&params)?;
-        let mut filter = match params.get("filter") {
+        let filter = match params.get("filter") {
             None => Map::new(),
             Some(text) => match serde_json::from_str::<Value>(text) {
                 Ok(Value::Object(map)) => map,
@@ -325,21 +325,11 @@ async fn list(
                 }
             },
         };
-        if let Some(after) = params.get("after") {
-            let page = json!({ "id": { "gt": after } });
-            filter = if filter.is_empty() {
-                page.as_object().cloned().unwrap_or_default()
-            } else {
-                let mut both = Map::new();
-                both.insert("and".into(), json!([Value::Object(filter), page]));
-                both
-            };
-        }
         let fields = fields_of(&params);
         let reply = kernel_command(
             &host,
             "db::find",
-            json!({ "model": model, "filter": filter, "limit": limit + 1, "order": "id" }),
+            json!({ "model": model, "filter": filter, "after": params.get("after"), "limit": limit + 1, "order": "id" }),
         )
         .await
         .map_err(host_failure)?;

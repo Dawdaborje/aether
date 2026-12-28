@@ -16,7 +16,7 @@
 //! | `import::undo { job }` | take back a finished real import |
 //! | `import::templates { model }` | a CSV header row for the model, and its fields |
 //! | `import::guess { model, headers }` | the mapping the kernel would guess |
-//! | `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, preview?, on_done?, ref? }` | write the records to an xlsx, csv, csv.gz or json file in the plugin's storage (in the background past `export.sync_max_rows`), or preview them |
+//! | `export::run { model, filter?, fields?, format?, include_id?, notation?, locale?, template?, title?, preview?, on_done?, ref? }` | write the records to an xlsx, csv, csv.gz, json or pdf file in the plugin's storage (in the background past `export.sync_max_rows`), or preview them |
 //! | `export::status { job }` | an export: state, rows, the file and its download link |
 
 use std::collections::HashMap;
@@ -37,7 +37,7 @@ use crate::import::job;
 use crate::import::mapping::{Mapping, Notation, guess, importable};
 
 const MAX_RESULT_ROWS: u32 = 500;
-const EXPORT_PAGE: u32 = 500;
+const EXPORT_PAGE: u32 = super::db::MAX_ROWS_PER_FIND;
 const PREVIEW_ROWS: u32 = 50;
 
 fn fail(message: impl Into<String>) -> HostError {
@@ -346,6 +346,12 @@ struct ExportRequest {
     notation: Option<Notation>,
     #[serde(default)]
     locale: Option<String>,
+    /// Pdf only: a `.typ` file of the plugin's `documents/` folder that says where each field goes (a plain
+    /// table without it), and the title it gets (the model's name without it).
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 /// What an export writes: the records of `model` matching `filter`, these columns, in this format.
@@ -356,6 +362,59 @@ pub struct ExportPlan {
     pub choice: Choice,
     /// `None` writes values as they are stored. Csv and csv.gz only.
     pub notation: Option<Notation>,
+    /// The plugin's template and the title of a pdf.
+    pub template: Option<String>,
+    pub title: Option<String>,
+}
+
+/// The file being written: rows one by one, or the pages of a pdf a part at a time.
+enum Writer {
+    Rows(Box<RowWriter>),
+    Pages(Box<aether_document::Parts>),
+}
+
+impl Writer {
+    async fn write(&mut self, rows: Vec<JsonValue>) -> Result<(), HostError> {
+        match self {
+            Writer::Rows(writer) => writer.write(&rows).map_err(|e| fail(e.to_string())),
+            Writer::Pages(parts) => parts.write(rows).await.map_err(super::document::host_error),
+        }
+    }
+
+    fn rows(&self) -> u64 {
+        match self {
+            Writer::Rows(writer) => writer.rows(),
+            Writer::Pages(parts) => parts.rows(),
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        match self {
+            Writer::Rows(writer) => writer.bytes(),
+            Writer::Pages(parts) => parts.bytes(),
+        }
+    }
+
+    async fn finish(self) -> Result<Vec<u8>, HostError> {
+        match self {
+            Writer::Rows(writer) => writer.finish().map_err(|e| fail(e.to_string())),
+            Writer::Pages(parts) => parts.finish().await.map_err(super::document::host_error),
+        }
+    }
+}
+
+/// The pages of a pdf export: the plan's template (or the built-in table) with its title and columns.
+async fn pages_of(reader: &PluginHostContext, plan: &ExportPlan) -> Result<aether_document::Parts, HostError> {
+    let mut job = match &plan.template {
+        Some(name) => super::document::template_job(reader, name).await?,
+        None => aether_document::Job { name: "table.typ".into(), source: aether_document::TABLE_TEMPLATE.into(), ..Default::default() },
+    };
+    let defs = model_def_fields(reader, &plan.model)?;
+    let label = |name: &String| defs.iter().find(|f| &f.name == name).and_then(|f| f.label.clone()).unwrap_or_else(|| name.clone());
+    let columns: Vec<JsonValue> = plan.columns.iter().map(|name| json!({ "field": name, "label": label(name) })).collect();
+    let title = plan.title.clone().unwrap_or_else(|| plan.model.replace('_', " "));
+    job.data = json!({ "title": title, "columns": columns });
+    aether_document::Parts::new(job, Default::default()).map_err(super::document::host_error)
 }
 
 /// A finished export file in the plugin's storage.
@@ -371,19 +430,6 @@ pub(crate) fn setting(values: &HashMap<String, JsonValue>, key: &str, default: u
         .get(key)
         .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
         .unwrap_or(default)
-}
-
-/// `filter`, narrowed to the records after `after` when paging by id.
-fn page_filter(filter: &Map<String, JsonValue>, after: Option<&str>) -> Map<String, JsonValue> {
-    let Some(last) = after else {
-        return filter.clone();
-    };
-    let page = json!({ "id": { "gt": last } });
-    if filter.is_empty() {
-        page.as_object().cloned().unwrap_or_default()
-    } else {
-        Map::from_iter([("and".to_string(), json!([JsonValue::Object(filter.clone()), page]))])
-    }
 }
 
 fn rows_of(mut reply: JsonValue) -> Vec<JsonValue> {
@@ -405,12 +451,15 @@ pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportP
     let notation = plan.notation.as_ref().filter(|_| matches!(format, DataFormat::Csv | DataFormat::CsvGz));
     let delimiter = if notation.is_some_and(|n| n.decimal_comma) { ';' } else { ',' };
     let defs = if notation.is_some() { model_def_fields(reader, &plan.model)? } else { Vec::new() };
-    let mut writer = RowWriter::delimited(format, plan.columns.clone(), delimiter).map_err(|e| fail(e.to_string()))?;
+    let mut writer = if format == DataFormat::Pdf {
+        Writer::Pages(Box::new(pages_of(reader, plan).await?))
+    } else {
+        Writer::Rows(Box::new(RowWriter::delimited(format, plan.columns.clone(), delimiter).map_err(|e| fail(e.to_string()))?))
+    };
     let max_mb = setting(&super::settings_read::effective_settings(reader, &["export.max_mb"]).await, "export.max_mb", DEFAULT_MAX_MB);
     let mut after: Option<String> = None;
     loop {
-        let filter = page_filter(&plan.filter, after.as_deref());
-        let mut page = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": filter, "limit": EXPORT_PAGE, "order": "id" })).await?);
+        let mut page = rows_of(super::db::db_find(reader, &json!({ "model": plan.model, "filter": plan.filter, "limit": EXPORT_PAGE, "order": "id", "after": after })).await?);
         // The last id is read before the values are rewritten below.
         let last = page.last().and_then(|r| r.get("id")).and_then(JsonValue::as_str).map(str::to_string);
         if let Some(notation) = notation {
@@ -422,21 +471,21 @@ pub(crate) async fn write_export_upto(reader: &PluginHostContext, plan: &ExportP
                 }
             }
         }
-        writer.write(&page).map_err(|e| fail(e.to_string()))?;
+        let done = page.len() < EXPORT_PAGE as usize;
+        writer.write(page).await?;
         if writer.rows() > max {
             return Err(fail(format!("more than {max} records match; narrow the filter")));
         }
         if writer.bytes() > max_mb.saturating_mul(1024 * 1024) {
             return Err(fail(format!("the export is larger than {max_mb} MB; narrow the filter or choose fewer fields")));
         }
-        let done = page.len() < EXPORT_PAGE as usize;
         after = last;
         if done || after.is_none() {
             break;
         }
     }
     let rows = writer.rows();
-    let bytes = writer.finish().map_err(|e| fail(e.to_string()))?;
+    let bytes = writer.finish().await?;
     let mut random = [0u8; 8];
     rand::RngExt::fill(&mut rand::rng(), &mut random);
     let name = format!("exports/{}-{}.{}", plan.model, random.iter().map(|b| format!("{b:02x}")).collect::<String>(), format.extension());
@@ -499,6 +548,13 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
             HostError::InvalidPayload(format!("there is no notation for the locale `{locale}`; give `notation` instead"))
         })?),
     };
+    if requested != Some(DataFormat::Pdf) && (req.template.is_some() || req.title.is_some()) {
+        return Err(HostError::InvalidPayload("`template` and `title` are for the pdf format".into()));
+    }
+    // A wrong name is refused now, not by the background job.
+    if let Some(name) = &req.template {
+        super::document::template_job(ctx, name).await?;
+    }
     let defs = model_def_fields(ctx, &req.model)?;
     let names: Vec<String> = match &req.fields {
         Some(list) => {
@@ -545,6 +601,8 @@ pub async fn export_run(ctx: &PluginHostContext, payload: &JsonValue) -> Result<
         model: req.model,
         filter: req.filter,
         notation,
+        template: req.template,
+        title: req.title,
     };
     if req.preview {
         return export_preview(&reader, &plan, &defs, count).await;

@@ -4,6 +4,7 @@ version = "0.6.0"
 edition = "2024"
 
 [dependencies]
+aether_document = { path = "../document" }
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 flate2 = "1"
 rust_xlsxwriter = { version = "0.79", features = ["constant_memory"] }
@@ -11,4 +12,5 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
+tokio = { version = "1.53.1", features = ["macros", "rt"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

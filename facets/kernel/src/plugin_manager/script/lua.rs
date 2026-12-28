@@ -328,6 +328,7 @@ const COMMANDS: &[Command] = &[
     command("db", "aggregate", "db::aggregate", &[Key("model"), Merge]),
     command("report", "query", "report::query", &[Merge]),
     command("report", "export", "report::export", &[Merge]),
+    command("document", "render", "document::render", &[Merge]),
     command("report", "save", "report::save", &[Merge]),
     command("report", "submit", "report::submit", &[Merge]),
     command("report", "subscribe", "report::subscribe", &[Merge]),

@@ -265,11 +265,16 @@ pub(super) fn declared_files(manifest: &PluginManifest) -> Vec<&str> {
         .collect()
 }
 
-/// Every regular file under the package's `assets/` directory, as paths relative
-/// to the package root. Missing `assets/` is fine — many plugins only use a
-/// Lucide `icon` name.
+/// Every regular file under the package's `assets/` and `documents/` folders, as paths relative
+/// to the package root. Missing ones are fine — many plugins only use a Lucide `icon` name.
 pub(super) async fn collect_asset_files(package_dir: &Path) -> Result<Vec<PathBuf>, CatalogError> {
-    let root = package_dir.join("assets");
+    let mut found = collect_folder(package_dir, "assets").await?;
+    found.extend(collect_folder(package_dir, crate::kernel::host::document::DOCUMENTS_DIR).await?);
+    Ok(found)
+}
+
+async fn collect_folder(package_dir: &Path, folder: &str) -> Result<Vec<PathBuf>, CatalogError> {
+    let root = package_dir.join(folder);
     let Ok(meta) = tokio::fs::metadata(&root).await else {
         return Ok(Vec::new());
     };

@@ -134,6 +134,7 @@ impl World {
             media: self.media.clone(),
             scheduler: None,
             files_root: None,
+            package: None,
             bridges: None,
             core: None,
             public_base: String::new(),
@@ -355,6 +356,36 @@ async fn exported_csv_has_every_row_once() -> TestResult {
 
 #[tokio::test]
 #[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn find_after_pages_by_id_without_reading_from_the_start() -> TestResult {
+    let Some(world) = World::new("after", 25).await? else {
+        return Ok(());
+    };
+    let mut reader = world.ctx();
+    reader.granted_capabilities.insert("db::query".into());
+    let find = async |payload: Value| kernel_command(&reader, "db::find", payload).await;
+    let filter = json!({ "title": { "like": "invoice" }, "amount": { "gt": 5 } });
+    let whole = find(json!({ "model": "invoice", "filter": filter, "order": "id" })).await?["data"].clone();
+    assert_eq!(whole.as_array().map(Vec::len), Some(20));
+
+    let mut paged: Vec<Value> = Vec::new();
+    loop {
+        let after = paged.last().map(|row| row["id"].clone());
+        let page = find(json!({ "model": "invoice", "filter": filter, "after": after, "order": "id", "limit": 7 })).await?["data"].clone();
+        let page = page.as_array().cloned().unwrap_or_default();
+        paged.extend(page.iter().cloned());
+        if page.len() < 7 {
+            break;
+        }
+    }
+    assert_eq!(Value::Array(paged), whole, "the pages are the whole list, in order, each record once");
+
+    let refused = find(json!({ "model": "invoice", "after": whole[0]["id"], "order": "amount" })).await.err().ok_or("another order was taken")?;
+    assert!(refused.to_string().contains("pages by record id"), "{refused}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
 async fn large_exports_run_in_the_background() -> TestResult {
     let Some(world) = World::new("background", 120).await? else {
         return Ok(());
@@ -376,6 +407,30 @@ async fn large_exports_run_in_the_background() -> TestResult {
     let file = world.file(&status).await?;
     assert_eq!(status["bytes"].as_u64(), Some(file.len() as u64));
     assert_eq!(String::from_utf8(file)?.lines().count(), 121);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn a_pdf_is_written_now_or_in_the_background() -> TestResult {
+    let Some(world) = World::new("pdf", 120).await? else {
+        return Ok(());
+    };
+    let now = world.export(json!({ "model": "invoice", "format": "pdf", "title": "Invoices" })).await?;
+    assert_eq!((&now["format"], &now["rows"]), (&json!("pdf"), &json!(120)), "{now}");
+    assert!(world.file(&now).await?.starts_with(b"%PDF"));
+
+    world.set("export.sync_max_rows", json!(10)).await?;
+    let answer = world.export(json!({ "model": "invoice", "format": "pdf" })).await?;
+    assert_eq!(answer["status"], "queued", "{answer}");
+    let ulid = answer["job"].as_str().ok_or("no job")?;
+    assert_eq!(world.run_queued().await?, ulid);
+    let status = world.status("users:u1", ulid).await?;
+    assert_eq!((&status["status"], &status["rows"]), (&json!("done"), &json!(120)), "{status}");
+    assert!(world.file(&status).await?.starts_with(b"%PDF"));
+
+    let refused = world.export(json!({ "model": "invoice", "format": "csv", "title": "Invoices" })).await.err().ok_or("a csv took a title")?;
+    assert!(refused.to_string().contains("for the pdf format"), "{refused}");
     Ok(())
 }
 

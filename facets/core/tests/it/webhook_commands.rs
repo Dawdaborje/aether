@@ -58,6 +58,7 @@ fn plugin(db: &Surreal<Client>, name: &str) -> Result<PluginHostContext, Box<dyn
         media: Arc::new(aether_storage::ObjectStoreBackend::new(object_store::memory::InMemory::new())),
         scheduler: None,
         files_root: None,
+        package: None,
         bridges: None,
         core: None,
         public_base: String::new(),

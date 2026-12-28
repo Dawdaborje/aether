@@ -565,6 +565,7 @@ async fn context_of(
                 files_root: crate::app_dir::AppDir::new(&state.config.app_dir)
                     .plugin_files_dir(&identity.org_db, plugin_name)
                     .ok(),
+                package: Some((crate::app_dir::AppDir::new(&state.config.app_dir), version.to_string())),
                 bridges: Some(std::sync::Arc::new(crate::bridges::AppBridges {
                     state: state.clone(),
                 })),

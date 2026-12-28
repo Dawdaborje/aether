@@ -22,6 +22,7 @@ What the kernel offers a plugin today, and so what an SDK wraps:
 |---|---|---|
 | Data | `db::get`, `db::find`, `db::create`, `db::update`, `db::upsert`, `db::delete`, `db::increment` | `db::query`, `db::mutate` |
 | Reports | `report::query`, `report::sources`, `report::export`, `report::save`, `delete`, `list`, `run`, `snapshot`, `snapshots`, `submit`, `subscribe`, `board` | `report::query`, `report::save`, `report::export` |
+| Documents (PDF) | `document::render` | `document::render` |
 | Data (atomic) | `db::transaction` | `db::transaction`, `db::mutate` |
 | Cache | `cache::get`, `cache::set`, `cache::invalidate`, `cache::clear` | same names |
 | Files | `storage::read`, `storage::write`, `storage::delete`, `storage::list` | same names |

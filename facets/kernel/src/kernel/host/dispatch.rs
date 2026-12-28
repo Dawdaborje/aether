@@ -59,6 +59,7 @@ pub async fn kernel_command(
         "report::snapshot" => super::report_saved::snapshot(ctx, &payload).await,
         "report::snapshots" => super::report_saved::snapshots(ctx, &payload).await,
         "report::export" => super::report::report_export(ctx, &payload).await,
+        "document::render" => super::document::render(ctx, &payload).await,
         "report::sources" => super::report::report_sources(ctx, &payload).await,
         "db::search" => db::db_search(ctx, &payload).await,
         "db::create" => {
@@ -647,6 +648,7 @@ mod tests {
             "db::search",
             "report::query",
             "report::export",
+            "document::render",
             "db::relate",
             "db::unrelate",
             "db::related",

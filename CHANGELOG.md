@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **Fast paging with `after`.** `db::find` takes `after`, a record id, and returns the records after it in id order. The last page of a long
+  list is as fast as the first.
+- **PDFs from templates.** `document::render` turns a [Typst](https://typst.app) template in a plugin's `documents/` folder and its data into a
+  PDF, with the plugin's own pictures and fonts. See [Document generation](docs/architecture/document_generation.md).
+- **Export to PDF.** `export::run`, the Export window of a list and `aether export` write PDF files. A plugin can give a template, such as a sheet
+  of tickets. Aether reads the rows itself, so the plugin's limits do not apply.
 - **A row of logos.** A page made of blocks can show the ways to pay with their logos: Wave, AfriMoney, QMoney, APS, MyNafa, Yonna, Visa and
   Mastercard come with the Modem Pay bridge. A form can offer them as a `choice`, and `create_payment` takes the chosen `network` and
   `account_number`, so the customer does not choose again at Modem Pay. See [Pages](docs/plugin/pages.md#blocks-the-page).
@@ -34,6 +40,10 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- **Large exports were cut off.** Each page of an export took longer than the one before, so a background export of more than about 150 000 rows
+  ran out of time. Pages now take the same time however far the export is. The record API and MyAether lists that page with `after` gain the same.
+- **PDF tables were cut.** Downloads through `report::export` stopped after 45 rows and printed `?` for letters outside English. They now have as many
+  pages as they need and print every letter.
 - **Links in emails.** Password reset, invite and approval emails led to a page that does not exist. They now open the right one, and
   so do the links in emails already sent.
 - **Modem Pay can be switched on.** It was missing from the list of bridges, so its secret key could not be entered on a new
