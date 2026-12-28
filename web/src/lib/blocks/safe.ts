@@ -33,10 +33,12 @@ export function themeStyle(theme: unknown): string {
 	const back = (t.background ?? {}) as Record<string, unknown>;
 	const accent = colorOf(t.accent);
 	const radius = Number(t.radius);
+	const accent2 = colorOf(t.accent2) ?? accent;
 	const vars: [string, string | undefined][] = [
 		['--b-accent', accent],
 		['--b-on-accent', accent && inkOn(accent)],
-		['--b-accent2', colorOf(t.accent2)],
+		['--b-accent2', accent2],
+		['--b-on-accent2', accent2 && inkOn(accent2)],
 		['--b-text', colorOf(t.text)],
 		['--b-card', colorOf(t.card)],
 		['--b-back', colorOf(back.color)],

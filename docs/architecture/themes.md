@@ -287,7 +287,7 @@ The names of the default set (`web/src/lib/icons/registry.ts`; a test keeps this
 `side-panel-open` `sliders` `sliders-horizontal` `smile` `sparkles` `star` `sun` `table` `tag`
 `target` `ticket` `timer` `trash` `trending-down` `truck` `undo` `upload` `user` `user-check`
 `user-plus` `user-x` `users` `users-round` `video` `video-off` `view` `view-off` `wallet`
-`warehouse` `warning` `warning-filled` `webhook` `workflow` `wrench` `x-circle` `zap` `zoom-in` `zoom-out`
+`warehouse` `warning` `warning-filled` `webhook` `wifi` `workflow` `wrench` `x-circle` `zap` `zoom-in` `zoom-out`
 <!-- icon-names:end -->
 
 Draw symbols in `currentColor` so they follow the text colour. A symbol with no `fill` is

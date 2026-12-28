@@ -20,6 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - **Data used, and of how much.** A figure in bytes on a page made of blocks now says its limit, such as `120 MB of 5 GB`, not only as a bar.
 - **A countdown in a table.** A column with `fieldType="countdown"` shows the time left until a date and time, every second.
 - **Values kept in the browser.** A page made of blocks can `remember` a short value, such as a voucher code, and a form starts with it. They are kept for 24 hours; an empty value makes the browser forget one, and a page can `send` a kept value to its `source` to check it first.
+- **Icons on block buttons.** A block's button, form and card take an `icon`; a button can look like a link, and a `band` takes `links`.
 - **Fix: a router known by name.** A page of blocks hid a button, and ignored a form's answer, that led to the site's own router by its name
   (`acme-wifi.example.com` for `acme.example.com`). Guests could not sign in from there.
 - **One or two cards on a page made of blocks.** A single card fills the width; two stand side by side, also when one has a `badge`. Their text is

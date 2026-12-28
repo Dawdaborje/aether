@@ -35,6 +35,17 @@ describe('<blocks>', () => {
 		expect(call).toHaveBeenCalledWith('src', { r: '1', page: 'login' }, { quiet: true });
 	});
 
+	it('draws icons in buttons, and links in a header', async () => {
+		const link = { kind: 'phone', value: '7700000' };
+		await show([
+			{ id: 'h', type: 'band', title: 'Cafe', links: [{ text: 'Call us', icon: 'phone', link }] },
+			{ id: 'b', type: 'button', text: 'Go', icon: 'arrow-right', link }
+		]);
+		await until(() => expect(body().querySelector('.band a')).not.toBeNull());
+		expect(body().querySelector('.band a')?.getAttribute('href')).toBe('tel:7700000');
+		expect(body().querySelectorAll('.band a svg, a.button svg').length).toBe(3);
+	});
+
 	it('sends a kept value, and forgets it before the form is drawn', async () => {
 		document.cookie = 'aether_kept_code=OLD-2345; Path=/';
 		call.mockResolvedValue({

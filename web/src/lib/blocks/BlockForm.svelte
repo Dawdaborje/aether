@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { BlockHost } from './BlockList.svelte';
 	import BlockLogo from './BlockLogo.svelte';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { remembered } from './safe';
 	import type { Block } from './tree';
 
@@ -11,6 +12,7 @@
 		name: string;
 		label: string;
 		type?: string;
+		placeholder?: string;
 		/** Filled in with what the page kept in this browser under this name. */
 		remember?: string;
 		/** For a `choice`: one of these, the first unless another is picked. */
@@ -57,13 +59,17 @@
 				spellcheck={field.type === 'code' ? false : undefined}
 				required={field.type === 'code'}
 				maxlength="200"
+				placeholder={field.placeholder}
 				aria-describedby={error ? `${uid}-error` : undefined}
 			/>
 		{/if}
 	{/each}
 	{#if error}<p id="{uid}-error" role="alert">{error}</p>{/if}
 	<button disabled={busy}
-		>{#if !busy}<BlockLogo name={block.logo} />{/if}{busy
+		>{#if !busy}<BlockLogo name={block.logo} /><AppIcon
+				name={String(block.icon ?? '')}
+				class="size-5"
+			/>{/if}{busy
 			? 'Loading…'
 			: String(block.button ?? 'OK')}</button
 	>
@@ -81,9 +87,9 @@
 	}
 	input {
 		min-height: 3.4rem;
-		padding: 0.85rem 0.95rem;
+		padding: 0.85rem 1.25rem;
 		border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
-		border-radius: var(--b-radius);
+		border-radius: calc(var(--b-radius) * 2.5);
 		background: transparent;
 		color: inherit;
 		/* Under 16px an iPhone zooms in on the box. */
@@ -142,7 +148,7 @@
 		min-height: 2.75rem;
 		margin-top: 0.25rem;
 		border: 0;
-		border-radius: var(--b-radius);
+		border-radius: calc(var(--b-radius) * 2.5);
 		background: var(--b-accent);
 		color: var(--b-on-accent);
 		font-weight: 600;

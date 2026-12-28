@@ -25,6 +25,7 @@
 	import Self from './BlockList.svelte';
 	import BlockForm from './BlockForm.svelte';
 	import BlockLogo from './BlockLogo.svelte';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { colorOf, formatValue, hrefOf, inkOn } from './safe';
 	import { leaving } from './leaving';
 	import { rowsOf } from './tree';
@@ -91,6 +92,15 @@
 			{#if url}<img src={url} alt={str(block.alt) || str(block.title)} class="brand" />{/if}
 			{#if str(block.title)}<strong>{str(block.title)}</strong>{/if}
 			{#if str(block.subtitle)}<span>{str(block.subtitle)}</span>{/if}
+			{#each list(block.links) as link, at (at)}
+				{@const href = hrefOf(link.link, host.values)}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
+				{#if href}<a {href}
+						><i><AppIcon name={str(link.icon)} class="size-5" /></i><b>{str(link.text)}</b>{#if href.startsWith('tel:')}<i
+								><AppIcon name="phone" class="size-5" /></i
+							>{/if}</a
+					>{/if}
+			{/each}
 		</div>
 	{:else if block.type === 'heading'}
 		<h2 class="{size(block)} {align(block)}" style:color={colorOf(block.color)}>
@@ -109,10 +119,14 @@
 				aria-busy={opening === block.id}
 				onclick={(event) => void follow(block, event)}
 				class:outline={block.style === 'outline'}
+				class:link={block.style === 'link'}
 				class:auto={block.width === 'auto'}
 				style:--b-accent={color}
 				style:--b-on-accent={color && inkOn(color)}
-				>{#if opening !== block.id}<BlockLogo name={block.logo} />{/if}{opening === block.id
+				>{#if opening !== block.id}<BlockLogo name={block.logo} /><AppIcon
+						name={str(block.icon)}
+						class="size-5"
+					/>{/if}{opening === block.id
 					? 'Loading…'
 					: str(block.text)}</a
 			>
@@ -150,10 +164,12 @@
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
 					<a {href}>
 						{#if str(item.badge)}<span class="badge">{str(item.badge)}</span>{/if}
-						<strong>{str(item.title)}</strong>
+						<strong><AppIcon name={str(item.mark)} class="size-5 shrink-0" />{str(item.title)}</strong>
 						<span class="price">{str(item.detail)}</span>
 						{#if item.note}<small>{str(item.note)}</small>{/if}
-						{#if str(item.action)}<span class="act">{str(item.action)}</span>{/if}
+						{#if str(item.action)}<span class="act"
+								><AppIcon name={str(item.icon)} class="shrink-0" />{str(item.action)}</span
+							>{/if}
 					</a>
 				</li>
 			{:else}
@@ -162,7 +178,7 @@
 		</ul>
 	{:else if block.type === 'logos'}
 		<div class="logos">
-			{#if str(block.text)}<span>{str(block.text)}</span>{/if}
+			{#if str(block.text)}<span class="lines">{str(block.text)}</span>{/if}
 			<ul>
 				{#each list(block.items) as item, at (at)}
 					<li><BlockLogo name={item.logo} />{str(item.label)}</li>
@@ -295,7 +311,7 @@
 		min-height: 2.75rem;
 		padding: 0.5rem 1rem;
 		border: 2px solid var(--b-accent);
-		border-radius: var(--b-radius);
+		border-radius: calc(var(--b-radius) * 2.5);
 		background: var(--b-accent);
 		color: var(--b-on-accent);
 		font-weight: 600;
@@ -310,6 +326,13 @@
 		}
 		&.auto {
 			width: fit-content;
+		}
+		&.link {
+			align-self: center;
+			border: 0;
+			background: transparent;
+			color: inherit;
+			text-decoration: underline;
 		}
 	}
 	.band {
@@ -340,9 +363,39 @@
 		font-size: 0.95rem;
 		opacity: 0.92;
 	}
+	.band a {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		/* Wider than the words above it: a number with its country code stays on one line on a phone. */
+		max-width: calc(100% + 1.5rem);
+		margin: 0.6rem -0.75rem 0;
+		padding: 0.2rem;
+		border-radius: 2rem;
+		background: #fff;
+		color: var(--b-accent2, var(--b-accent));
+		font-size: 0.8rem;
+		line-height: 1.2;
+		text-decoration: none;
+		i {
+			display: grid;
+			flex: none;
+			place-items: center;
+			width: 2.1rem;
+			height: 2.1rem;
+			border-radius: 50%;
+			background: var(--b-accent);
+			color: var(--b-on-accent);
+		}
+		b + i {
+			background: var(--b-accent2, var(--b-accent));
+			color: var(--b-on-accent2, var(--b-on-accent));
+		}
+	}
 	.band .brand {
-		width: 7rem;
-		height: 7rem;
+		width: 10rem;
+		height: 10rem;
 		margin-bottom: 0.25rem;
 		padding: 0.25rem;
 		border-radius: 1rem;
@@ -404,35 +457,52 @@
 			flex-direction: column;
 			gap: 0.25rem;
 			height: 100%;
-			padding: 0.9rem;
-			border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+			padding: 0.9rem 0.6rem;
+			border: 1.5px solid var(--b-accent);
 			border-radius: var(--b-radius);
+			background: linear-gradient(
+				transparent 45%,
+				color-mix(in srgb, var(--b-accent) 16%, transparent)
+			);
 			color: inherit;
 			text-decoration: none;
 		}
+		/* Every other one in the second colour. */
+		li:nth-child(even) {
+			--b-accent: var(--b-accent2);
+			--b-on-accent: var(--b-on-accent2);
+		}
 		strong {
+			display: flex;
+			align-items: center;
+			gap: 0.4rem;
 			font-size: 1.05rem;
 			line-height: 1.3;
 			overflow-wrap: anywhere;
 		}
 		.price {
-			font-size: 1.35rem;
-			font-weight: 700;
+			color: var(--b-accent);
+			font-size: 1.9rem;
+			font-weight: 800;
 			line-height: 1.2;
 			margin-bottom: 0.4rem;
 		}
 		.marked {
 			grid-column: 1 / -1;
 			a {
-				border: 2px solid var(--b-accent);
-				background: color-mix(in srgb, var(--b-accent) 7%, transparent);
+				border-width: 3px;
 			}
 		}
 		.act {
 			/* Down to the bottom, so the buttons of a row stand level. */
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			/* Narrow, so icon and words stay on one line on a phone. */
+			gap: 0.35rem;
 			margin-top: auto;
-			padding: 0.55rem 0.75rem;
-			border-radius: calc(var(--b-radius) / 1.5);
+			padding: 0.55rem 0.35rem;
+			border-radius: calc(var(--b-radius) * 2.5);
 			background: var(--b-accent);
 			color: var(--b-on-accent);
 			font-weight: 600;
@@ -456,6 +526,9 @@
 			.badge {
 				align-self: center;
 			}
+			strong {
+				justify-content: center;
+			}
 		}
 		/* Side by side, also when one is marked. Its badge lies on the edge, so the texts stand level. */
 		&.two {
@@ -478,16 +551,38 @@
 			display: flex;
 			flex-wrap: wrap;
 			justify-content: center;
-			gap: 0.4rem 0.9rem;
+			gap: 0.5rem;
 			margin: 0;
 			padding: 0;
 			list-style: none;
 		}
 		li {
 			display: flex;
+			flex-direction: column;
 			align-items: center;
-			gap: 0.35rem;
+			justify-content: space-between;
+			gap: 0.25rem;
+			min-width: 4.4rem;
+			padding: 0.5rem 0.4rem 0.35rem;
+			border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+			border-radius: var(--b-radius);
+			font-size: 0.75rem;
 			font-weight: 600;
+		}
+		.lines {
+			display: flex;
+			align-items: center;
+			gap: 0.75rem;
+			width: 100%;
+			color: var(--b-accent2, var(--b-accent));
+			font-size: 0.95rem;
+			font-weight: 700;
+			&::before,
+			&::after {
+				content: '';
+				flex: 1;
+				border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+			}
 		}
 	}
 	.code {
