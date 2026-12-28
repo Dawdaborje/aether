@@ -63,7 +63,7 @@
 	});
 </script>
 
-<div class="my-2 overflow-hidden rounded-md" style="height:{height}px" data-part="viewer">
+<div class="my-2 shrink-0 overflow-hidden rounded-md" style="height:{height}px" data-part="viewer">
 	{#if loading && !file}
 		<p class="p-4 text-sm text-muted-foreground">Opening…</p>
 	{:else if error && !file}
