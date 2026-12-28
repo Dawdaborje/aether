@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A button block can ask for a second tap**: `again` holds the words it then shows, for a link that cannot be undone.
 - **Fast paging with `after`.** `db::find` takes `after`, a record id, and returns the records after it in id order. The last page of a long
   list is as fast as the first.
 - **`<viewer>` shows a file a function just made**, such as the PDF of `document::render`, with its Print and Download buttons, without storing it.

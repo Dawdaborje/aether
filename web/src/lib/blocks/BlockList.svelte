@@ -58,8 +58,14 @@
 
 	/** The button whose address is being opened: a second tap must not ask for it again. */
 	let opening = $state<string | null>(null);
+	/** The button that asked for a second tap (`again`). No dialog: a phone's Wi-Fi sign-in window may not show one. */
+	let asked = $state<string | null>(null);
 	async function follow(block: Block, event: MouseEvent) {
 		if (opening) return event.preventDefault();
+		if (str(block.again) && asked !== block.id) {
+			asked = block.id;
+			return event.preventDefault();
+		}
 		if ((block.link as { kind?: unknown } | undefined)?.kind !== 'local') return;
 		opening = block.id;
 		await leaving();
@@ -98,9 +104,8 @@
 				{@const href = hrefOf(link.link, host.values)}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
 				{#if href}<a {href}
-						><i><AppIcon name={str(link.icon)} class="size-5" /></i><b>{str(link.text)}</b>{#if href.startsWith('tel:')}<i
-								><AppIcon name="phone" class="size-5" /></i
-							>{/if}</a
+						><i><AppIcon name={str(link.icon)} class="size-5" /></i><b>{str(link.text)}</b
+						>{#if href.startsWith('tel:')}<i><AppIcon name="phone" class="size-5" /></i>{/if}</a
 					>{/if}
 			{/each}
 		</div>
@@ -130,7 +135,9 @@
 						class="size-5"
 					/>{/if}{opening === block.id
 					? 'Loading…'
-					: str(block.text)}</a
+					: asked === block.id
+						? str(block.again)
+						: str(block.text)}</a
 			>
 		{/if}
 	{:else if block.type === 'table'}
@@ -166,7 +173,9 @@
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
 					<a {href}>
 						{#if str(item.badge)}<span class="badge">{str(item.badge)}</span>{/if}
-						<strong><AppIcon name={str(item.mark)} class="size-5 shrink-0" />{str(item.title)}</strong>
+						<strong
+							><AppIcon name={str(item.mark)} class="size-5 shrink-0" />{str(item.title)}</strong
+						>
 						<span class="price">{str(item.detail)}</span>
 						{#if item.note}<small>{str(item.note)}</small>{/if}
 						{#if str(item.action)}<span class="act"

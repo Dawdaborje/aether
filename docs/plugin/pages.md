@@ -724,7 +724,7 @@ Each block has a `type` and an `id` that is unique on the page. An unknown type 
 | `heading`, `text` | `text`, `size` (`s`, `m`, `l`), `align` (`left`, `center`, `right`), `color` |
 | `image` | `image` (a picture's id), `alt`, `size`, `align` |
 | `band` | A page's coloured header: `title`, `subtitle`, `image`, `alt`, `links`: `[{ text, icon, link }]`, small links under them such as a phone number |
-| `button` | `text`, `link`, `style` (`filled`, `outline`, `link`), `width` (`full`, `auto`), `color`, `logo` (a bridge's), `icon` (an Aether icon's name). Not drawn when the link is not safe. |
+| `button` | `text`, `link`, `style` (`filled`, `outline`, `link`), `width` (`full`, `auto`), `color`, `logo` (a bridge's), `icon` (an Aether icon's name), `again` (words that ask for a second tap before the link opens). Not drawn when the link is not safe. |
 | `columns` | `left`, `right`: lists of blocks |
 | `table` | `cells`: rows of words, all of the same length; `header`: the first row is a heading |
 | `space`, `line` | `size` for a space |
