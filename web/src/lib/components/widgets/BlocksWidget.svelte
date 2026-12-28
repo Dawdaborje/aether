@@ -4,7 +4,7 @@
 	import BlockPage from '$lib/blocks/BlockPage.svelte';
 	import type { BlockHost } from '$lib/blocks/BlockList.svelte';
 	import { pictureStore } from '$lib/blocks/pictures.svelte';
-	import { fragmentValues, isLocalAddress } from '$lib/blocks/safe';
+	import { fragmentValues, isLocalAddress, remember } from '$lib/blocks/safe';
 	import type { Block } from '$lib/blocks/tree';
 	import { navHref } from '$lib/components/layout/nav';
 	import type { PageNode } from '$lib/dsl/types';
@@ -13,7 +13,7 @@
 	/**
 	 * `<blocks source="guest_page" name="login" picture="guest_picture" fragment="time,code"/>`: a whole page drawn from
 	 * blocks a plugin answers, for pages people design themselves. `source` gets the page's values and `page` (the
-	 * `name`) and answers `{ theme, blocks, values, refresh_secs }`. `fragment` names values read after the `#` of the
+	 * `name`) and answers `{ theme, blocks, values, remember, refresh_secs }`. `fragment` names values read after the `#` of the
 	 * address, which never reach the server, but for those `send` names too: `source` gets them in the request's body, so a
 	 * page can ask for live figures. Blocks are data: words are drawn as words, never as HTML.
 	 */
@@ -32,6 +32,8 @@
 		theme?: Record<string, unknown>;
 		blocks?: Block[];
 		values?: Record<string, string>;
+		/** Kept in this browser's cookies, for a form field with that `remember`. */
+		remember?: Record<string, string>;
 		refresh_secs?: number;
 	}
 	let answer = $state.raw<Answer | null>(null);
@@ -56,8 +58,10 @@
 			{ quiet: true }
 		);
 		// Visitors get plain words here, not the app's error dialog. A failed refresh leaves what is on screen and asks again.
-		if (result.ok) answer = (result.data ?? {}) as Answer;
-		else if (answer) answer = { ...answer };
+		if (result.ok) {
+			answer = (result.data ?? {}) as Answer;
+			remember(answer.remember);
+		} else if (answer) answer = { ...answer };
 		else failed = result.error ?? 'This page did not load.';
 	}
 	$effect(() => {

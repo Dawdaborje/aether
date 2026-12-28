@@ -53,7 +53,7 @@ pub(super) async fn tell(state: &AppState, org_db: &str, people: &[String], titl
     let Ok(core) = state.core().await else {
         return;
     };
-    let link = format!("{}/approvals", crate::member_mail::public_base_for(state, org_db).await.trim_end_matches('/'));
+    let link = format!("{}/web/approvals", crate::member_mail::public_base_for(state, org_db).await.trim_end_matches('/'));
     let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
     for actor in &actors {
         let Some(address) = crate::member_mail::email_for_user(&core, actor).await else {

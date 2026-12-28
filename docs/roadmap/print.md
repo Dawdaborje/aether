@@ -1,6 +1,6 @@
 ---
 title: "Print templates and PDF"
-description: "The only PDF the kernel writes is a one-page table (facets/report/src/export.rs, hand-written Helvetica), and facets/document is an empty stub."
+description: "Print buttons, batches, archiving of what was sent and organization templates, on top of the PDF rendering that is built."
 section: roadmap
 status: proposal
 order: 350
@@ -8,11 +8,10 @@ order: 350
 # Print templates and PDF (proposal)
 
 **Status: proposal, nothing built.** Choices are marked *Decide* in the last section. Rendering itself (template
-engines, the render process, limits) is designed in [Document generation](document_generation.md); this page covers
+engines, the render process, limits) is designed in [Document generation](../architecture/document_generation.md); this page covers
 what sits on top of it.
 
-The only PDF the kernel writes is a one-page table (`facets/report/src/export.rs`, hand-written Helvetica), and
-`facets/document` is an empty stub. Invoices, delivery notes, payslips, contracts and letters are printed in every
+PDFs are made from a plugin's `.typ` templates today. Invoices, delivery notes, payslips, contracts and letters are printed in every
 business. This page designs templates as data, a renderer that runs outside the server process, and archiving that keeps
 what was actually sent.
 
@@ -51,7 +50,7 @@ what was actually sent.
 
 ## The renderer
 
-Rendering is done by `facets/document` ([Document generation](document_generation.md)): Typst and Word templates
+Rendering is done by `facets/document` ([Document generation](../architecture/document_generation.md)): Typst and Word templates
 first, HTML and CSS later, in a child process of the `aether` binary with time, memory and output limits. The XML
 element set above may compile to a Typst template there, or be replaced by plain `.typ` and `.docx` templates; that
 is open (*Decide* 1).
@@ -100,7 +99,7 @@ mail-merge into user-uploaded `.docx` (a possible bridge).
 
 | # | Question | Proposal |
 |---|---|---|
-| 1 | Free HTML templates or a fixed element set? | **Fixed element set**: predictable, checkable. |
-| 2 | Where does rendering run? | **A child process of the `aether` binary**, see [Document generation](document_generation.md). |
+| 1 | Free templates or a fixed element set? | **Decided 2026-12-28: plain `.typ` files.** The XML element set above is not going to be built. |
+| 2 | Where does rendering run? | **A child process of the `aether` binary**, see [Document generation](../architecture/document_generation.md). |
 | 3 | Does an emailed document get re-rendered? | **No**, the archived file is sent. |
 | 4 | Whose rights apply to the data? | **The person printing**. |

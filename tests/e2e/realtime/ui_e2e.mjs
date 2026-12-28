@@ -200,7 +200,8 @@ try {
 	const after = await chan.locator('a[data-rail-item]').count();
 	check('a group folds', after < before, [before, after]);
 	await B.reload();
-	await B.waitForSelector('[data-pane=rail] a[data-rail-item]', { timeout: 15000 });
+	// The rail pane holds two lists, each loaded on its own: wait for the one that is counted.
+	await chan.locator('a[data-rail-item]').first().waitFor({ timeout: 15000 });
 	check('the fold is remembered after a reload', (await chan.locator('a[data-rail-item]').count()) === after);
 
 	// --- the rail can be folded, and a narrow screen shows one pane

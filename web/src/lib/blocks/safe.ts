@@ -52,13 +52,20 @@ export function themeStyle(theme: unknown): string {
 /** A picture as an address: PNG, JPEG, WebP or SVG in base64. An SVG is safe here: a `data:` URL in an `<img>` or a CSS background never runs its scripts. */
 export function pictureUrl(answer: unknown): string | null {
 	const { type, data } = (answer ?? {}) as { type?: unknown; data?: unknown };
-	if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(String(type))) return null;
+	if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(String(type)))
+		return null;
 	if (typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
 	return `data:${String(type)};base64,${data}`;
 }
 
-/** An address on the visitor's own network: a private IPv4 address, or a name that only such a network knows. */
-export function isLocalAddress(value: unknown): value is string {
+/**
+ * An address on the visitor's own network: a private IPv4 address, a name that only such a network knows, or the name of
+ * this site's own router: `http://acme-wifi.example.com` when this page is on `acme.example.com`.
+ */
+export function isLocalAddress(
+	value: unknown,
+	here = globalThis.location?.hostname ?? ''
+): value is string {
 	if (typeof value !== 'string' || !/^https?:\/\/[^\s\\]+$/.test(value)) return false;
 	let url: URL;
 	try {
@@ -72,6 +79,9 @@ export function isLocalAddress(value: unknown): value is string {
 		const [a, b] = [Number(ip[1]), Number(ip[2])];
 		return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 	}
+	const [name, ...domain] = here.split('.');
+	if (domain.length > 1 && url.protocol === 'http:' && !url.port)
+		if (url.hostname === `${name}-wifi.${domain.join('.')}`) return true;
 	return /^[a-z0-9-]+(\.(lan|local|home))?$/i.test(url.hostname);
 }
 
@@ -107,9 +117,35 @@ export function fragmentValues(hash: string, names: string[]): Record<string, st
 	);
 }
 
-/** A value as people read it. Empty when there is nothing sensible to show. */
-export function formatValue(value: string | undefined, format: unknown): string {
+const REMEMBERED = 'aether_kept_';
+
+/** Keeps short values in this browser's cookies for 30 days, for a form field with the same `remember`. */
+export function remember(values: unknown): void {
+	for (const [name, value] of Object.entries((values ?? {}) as Record<string, unknown>)) {
+		if (!/^[a-z_]{1,20}$/.test(name) || typeof value !== 'string' || value.length > 200) continue;
+		const secure = location.protocol === 'https:' ? '; Secure' : '';
+		document.cookie = `${REMEMBERED}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=2592000; SameSite=Lax${secure}`;
+	}
+}
+
+export function remembered(name: unknown): string | undefined {
+	if (typeof name !== 'string') return undefined;
+	const start = `${REMEMBERED}${name}=`;
+	const found = document.cookie.split('; ').find((part) => part.startsWith(start));
+	try {
+		return found && decodeURIComponent(found.slice(start.length));
+	} catch {
+		return undefined;
+	}
+}
+
+/** A value as people read it. Empty when there is nothing sensible to show. Bytes say their limit too: `120 MB of 5 GB`. */
+export function formatValue(value: string | undefined, format: unknown, of?: string): string {
 	if (!value) return '';
+	if (format === 'bytes' && Number(of) > 0) {
+		const used = formatValue(value, format);
+		return used && `${used} of ${formatValue(of, format)}`;
+	}
 	if (format !== 'duration' && format !== 'bytes') return value;
 	const n = Number(value);
 	if (!Number.isFinite(n) || n < 0) return '';

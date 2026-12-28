@@ -484,6 +484,10 @@ pub struct FindRequest {
     pub offset: Option<u32>,
     #[serde(default)]
     pub order: Option<String>,
+    /// Only the records after this record id, in id order: the next page of a long list. As fast for the
+    /// last page as for the first, unlike `offset` or a filter on `id`, which read every record before it.
+    #[serde(default)]
+    pub after: Option<String>,
     /// Child fields whose rows to include.
     #[serde(default)]
     pub expand: Vec<String>,
@@ -1686,10 +1690,22 @@ pub(super) async fn find_records(
     let req: FindRequest = parse_req(payload)?;
     let grant = require_model(ctx, &req.model, false)?;
 
-    let Some((condition, binds, hidden, searches)) =
+    if req.after.is_some() && req.order.as_deref().is_some_and(|order| order != "id") {
+        return Err(HostError::InvalidPayload("`after` pages by record id; leave `order` out or give `id`".into()));
+    }
+    let Some((condition, mut binds, hidden, searches)) =
         guarded_search(ctx, grant, &req.model, &req.filter).await?
     else {
         return Ok(serde_json::json!({ "ok": true, "data": [] }));
+    };
+    // The database starts reading a range at its first record. Compared in the condition instead, the id is
+    // checked on every record of the table.
+    let from = match &req.after {
+        Some(after) => {
+            binds.push(("__after".into(), JsonValue::String(strip_table_prefix(after, &grant.table).to_string())));
+            "type::record($__table, $__after>..)"
+        }
+        None => "type::table($__table)",
     };
     // A model with a field of that name is sorted by the field.
     let ranked = req.order.as_deref() == Some(RELEVANCE)
@@ -1699,8 +1715,8 @@ pub(super) async fn find_records(
     }
     let score: Vec<String> = (1..=searches).map(|n| format!("search::score({n})")).collect();
     let mut body = match ranked && searches > 0 {
-        true => format!("LET $rows = SELECT *, {} AS _score FROM type::table($__table)", score.join(" + ")),
-        false => String::from("LET $rows = SELECT * FROM type::table($__table)"),
+        true => format!("LET $rows = SELECT *, {} AS _score FROM {from}", score.join(" + ")),
+        false => format!("LET $rows = SELECT * FROM {from}"),
     };
     if !condition.is_empty() {
         body.push_str(" WHERE ");
@@ -1709,7 +1725,8 @@ pub(super) async fn find_records(
     if ranked {
         // By id between equals, so pages do not overlap.
         body.push_str(if searches > 0 { " ORDER BY _score DESC, id" } else { " ORDER BY id" });
-    } else if let Some(order) = &req.order {
+    } else if let Some(order) = req.order.as_ref().filter(|_| req.after.is_none()) {
+        // A range is read in id order already; asked to sort it, the database reads all of it first.
         // A leading `-` sorts the other way (`-rate_date`: newest first).
         let (name, direction) = match order.strip_prefix('-') {
             Some(name) => (name, " DESC"),

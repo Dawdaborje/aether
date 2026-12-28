@@ -45,6 +45,8 @@ a --sync-models "$here/chatplug" >/dev/null
 a --load-plugins "$here/chatplug" >/dev/null
 a --install-plugin chatplug --org rt_org >/dev/null
 a --create-user --username bob --email bob@test.local --password Test-pass-123 --org-db-name rt_org >/dev/null
+a --grant-role org_admin --username owner --org rt_org >/dev/null
+a --grant-role chatplug.chatter --username owner --org rt_org >/dev/null
 a --grant-role chatplug.chatter --username bob --org rt_org >/dev/null
 a --seed >/dev/null
 echo "Ready. Start the server with ./serve.sh, then run the *_e2e.py scripts."

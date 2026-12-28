@@ -181,6 +181,20 @@ describe('<blocks>', () => {
 		]);
 	});
 
+	it('puts a logo a bridge brings on a button, and nothing for any other name', async () => {
+		const form = (id: string, logo: string) => {
+			return { id, type: 'form', function: 'pay', button: `Pay ${id}`, fields: [], logo };
+		};
+		await show([
+			form('a', 'modem_pay'),
+			form('b', '../secret'),
+			form('c', 'https://evil.example/x')
+		]);
+		await until(() => expect(body().textContent).toContain('Pay c'));
+		const logos = [...body().querySelectorAll('form button img')].map((i) => i.getAttribute('src'));
+		expect(logos).toEqual(['/web/bridges/modem_pay.svg']);
+	});
+
 	it('says in plain words when the page does not load', async () => {
 		call.mockResolvedValue({ ok: false, error: 'We are closed' });
 		await render(BlocksWidget, { node: { type: 'blocks', source: 'src', name: 'login' } });

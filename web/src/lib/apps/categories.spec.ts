@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { OTHER_CATEGORY, categoryLabel } from './categories';
+import { OTHER_CATEGORY, categoriesOf, categoryLabel, labelCounts } from './categories';
+
+describe('labelCounts', () => {
+	it('counts an app under each of its categories and puts Other last', () => {
+		const apps = [
+			{ categories: ['Sales', 'Finance'] },
+			{ categories: ['Sales'] },
+			{ categories: [] },
+			{}
+		];
+		expect(labelCounts(apps, categoriesOf)).toEqual([
+			{ label: 'Finance', count: 1 },
+			{ label: 'Sales', count: 2 },
+			{ label: OTHER_CATEGORY, count: 2 }
+		]);
+	});
+});
 
 describe('categoryLabel', () => {
 	it('returns Other for empty workspace', () => {

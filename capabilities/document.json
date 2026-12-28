@@ -1,0 +1,12 @@
+{
+  "code": "document",
+  "name": "Documents",
+  "description": "Turn a template of the plugin and data it already has into a PDF.",
+  "capabilities": [
+    {
+      "code": "render",
+      "name": "Render",
+      "description": "Render a Typst template (`.typ`) from the plugin's documents/ folder to a PDF (document::render). Does not read the database. Files from media also need media::read."
+    }
+  ]
+}

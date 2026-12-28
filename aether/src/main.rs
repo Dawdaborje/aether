@@ -6,6 +6,10 @@ use aether::cli::run;
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 fn main() -> ExitCode {
+    // A PDF is rendered in a child process of this same program.
+    if aether_document::worker::run_if_asked() {
+        return ExitCode::SUCCESS;
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(WORKER_STACK_BYTES)

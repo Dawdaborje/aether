@@ -24,6 +24,7 @@
 <script lang="ts">
 	import Self from './BlockList.svelte';
 	import BlockForm from './BlockForm.svelte';
+	import BlockLogo from './BlockLogo.svelte';
 	import { colorOf, formatValue, hrefOf, inkOn } from './safe';
 	import { leaving } from './leaving';
 	import { rowsOf } from './tree';
@@ -42,7 +43,11 @@
 	const align = (block: Block) =>
 		['left', 'center', 'right'].includes(str(block.align)) ? str(block.align) : 'left';
 	const shown = (block: Block) =>
-		formatValue(str(block.from) ? host.values[str(block.from)] : str(block.value), block.format);
+		formatValue(
+			str(block.from) ? host.values[str(block.from)] : str(block.value),
+			block.format,
+			host.values[str(block.of)]
+		);
 	const share = (block: Block) => {
 		const [part, whole] = [host.values[str(block.from)], host.values[str(block.of)]].map(Number);
 		return block.bar === true && whole > 0 && part >= 0
@@ -107,7 +112,9 @@
 				class:auto={block.width === 'auto'}
 				style:--b-accent={color}
 				style:--b-on-accent={color && inkOn(color)}
-				>{opening === block.id ? 'Loading…' : str(block.text)}</a
+				>{#if opening !== block.id}<BlockLogo name={block.logo} />{/if}{opening === block.id
+					? 'Loading…'
+					: str(block.text)}</a
 			>
 		{/if}
 	{:else if block.type === 'table'}
@@ -130,21 +137,38 @@
 	{:else if block.type === 'form'}
 		<BlockForm {block} {host} />
 	{:else if block.type === 'cards'}
-		<ul class="cards" class:rows={block.layout === 'list'}>
-			{#each list(block.items) as item, at (at)}
+		{@const items = list(block.items)}
+		<ul
+			class="cards"
+			class:rows={block.layout === 'list'}
+			class:one={items.length === 1}
+			class:two={items.length === 2 && block.layout !== 'list'}
+		>
+			{#each items as item, at (at)}
 				{@const href = hrefOf(item.link, host.values)}
-				<li>
+				<li class:marked={Boolean(str(item.badge))}>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
 					<a {href}>
+						{#if str(item.badge)}<span class="badge">{str(item.badge)}</span>{/if}
 						<strong>{str(item.title)}</strong>
 						<span class="price">{str(item.detail)}</span>
 						{#if item.note}<small>{str(item.note)}</small>{/if}
+						{#if str(item.action)}<span class="act">{str(item.action)}</span>{/if}
 					</a>
 				</li>
 			{:else}
 				<li class="none">{str(block.empty)}</li>
 			{/each}
 		</ul>
+	{:else if block.type === 'logos'}
+		<div class="logos">
+			{#if str(block.text)}<span>{str(block.text)}</span>{/if}
+			<ul>
+				{#each list(block.items) as item, at (at)}
+					<li><BlockLogo name={item.logo} />{str(item.label)}</li>
+				{/each}
+			</ul>
+		</div>
 	{:else if block.type === 'code'}
 		<p class="code">{str(block.text)}</p>
 	{:else if block.type === 'figure'}
@@ -267,6 +291,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		gap: 0.6rem;
 		min-height: 2.75rem;
 		padding: 0.5rem 1rem;
 		border: 2px solid var(--b-accent);
@@ -385,12 +410,84 @@
 			color: inherit;
 			text-decoration: none;
 		}
+		strong {
+			font-size: 1.05rem;
+			line-height: 1.3;
+			overflow-wrap: anywhere;
+		}
 		.price {
-			font-size: 1.15rem;
+			font-size: 1.35rem;
 			font-weight: 700;
+			line-height: 1.2;
+			margin-bottom: 0.4rem;
+		}
+		.marked {
+			grid-column: 1 / -1;
+			a {
+				border: 2px solid var(--b-accent);
+				background: color-mix(in srgb, var(--b-accent) 7%, transparent);
+			}
+		}
+		.act {
+			/* Down to the bottom, so the buttons of a row stand level. */
+			margin-top: auto;
+			padding: 0.55rem 0.75rem;
+			border-radius: calc(var(--b-radius) / 1.5);
+			background: var(--b-accent);
+			color: var(--b-on-accent);
+			font-weight: 600;
+			text-align: center;
+		}
+		.badge {
+			align-self: flex-start;
+			padding: 0.1rem 0.6rem;
+			border-radius: 1rem;
+			background: var(--b-accent);
+			color: var(--b-on-accent);
+			font-size: 0.8rem;
+			font-weight: 600;
 		}
 		small {
 			opacity: 0.75;
+		}
+		&.one,
+		&.two {
+			text-align: center;
+			.badge {
+				align-self: center;
+			}
+		}
+		/* Side by side, also when one is marked. Its badge lies on the edge, so the texts stand level. */
+		&.two {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			.marked {
+				grid-column: auto;
+			}
+			.badge {
+				margin-top: -1.8rem;
+			}
+		}
+	}
+	.logos {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.85rem;
+		ul {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: center;
+			gap: 0.4rem 0.9rem;
+			margin: 0;
+			padding: 0;
+			list-style: none;
+		}
+		li {
+			display: flex;
+			align-items: center;
+			gap: 0.35rem;
+			font-weight: 600;
 		}
 	}
 	.code {
@@ -398,9 +495,10 @@
 		border: 2px dashed var(--b-accent);
 		border-radius: var(--b-radius);
 		font-family: 'IBM Plex Mono', monospace;
-		font-size: 1.75rem;
+		font-size: 2.25rem;
+		line-height: 1.2;
 		font-weight: 700;
-		letter-spacing: 0.08em;
+		letter-spacing: 0.04em;
 		text-align: center;
 		user-select: all;
 	}

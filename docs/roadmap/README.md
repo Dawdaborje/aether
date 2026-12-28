@@ -28,10 +28,9 @@ here unless its page says that part is built. What exists is described in [Archi
 | [Field encryption](field_encryption.md) | Per-field encryption with customer-held keys (proposal) |
 | [Sharing](sharing.md) | Share a record with a person or link, with expiry (proposal) |
 | [Verification](verification.md) | Static checks, previews on a copy, upgrade pre-flight (proposal) |
-| [Document generation](document_generation.md) | One facet that renders Typst and Word templates to PDF and DOCX; HTML and CSS later (proposal) |
 | [Print](print.md) | Print buttons, batches, archiving and organization templates (proposal) |
 | [Federation](federation.md) | Signed, consented exchange between organizations (proposal) |
-| [SurrealDB features](surrealdb_features.md) | SurrealDB 3.x and 4.0 features worth adopting, and what SurrealDB Earth is (proposal) |
+| [SurrealDB features](surrealdb_features.md) | SurrealDB 3.x and 4.0 features Aether uses, others worth adopting (proposal), and what SurrealDB Earth is |
 | [Full-text search](fulltext_search.md) | Ranked word search on model fields: index and `search` filter (built); relevance order, list search, highlights (design, 0.6.0) |
 | [Vector search](vector_search.md) | An HNSW index per embedding model for `ai::search` (design, 0.6.0) |
 | [Count index](count_index.md) | Instant counts for unconditioned `count()` queries (design, 0.6.0) |

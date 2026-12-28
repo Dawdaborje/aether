@@ -40,6 +40,7 @@ use aether_core::access::{
 use aether_core::app_dir::AppDir;
 use aether_core::pages_api::{locale_chain, translator};
 use aether_core::plugin_manager::installed;
+use aether_core::plugin_manager::models::plugin_db_def::PluginDbCategory;
 use aether_core::plugin_manager::revisions;
 use aether_core::roles;
 use aether_core::state::AppState;
@@ -138,6 +139,8 @@ struct PluginAppRow {
     workspace: Option<String>,
     icon_path: Option<String>,
     revision: Option<String>,
+    #[serde(default)]
+    categories: Option<Vec<PluginDbCategory>>,
     app: AppRow,
 }
 
@@ -206,8 +209,10 @@ struct AppMenuItem {
 #[derive(Debug, Serialize, PartialEq, Eq)]
 struct AppTile {
     plugin: String,
-    /// The plugin's workspace, which groups apps into categories.
+    /// The plugin's workspace, which groups apps into folders.
     category: Option<String>,
+    /// What the app is for, as shown (`category_labels`); empty when nobody said.
+    categories: Vec<String>,
     label: String,
     icon: Option<String>,
     /// `/api/ui/plugins/{name}/logo` when the revision ships a logo file.
@@ -273,6 +278,8 @@ struct WorkspaceRow {
     logo_file: Option<String>,
     #[serde(default)]
     launcher: Option<String>,
+    #[serde(default)]
+    categories: Option<Vec<String>>,
 }
 
 /// Pre-role catalog for the Apps launcher (Mantle Tier B).
@@ -296,7 +303,7 @@ async fn launcher_catalog(
     let core = state.core().await?;
     let mut apps_resp = core
         .query(
-            "SELECT name, version, workspace, icon_path, revision, app \
+            "SELECT name, version, workspace, icon_path, revision, categories, app \
              FROM plugins WHERE app != NONE AND is_active = true;",
         )
         .await?
@@ -341,7 +348,7 @@ async fn launcher_catalog(
     }
     let mut ws_resp = core
         .query(
-            "SELECT name, label, group_label, group_icon, description, logo_file, launcher FROM plugin_workspaces;",
+            "SELECT name, label, group_label, group_icon, description, logo_file, launcher, categories FROM plugin_workspaces;",
         )
         .await?
         .check()?;
@@ -914,8 +921,14 @@ async fn list_apps(
                 function: format!("{}.{}", row.name, tile.function),
                 ..tile
             });
+        let of_workspace = catalog
+            .workspaces
+            .iter()
+            .find(|workspace| Some(&workspace.name) == row.workspace.as_ref())
+            .and_then(|workspace| workspace.categories.as_deref());
         member_tiles.push(AppTile {
             plugin: row.name,
+            categories: category_labels(row.categories.as_deref(), of_workspace),
             category: row.workspace,
             label: row.app.label,
             icon: row.app.icon,
@@ -1098,6 +1111,33 @@ async fn list_apps(
     Json(json!({ "apps": tiles, "categories": categories, "nav_links": nav_links, "setup": setup, "palette": palette })).into_response()
 }
 
+/// The categories a plugin is listed under, as shown: its own, else its workspace's. Empty when neither names one.
+pub(crate) fn category_labels(
+    own: Option<&[PluginDbCategory]>,
+    workspace: Option<&[String]>,
+) -> Vec<String> {
+    let mut labels: Vec<String> = own
+        .unwrap_or_default()
+        .iter()
+        .map(|category| match category.label.trim() {
+            "" => humanize_workspace(category.name.trim()),
+            label => label.to_string(),
+        })
+        .collect();
+    labels.retain(|label| !label.is_empty());
+    if labels.is_empty() {
+        labels = workspace
+            .unwrap_or_default()
+            .iter()
+            .map(|name| humanize_workspace(name.trim()))
+            .filter(|label| !label.is_empty())
+            .collect();
+    }
+    labels.sort();
+    labels.dedup();
+    labels
+}
+
 /// `erp_sales` → `ERP Sales` (fallback when the workspace is not in the catalog yet).
 fn humanize_workspace(name: &str) -> String {
     const ACRONYMS: &[&str] = &["api", "crm", "erp", "hr", "hrms", "pos", "ui", "uom"];
@@ -1125,6 +1165,23 @@ fn humanize_workspace(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_keeps_its_own_categories_and_else_takes_its_workspaces() {
+        let category = |name: &str, label: &str| PluginDbCategory {
+            name: name.into(),
+            label: label.into(),
+        };
+        let own = [
+            category("hr", ""),
+            category("finance", "Money"),
+            category("hr", ""),
+        ];
+        let workspace = ["sales".to_string(), " ".to_string()];
+        assert_eq!(category_labels(Some(&own), Some(&workspace)), ["HR", "Money"]);
+        assert_eq!(category_labels(Some(&[]), Some(&workspace)), ["Sales"]);
+        assert_eq!(category_labels(None, None), Vec::<String>::new());
+    }
 
     #[test]
     fn humanizes_workspace_ids_for_folder_labels() {
@@ -1187,6 +1244,7 @@ mod tests {
         AppTile {
             plugin: plugin.into(),
             category: Some("hrms".into()),
+            categories: Vec::new(),
             label: label.into(),
             icon: None,
             logo_url: None,

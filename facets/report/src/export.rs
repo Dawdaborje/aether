@@ -31,7 +31,7 @@ pub struct ExportFile {
     pub bytes: Vec<u8>,
 }
 
-pub fn export_table(table: &ExportTable) -> Result<ExportFile, ReportError> {
+pub async fn export_table(table: &ExportTable) -> Result<ExportFile, ReportError> {
     if table.columns.is_empty() {
         return Err(ReportError::Invalid("export needs at least one column".into()));
     }
@@ -51,7 +51,7 @@ pub fn export_table(table: &ExportTable) -> Result<ExportFile, ReportError> {
         ExportFormat::Pdf => Ok(ExportFile {
             filename: format!("{stem}.pdf"),
             content_type: "application/pdf".into(),
-            bytes: pdf(table),
+            bytes: pdf(table).await?,
         }),
     }
 }
@@ -153,77 +153,19 @@ fn xlsx(table: &ExportTable) -> Result<Vec<u8>, ReportError> {
         .map_err(|e| ReportError::Invalid(e.to_string()))
 }
 
-/// A single-page PDF table using the built-in Helvetica font.
-fn pdf(table: &ExportTable) -> Vec<u8> {
-    let mut lines = vec![table.title.clone(), String::new()];
-    lines.push(
-        table
-            .columns
-            .iter()
-            .map(|c| c.label.clone())
-            .collect::<Vec<_>>()
-            .join("  |  "),
-    );
-    for row in &table.rows {
-        lines.push(
-            table
-                .columns
-                .iter()
-                .map(|c| row.get(&c.field).map(cell).unwrap_or_default())
-                .collect::<Vec<_>>()
-                .join("  |  "),
-        );
-    }
-    // Keep the page short: one line is about 14pt, letter height is 792.
-    lines.truncate(48);
-    let mut content = String::new();
-    content.push_str("BT /F1 11 Tf 48 740 Td 14 TL\n");
-    for line in &lines {
-        content.push('(');
-        content.push_str(&pdf_text(line));
-        content.push_str(") Tj T*\n");
-    }
-    content.push_str("ET\n");
-
-    let objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
-        format!("<< /Length {} >>\nstream\n{}endstream", content.len(), content),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
-    ];
-    let mut out = String::from("%PDF-1.4\n");
-    let mut offsets = Vec::new();
-    for (index, object) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        out.push_str(&format!("{} 0 obj\n{}\nendobj\n", index + 1, object));
-    }
-    let xref = out.len();
-    out.push_str(&format!("xref\n0 {}\n", objects.len() + 1));
-    out.push_str("0000000000 65535 f \n");
-    for offset in offsets {
-        out.push_str(&format!("{offset:010} 00000 n \n"));
-    }
-    out.push_str(&format!(
-        "trailer << /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF",
-        objects.len() + 1
-    ));
-    out.into_bytes()
-}
-
-fn pdf_text(text: &str) -> String {
-    let mut out = String::new();
-    for ch in text.chars().take(120) {
-        match ch {
-            '\\' | '(' | ')' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            c if c.is_ascii() && !c.is_control() => out.push(c),
-            _ => out.push('?'),
-        }
-    }
-    out
+/// The table as pages, through the built-in template of the document facet.
+async fn pdf(table: &ExportTable) -> Result<Vec<u8>, ReportError> {
+    let columns: Vec<Value> = table.columns.iter().map(|c| serde_json::json!({ "field": c.field, "label": c.label })).collect();
+    let job = aether_document::Job {
+        name: "table.typ".into(),
+        source: aether_document::TABLE_TEMPLATE.into(),
+        data: serde_json::json!({ "title": table.title, "columns": columns }),
+        ..Default::default()
+    };
+    let failed = |e: aether_document::DocumentError| ReportError::Invalid(e.to_string());
+    let mut parts = aether_document::Parts::new(job, Default::default()).map_err(failed)?;
+    parts.write(table.rows.iter().cloned().map(Value::Object).collect()).await.map_err(failed)?;
+    parts.finish().await.map_err(failed)
 }
 
 #[cfg(test)]
@@ -241,12 +183,12 @@ mod tests {
         .unwrap()
     }
 
-    #[test]
-    fn xlsx_and_pdf_are_files() {
-        let xlsx = export_table(&sample("xlsx")).unwrap();
+    #[tokio::test]
+    async fn xlsx_and_pdf_are_files() {
+        let xlsx = export_table(&sample("xlsx")).await.unwrap();
         assert!(xlsx.filename.ends_with(".xlsx"));
         assert!(xlsx.bytes.starts_with(b"PK"));
-        let pdf = export_table(&sample("pdf")).unwrap();
+        let pdf = export_table(&sample("pdf")).await.unwrap();
         assert!(pdf.bytes.starts_with(b"%PDF"));
     }
 }

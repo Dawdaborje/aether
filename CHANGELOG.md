@@ -5,6 +5,50 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ## [Unreleased]
 
+### Added
+
+- **Fast paging with `after`.** `db::find` takes `after`, a record id, and returns the records after it in id order. The last page of a long
+  list is as fast as the first.
+- **PDFs from templates.** `document::render` turns a [Typst](https://typst.app) template in a plugin's `documents/` folder and its data into a
+  PDF, with the plugin's own pictures and fonts. See [Document generation](docs/architecture/document_generation.md).
+- **Export to PDF.** `export::run`, the Export window of a list and `aether export` write PDF files. A plugin can give a template, such as a sheet
+  of tickets. Aether reads the rows itself, so the plugin's limits do not apply.
+- **A row of logos.** A page made of blocks can show the ways to pay with their logos: Wave, AfriMoney, QMoney, APS, MyNafa, Yonna, Visa and
+  Mastercard come with the Modem Pay bridge. A form can offer them as a `choice`, and `create_payment` takes the chosen `network` and
+  `account_number`, so the customer does not choose again at Modem Pay. See [Pages](docs/plugin/pages.md#blocks-the-page).
+- **Data used, and of how much.** A figure in bytes on a page made of blocks now says its limit, such as `120 MB of 5 GB`, not only as a bar.
+- **A countdown in a table.** A column with `fieldType="countdown"` shows the time left until a date and time, every second.
+- **Values kept in the browser.** A page made of blocks can `remember` a short value, such as a voucher code, and a form starts with it.
+- **Fix: a router known by name.** A page of blocks hid a button, and ignored a form's answer, that led to the site's own router by its name
+  (`acme-wifi.example.com` for `acme.example.com`). Guests could not sign in from there.
+- **One or two cards on a page made of blocks.** A single card fills the width; two stand side by side, also when one has a `badge`. Their text is
+  centred.
+- **A mark and a button on a card.** A card on a page made of blocks can have a `badge`, such as Recommended: it is as wide as the page and stands
+  out. Its `action`, such as Buy now, is drawn as a button. See
+  [Pages](docs/plugin/pages.md#blocks-the-page).
+- **Install under another name.** `just install ae` installs the program as `ae` and leaves an installed `aether` alone, so two editions can
+  sit side by side.
+- **Bridge logos on buttons.** A page made of blocks can put a logo that a bridge brings on a button, such as Wave's on "Pay with Wave". See
+  [Pages](docs/plugin/pages.md#blocks-the-page).
+- **Workspaces and Apps tabs in Manage apps.** One lists the plugins by workspace, the other by category.
+
+### Changed
+
+- **Categories come from the manifests.** They were the workspace's name. A plugin is now listed under the `categories` of its
+  `plugin.toml`, else those of its `workspace.toml`, else Other. Load the plugins again once after updating. See
+  [Plugins](docs/plugin/README.md#categories).
+
+### Fixed
+
+- **Large exports were cut off.** Each page of an export took longer than the one before, so a background export of more than about 150 000 rows
+  ran out of time. Pages now take the same time however far the export is. The record API and MyAether lists that page with `after` gain the same.
+- **PDF tables were cut.** Downloads through `report::export` stopped after 45 rows and printed `?` for letters outside English. They now have as many
+  pages as they need and print every letter.
+- **Links in emails.** Password reset, invite and approval emails led to a page that does not exist. They now open the right one, and
+  so do the links in emails already sent.
+- **Modem Pay can be switched on.** It was missing from the list of bridges, so its secret key could not be entered on a new
+  installation. On a server that is already set up, run `aether --seed` once after updating.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

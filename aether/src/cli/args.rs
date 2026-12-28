@@ -313,7 +313,7 @@ pub struct Args {
     pub out: Option<PathBuf>,
 
     #[arg(long, value_name = "FORMAT", requires = "export")]
-    /// With --export: `csv` (default), `csv.gz`, `xlsx`, `json` or `auto`
+    /// With --export: `csv` (default), `csv.gz`, `xlsx`, `json`, `pdf` or `auto`
     pub format: Option<String>,
 
     #[arg(long, value_name = "A,B", requires = "export")]

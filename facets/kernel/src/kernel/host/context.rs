@@ -269,6 +269,8 @@ pub struct HostServices {
     pub scheduler: Option<std::sync::Arc<dyn SchedulerHandle>>,
     /// The plugin's folder on disk for this organization, for `fs::*`.
     pub files_root: Option<std::path::PathBuf>,
+    /// Where the plugin's installed files are and its installed version, for the templates in `documents/`.
+    pub package: Option<(crate::app_dir::AppDir, String)>,
     /// The bridges plugins call with `bridge::call`.
     pub bridges: Option<std::sync::Arc<dyn BridgeHandle>>,
     /// Core database session for host tables that live outside the org (e.g. magic links).

@@ -358,7 +358,7 @@ pub async fn report_export(
     let table =
         parse_export(payload).map_err(|error| HostError::InvalidPayload(error.to_string()))?;
     let file =
-        export_table(&table).map_err(|error| HostError::InvalidPayload(error.to_string()))?;
+        export_table(&table).await.map_err(|error| HostError::InvalidPayload(error.to_string()))?;
     let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &file.bytes);
     Ok(serde_json::json!({
         "ok": true,

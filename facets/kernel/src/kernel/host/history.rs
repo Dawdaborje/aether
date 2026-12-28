@@ -580,16 +580,16 @@ const DEFAULT_FIND_RECORDS: u64 = 1000;
 /// It rebuilds every record that existed then and filters the old states, so it is bounded: it
 /// refuses a model with more than `history.max_as_of_rows` records alive at that time, or whose
 /// history up to then is longer than a fixed cap, and says to use a saved report snapshot instead.
-/// It takes `filter` and `limit`; `order`, `offset` and `expand` are not available. The rows come
+/// It takes `filter` and `limit`; `order`, `offset`, `after` and `expand` are not available. The rows come
 /// back by record key.
 pub(super) async fn find_as_of(
     ctx: &PluginHostContext,
     req: &FindRequest,
     as_of: &JsonValue,
 ) -> Result<JsonValue, HostError> {
-    if !req.expand.is_empty() || req.order.is_some() || req.offset.is_some() {
+    if !req.expand.is_empty() || req.order.is_some() || req.offset.is_some() || req.after.is_some() {
         return Err(HostError::InvalidPayload(
-            "`as_of` takes `filter` and `limit`; `order`, `offset` and `expand` are not available with it"
+            "`as_of` takes `filter` and `limit`; `order`, `offset`, `after` and `expand` are not available with it"
                 .into(),
         ));
     }

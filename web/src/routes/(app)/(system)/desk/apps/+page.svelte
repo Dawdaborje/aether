@@ -18,7 +18,8 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { OTHER_CATEGORY, categoryLabel } from '$lib/apps/categories';
+	import * as Tabs from '$lib/components/ui/tabs';
+	import { categoriesOf, categoryLabel, labelCounts } from '$lib/apps/categories';
 	import {
 		fetchCatalog,
 		reloadCatalog,
@@ -55,7 +56,11 @@
 		onSuccess: () => client.invalidateQueries({ queryKey: ['catalog'] })
 	}));
 	/** Why the catalog could not be loaded; null when it did. */
-	/** Category keys currently checked. Empty = show every plugin (the default). */
+	const VIEWS = ['workspaces', 'apps'] as const;
+	type View = (typeof VIEWS)[number];
+	/** What the side list filters by: the plugins' workspaces, or their categories. */
+	let view = $state<View>(choiceParam(page.url.searchParams, 'view', VIEWS, 'workspaces'));
+	/** Workspaces or categories currently checked. Empty = show every plugin (the default). */
 	let selectedCategories = $state<string[]>(
 		(page.url.searchParams.get('category') ?? '').split(',').filter(Boolean)
 	);
@@ -65,6 +70,7 @@
 	let status = $state<Status>(choiceParam(page.url.searchParams, 'status', STATUSES, 'all'));
 	syncFilters(() => ({
 		q: query,
+		view: view === 'workspaces' ? '' : view,
 		category: selectedCategories.join(','),
 		status: status === 'all' ? '' : status
 	}));
@@ -158,20 +164,14 @@
 	const plugins = $derived(catalog ?? []);
 	const groups = $derived(groupCatalogByName(plugins));
 
-	const categories = $derived.by(() => {
-		const counts = new Map<string, number>();
-		for (const group of groups) {
-			const key = categoryLabel(group.latest.category, group.latest.category_label);
-			counts.set(key, (counts.get(key) ?? 0) + 1);
-		}
-		return [...counts.entries()]
-			.sort(([a], [b]) => {
-				if (a === OTHER_CATEGORY) return 1;
-				if (b === OTHER_CATEGORY) return -1;
-				return a.localeCompare(b);
-			})
-			.map(([label, count]) => ({ label, count }));
-	});
+	/** Where the open tab lists a plugin: its workspace, or each of its categories. */
+	const labelsOf = (group: CatalogPluginGroup): string[] =>
+		view === 'workspaces'
+			? [categoryLabel(group.latest.category, group.latest.category_label)]
+			: categoriesOf(group.latest);
+
+	const categories = $derived(labelCounts(groups, labelsOf));
+	const listName = $derived(view === 'workspaces' ? 'Workspaces' : 'Categories');
 
 	/** Installed (any version) in an organization. */
 	const isInstalled = (group: CatalogPluginGroup) =>
@@ -182,20 +182,21 @@
 	const visible = $derived.by(() => {
 		const chosen = selectedCategories.length === 0 ? null : new Set(selectedCategories);
 		return groups.filter((group) => {
-			if (chosen && !chosen.has(categoryLabel(group.latest.category, group.latest.category_label)))
-				return false;
+			if (chosen && !labelsOf(group).some((label) => chosen.has(label))) return false;
 			if (status !== 'all' && isInstalled(group) !== (status === 'installed')) return false;
 			return group.versions.some((plugin) => matchPlugin(plugin, query));
 		});
 	});
 
-	/** The visible plugins under their category, in rail order. */
+	/** The visible plugins under their workspace or categories, in rail order. */
 	const sections = $derived.by(() => {
 		const order = new Map(categories.map((c, i) => [c.label, i]));
 		const map = new Map<string, CatalogPluginGroup[]>();
 		for (const group of visible) {
-			const label = categoryLabel(group.latest.category, group.latest.category_label);
-			map.set(label, [...(map.get(label) ?? []), group]);
+			for (const label of labelsOf(group)) {
+				if (selectedCategories.length > 0 && !selectedCategories.includes(label)) continue;
+				map.set(label, [...(map.get(label) ?? []), group]);
+			}
 		}
 		return [...map.entries()]
 			.sort(([a], [b]) => (order.get(a) ?? 0) - (order.get(b) ?? 0))
@@ -227,20 +228,25 @@
 		installing = true;
 	}
 
-	/** Install every plugin in the given workspaces (or the sidebar filter selection). */
-	function startInstallWorkspaces(labels?: string[]) {
-		const workspaces = labels ?? selectedCategories;
-		if (workspaces.length === 0) {
-			startInstall();
-			return;
-		}
-		installSeed = [];
-		installWorkspaces = [...workspaces];
+	/** Install every plugin in the given workspaces or categories (or the sidebar filter selection). */
+	function startInstallListed(labels = selectedCategories) {
+		const byWorkspace = view === 'workspaces';
+		installWorkspaces = byWorkspace ? [...labels] : [];
+		installSeed = byWorkspace
+			? []
+			: groups
+					.filter((group) => labelsOf(group).some((label) => labels.includes(label)))
+					.map((group) => `${group.name}@${group.latest.version}`);
 		installing = true;
+	}
+
+	function showView(next: string) {
+		view = next as View;
+		selectedCategories = [];
 	}
 </script>
 
-<div class="flex min-h-0 w-full flex-1 flex-col">
+<Tabs.Root value={view} onValueChange={showView} class="flex min-h-0 w-full flex-1 flex-col gap-0">
 	<header
 		class="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 border-b border-border px-4 pt-6 md:px-8"
 	>
@@ -330,13 +336,18 @@
 		</div>
 	</header>
 
-	<div class="flex min-h-0 flex-1">
+	<Tabs.List variant="line" class="shrink-0 md:px-4">
+		<Tabs.Trigger value="workspaces" class="flex-none">Workspaces</Tabs.Trigger>
+		<Tabs.Trigger value="apps" class="flex-none">Apps</Tabs.Trigger>
+	</Tabs.List>
+
+	<Tabs.Content value={view} class="flex min-h-0 flex-1">
 		<aside
 			class="hidden w-64 shrink-0 flex-col border-r border-border md:flex"
-			aria-label="Categories"
+			aria-label={listName}
 		>
 			<div class="flex items-center justify-between gap-2 px-4 pt-6 pb-2">
-				<h2 class="text-sm font-semibold">Categories</h2>
+				<h2 class="text-sm font-semibold">{listName}</h2>
 				{#if selectedCategories.length > 0}
 					<button
 						type="button"
@@ -374,14 +385,14 @@
 							type="button"
 							class="mr-2 shrink-0 px-1.5 py-0.5 text-xs text-primary opacity-0 group-hover:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring"
 							title={`Install all ${category.label} plugins`}
-							onclick={() => startInstallWorkspaces([category.label])}
+							onclick={() => startInstallListed([category.label])}
 						>
 							Install
 						</button>
 					</li>
 				{/each}
 				{#if categories.length === 0 && catalog !== null}
-					<li class="px-4 py-2 text-xs text-muted-foreground">No categories yet.</li>
+					<li class="px-4 py-2 text-xs text-muted-foreground">No {listName.toLowerCase()} yet.</li>
 				{/if}
 			</ul>
 		</aside>
@@ -435,10 +446,10 @@
 					</button>
 				{/each}
 				{#if selectedCategories.length > 0}
-					<Button size="sm" variant="ghost" onclick={() => startInstallWorkspaces()}>
+					<Button size="sm" variant="ghost" onclick={() => startInstallListed()}>
 						Install {selectedCategories.length === 1
 							? `all ${selectedCategories[0]}`
-							: `${selectedCategories.length} workspaces`}
+							: `${selectedCategories.length} ${listName.toLowerCase()}`}
 					</Button>
 				{/if}
 				{#if catalog !== null && !loadError && groups.length > 0}
@@ -499,7 +510,7 @@
 										variant="ghost"
 										size="sm"
 										class="h-8 text-primary"
-										onclick={() => startInstallWorkspaces([section.label])}
+										onclick={() => startInstallListed([section.label])}
 									>
 										Install all
 										<AppIcon name="arrow-right" data-icon="inline-end" />
@@ -585,8 +596,8 @@
 				</div>
 			{/if}
 		</div>
-	</div>
-</div>
+	</Tabs.Content>
+</Tabs.Root>
 
 <PluginDetailModal
 	bind:open={detailOpen}

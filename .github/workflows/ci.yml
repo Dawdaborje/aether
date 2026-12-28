@@ -143,6 +143,11 @@ jobs:
         if: failure()
         run: tail -200 tests/e2e/api_tokens/serve.log || true
 
+      # Each suite makes its own organization and the same usernames, so it needs an empty database.
+      - name: Empty SurrealDB (it runs in memory)
+        run: |
+          docker restart surreal
+          curl -fs --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18000/health
       - name: Realtime (WebSocket and the chat page in a browser)
         working-directory: tests/e2e/realtime
         env:
@@ -162,6 +167,11 @@ jobs:
         if: failure()
         run: tail -200 tests/e2e/realtime/serve.log || true
 
+      # Each suite makes its own organization and the same usernames, so it needs an empty database.
+      - name: Empty SurrealDB (it runs in memory)
+        run: |
+          docker restart surreal
+          curl -fs --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18000/health
       - name: MCP live tools
         working-directory: tests/e2e/mcp_live
         env:

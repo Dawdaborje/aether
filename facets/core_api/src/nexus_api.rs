@@ -824,11 +824,7 @@ async fn page_data(
     };
     // The page may be older than the plugin's offer: the model must still be listed for `list`.
     let response = if let Some(host) = offered_host(&prepared, &model, "list") {
-        let filter = match &query.after {
-            Some(after) => json!({ "id": { "gt": after } }),
-            None => json!({}),
-        };
-        match kernel_command(&host, "db::find", json!({ "model": model, "filter": filter, "limit": limit + 1, "order": "id" })).await {
+        match kernel_command(&host, "db::find", json!({ "model": model, "after": query.after, "limit": limit + 1, "order": "id" })).await {
             Ok(reply) => {
                 let mut rows: Vec<Value> = reply.get("data").and_then(Value::as_array).cloned().unwrap_or_default();
                 let more = rows.len() > limit as usize;

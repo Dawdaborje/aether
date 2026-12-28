@@ -2,7 +2,7 @@
 	import { resolve } from '$app/paths';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Button } from '$lib/components/ui/button';
-	import { categoryLabel } from '$lib/apps/categories';
+	import { categoriesOf, categoryLabel } from '$lib/apps/categories';
 	import {
 		describeFailureEvent,
 		fetchPluginDetails,
@@ -253,6 +253,8 @@
 							<dd>{createdLabel}</dd>
 						{/if}
 						<dt class="text-muted-foreground">Category</dt>
+						<dd>{categoriesOf(plugin).join(', ')}</dd>
+						<dt class="text-muted-foreground">Workspace</dt>
 						<dd>{categoryLabel(plugin.category, plugin.category_label)}</dd>
 						{#if plugin.kind}
 							<dt class="text-muted-foreground">Kind</dt>

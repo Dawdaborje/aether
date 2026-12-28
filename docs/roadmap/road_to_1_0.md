@@ -65,7 +65,7 @@ After that, 0.6.0 takes no new features. Anything new goes to a later release.
 
 | Work | Why now |
 |---|---|
-| [Document generation](document_generation.md) steps 1 to 4 (Typst, Word templates, email attachments), then [Print](print.md) steps 1 to 3 | No business can run without a proper invoice, payslip or delivery note. First decide whether print templates are XML or plain Typst and Word files: both pages leave it open |
+| [Document generation](../architecture/document_generation.md) steps 1 to 4 (Typst, Word templates, email attachments), then [Print](print.md) steps 1 to 3 | No business can run without a proper invoice, payslip or delivery note. First decide whether print templates are XML or plain Typst and Word files: both pages leave it open |
 | [Sharing](sharing.md) steps 1 to 3: with a person, a role, or by link with expiry | A customer opens their invoice without an account |
 | Backup and restore as one command, with a tried restore | Today it is a list of manual steps ([Running](../architecture/running.md#backup-and-restore)) |
 | Type lines straight into a table | Orders, invoices and journals are slow to enter without it. Needs a design |
@@ -114,7 +114,7 @@ give exactly the previewed result.
 
 ## Other pages in this folder
 
-[SurrealDB features](surrealdb_features.md) is a list to choose from; only the full-text, vector and count indexes are planned. Splitting the kernel further
+[SurrealDB features](surrealdb_features.md) is a list to choose from; the full-text, vector and count indexes are built, nothing else there is planned. Splitting the kernel further
 ([Kernel improvements](kernel_improvements.md), step 1) has no release: do it when slow builds cost more than the work.
 
 ## After 1.0

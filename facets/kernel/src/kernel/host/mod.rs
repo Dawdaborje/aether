@@ -11,6 +11,7 @@ pub mod communication;
 pub mod context;
 pub mod db;
 pub mod dispatch;
+pub mod document;
 pub mod error;
 pub mod files;
 pub mod graph;

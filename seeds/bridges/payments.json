@@ -8,6 +8,7 @@
 	"color_type": "lucide",
 	"items": [
 		{ "feature_key": "flutterwave", "name": "Flutterwave", "label": "Flutterwave", "description": "Flutterwave", "version": "0.0.1", "is_builtin": true, "enabled_globally": false, "config_schema": null },
+		{ "feature_key": "modem_pay", "name": "Modem Pay", "label": "Modem Pay", "description": "Wave, Afrimoney, QMoney and other wallets in The Gambia", "version": "0.0.1", "is_builtin": true, "enabled_globally": false, "config_schema": null },
 		{ "feature_key": "paystack", "name": "Paystack", "label": "Paystack", "description": "Paystack", "version": "0.0.1", "is_builtin": true, "enabled_globally": false, "config_schema": null },
 		{ "feature_key": "stripe", "name": "Stripe", "label": "Stripe", "description": "Stripe", "version": "0.0.1", "is_builtin": true, "enabled_globally": false, "config_schema": null }
 	]
