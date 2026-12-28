@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { BlockHost } from './BlockList.svelte';
 	import BlockLogo from './BlockLogo.svelte';
+	import { remembered } from './safe';
 	import type { Block } from './tree';
 
 	/** A small form of a block page: text boxes and one button that calls `function` with what was typed. */
@@ -10,6 +11,8 @@
 		name: string;
 		label: string;
 		type?: string;
+		/** Filled in with what the page kept in this browser under this name. */
+		remember?: string;
 		/** For a `choice`: one of these, the first unless another is picked. */
 		options?: { value: string; label: string; logo?: string }[];
 	}
@@ -47,6 +50,8 @@
 				id="{uid}-{field.name}"
 				name={field.name}
 				type={field.type === 'tel' ? 'tel' : 'text'}
+				value={host.edit ? undefined : remembered(field.remember)}
+				onfocus={(event) => field.remember && event.currentTarget.select()}
 				autocapitalize={field.type === 'code' ? 'characters' : undefined}
 				autocomplete={field.type === 'tel' ? 'tel' : 'off'}
 				spellcheck={field.type === 'code' ? false : undefined}

@@ -10,6 +10,11 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 - **A row of logos.** A page made of blocks can show the ways to pay with their logos: Wave, AfriMoney, QMoney, APS, MyNafa, Yonna, Visa and
   Mastercard come with the Modem Pay bridge. A form can offer them as a `choice`, and `create_payment` takes the chosen `network` and
   `account_number`, so the customer does not choose again at Modem Pay. See [Pages](docs/plugin/pages.md#blocks-the-page).
+- **Data used, and of how much.** A figure in bytes on a page made of blocks now says its limit, such as `120 MB of 5 GB`, not only as a bar.
+- **A countdown in a table.** A column with `fieldType="countdown"` shows the time left until a date and time, every second.
+- **Values kept in the browser.** A page made of blocks can `remember` a short value, such as a voucher code, and a form starts with it.
+- **Fix: a router known by name.** A page of blocks hid a button, and ignored a form's answer, that led to the site's own router by its name
+  (`acme-wifi.example.com` for `acme.example.com`). Guests could not sign in from there.
 - **A mark and a button on a card.** A card on a page made of blocks can have a `badge`, such as Recommended: it is as wide as the page and stands
   out. Its `action`, such as Buy now, is drawn as a button. See
   [Pages](docs/plugin/pages.md#blocks-the-page).

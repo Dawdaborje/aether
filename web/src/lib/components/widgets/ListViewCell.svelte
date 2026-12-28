@@ -2,6 +2,8 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { filesOf, legacyImageSrc } from '$lib/media/api';
 	import MediaImage from '$lib/media/MediaImage.svelte';
+	import Countdown from './Countdown.svelte';
+	import { isMoment } from './countdown';
 
 	let {
 		value,
@@ -44,6 +46,8 @@
 	{#if value !== null && value !== undefined && value !== ''}
 		<Badge variant="secondary">{format(value, kind)}</Badge>
 	{/if}
+{:else if kind === 'countdown' && isMoment(value)}
+	<Countdown until={value} />
 {:else if kind === 'image' || kind === 'avatar'}
 	{#if picture || legacy}
 		<MediaImage

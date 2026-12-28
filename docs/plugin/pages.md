@@ -99,7 +99,7 @@ See [Events](../architecture/events.md).
 | `page_size` | When set (e.g. `50`), the list pages on the server: the call also gets `limit`, `offset`, `filter`, and when searching `q` / `search_fields` (alias `text` / `fields`), plus optional `order` / `group_by`. Prefer answering `{ "rows": […], "total": N }` (or use `db::search`). Without `page_size`, free-text still filters loaded rows client-side unless `<filter/>` / `<search/>` forces server mode; then the default page size comes from the `ui.list.page_size` setting (global default **10**, org override allowed) and the table offers a rows-per-page control. |
 | `default_order` | Initial `order` when paging (`title` or `-updated_at`). |
 | `layout`, `layouts` | How the list is drawn: `table` (default), `rows`, `grid` or `gallery`; `layouts="table,grid"` narrows what people can switch between. They override the model's `view.layout` and `view.layouts`, which also supply the `card` that `grid` and `gallery` draw (see [Models](../architecture/models.md#how-a-list-looks-layouts)). A person's own choice wins over both. |
-| `<columns><column field label fieldType sortable/>` | The columns. Without them, the fields of the first row. `fieldType`: `badge`, `boolean`, `date`, `datetime`, `currency`. With `page_size`, `sortable="true"` toggles `order` on that field. |
+| `<columns><column field label fieldType sortable/>` | The columns. Without them, the fields of the first row. `fieldType`: `badge`, `boolean`, `date`, `datetime`, `currency`, `countdown` (a date and time, shown as the time left until then, every second; other text as it is). With `page_size`, `sortable="true"` toggles `order` on that field. |
 | `open="/notes/{id}"` | Clicking a row goes here. `{field}` is filled from the row; `{id}` is the record's key. |
 | `pane="true"` | With `open`: the row's page opens beside the list, in a resizable pane, instead of replacing it. |
 | `edit="contact"` | Clicking a row opens the `<modal name="contact">` of the same page (or tab) on that row, instead of going anywhere: see [A dialog that adds and edits](#a-dialog-that-adds-and-edits-modal). Wins over `open` when that modal is there. |
@@ -707,7 +707,9 @@ checks protect the visitor, not your data.
 | `fragment` | Values read after the `#` of the address, such as `#time=60`. They are used in the browser and never sent to the server, but for those `send` names. |
 | `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. |
 
-`source` answers `{ theme, blocks, values, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
+`source` answers `{ theme, blocks, values, remember, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
+`remember` keeps short values in the visitor's cookies for 30 days, such as `{ code: "ABCD-2345" }`: a form field with `remember: "code"`
+starts with it. Any page of this address can read them, so keep nothing secret there.
 When a function fails, its message is shown on the page itself: write it for visitors.
 
 `theme`: `accent`, `text`, `card` (colours as `#rrggbb`), `font` (`plex`, `noto`, `system`, `serif`, `rounded`, `mono`), `radius`
@@ -727,14 +729,15 @@ Each block has a `type` and an `id` that is unique on the page. An unknown type 
 | `cards` | `items`: `[{ title, detail, note, badge, action, link }]` (`badge`: a word such as Recommended; that card is as wide as the page and stands out. `action`: words such as Buy now, drawn as a button in the card), `layout` (`cards`, `list`), `empty` |
 | `logos` | `text`, `items`: `[{ logo, label }]`: small logos with their names in a row, such as the ways to pay. `logo` is a bridge's, as on a button |
 | `code` | `text`, drawn large and selected with one tap |
-| `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` with `bar: true` for a bar. Not drawn without a value. |
+| `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` for the whole it is part of: bytes then say `120 MB of 5 GB`, and `bar: true` draws a bar. Not drawn without a value. |
 | `alert` | `text` or `from`. Not drawn when empty. |
 
 `logo` puts a logo that a bridge brings before the button's words, by name: the bridge's own (`modem_pay`) or one of its services'
 (`modem_pay/wave`). They are the files under `web/static/bridges`. Without such a file the button shows its words alone.
 
 `from` and `of` name a value of `values` or of the fragment; `values` wins when both have it. A `link` is `{ kind, value }`: `web` (https), `phone`, `whatsapp`, `route`
-(a page of this app) or `local` (http on a private address, such as the router the visitor is behind). `from` in place of
+(a page of this app) or `local` (http on a private address, such as the router the visitor is behind, or that router's name:
+`acme-wifi.example.com` for a page on `acme.example.com`). `from` in place of
 `value` takes the address from a value.
 
 ### `<block_designer>`: the designer

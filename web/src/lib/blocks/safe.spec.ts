@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import {
 	formatValue,
 	fragmentValues,
@@ -6,6 +6,8 @@ import {
 	inkOn,
 	isLocalAddress,
 	pictureUrl,
+	remember,
+	remembered,
 	themeStyle
 } from './safe';
 
@@ -60,6 +62,31 @@ describe('links of a block', () => {
 		])
 			expect(isLocalAddress(bad), bad).toBe(false);
 	});
+
+	it("knows the site's own router by its name, and no other", () => {
+		const own = 'http://acme-wifi.example.com/login?username=A';
+		expect(isLocalAddress(own, 'acme.example.com')).toBe(true);
+		expect(isLocalAddress(own, 'other.example.com')).toBe(false);
+		expect(isLocalAddress(own, 'acme.example')).toBe(false);
+		for (const bad of [
+			'https://acme-wifi.example.com/',
+			'http://acme-wifi.example.com:8080/',
+			'http://acme-wifi.example.com.evil.example/',
+			'http://x@acme-wifi.example.com/'
+		])
+			expect(isLocalAddress(bad, 'acme.example.com'), bad).toBe(false);
+	});
+
+	it('remembers a value in this browser', () => {
+		vi.stubGlobal('location', { protocol: 'https:' });
+		vi.stubGlobal('document', { cookie: '' });
+		remember({ code: 'ABCD-2345; Path=/x', 'Bad name': 'x', long: 'x'.repeat(201) });
+		expect(remembered('code')).toBe('ABCD-2345; Path=/x');
+		expect(remembered('long')).toBeUndefined();
+		expect(remembered(undefined)).toBeUndefined();
+		expect(document.cookie).toContain('Secure');
+		vi.unstubAllGlobals();
+	});
 });
 
 describe('the look', () => {
@@ -84,7 +111,9 @@ describe('the look', () => {
 		expect(pictureUrl({ type: 'image/png', data: 'iVBORw0KGgo=' })).toBe(
 			'data:image/png;base64,iVBORw0KGgo='
 		);
-		expect(pictureUrl({ type: 'image/svg+xml', data: 'AAAA' })).toBe('data:image/svg+xml;base64,AAAA');
+		expect(pictureUrl({ type: 'image/svg+xml', data: 'AAAA' })).toBe(
+			'data:image/svg+xml;base64,AAAA'
+		);
 		expect(pictureUrl({ type: 'image/gif', data: 'AAAA' })).toBeNull();
 		expect(pictureUrl({ type: 'image/png', data: '"onerror=' })).toBeNull();
 	});
@@ -105,6 +134,10 @@ describe('values', () => {
 		expect(formatValue('1500000', 'bytes')).toBe('1.5 MB');
 		expect(formatValue('2000', 'bytes')).toBe('2 KB');
 		expect(formatValue('', 'bytes')).toBe('');
+		expect(formatValue('120000000', 'bytes', '5000000000')).toBe('120 MB of 5 GB');
+		expect(formatValue('0', 'bytes', '5000000000')).toBe('0 KB of 5 GB');
+		expect(formatValue('2000', 'bytes', '0')).toBe('2 KB');
+		expect(formatValue('', 'bytes', '5000')).toBe('');
 		expect(formatValue('abc', 'duration')).toBe('');
 		expect(formatValue('ABCD', undefined)).toBe('ABCD');
 	});

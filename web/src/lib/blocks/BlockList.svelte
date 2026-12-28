@@ -43,7 +43,11 @@
 	const align = (block: Block) =>
 		['left', 'center', 'right'].includes(str(block.align)) ? str(block.align) : 'left';
 	const shown = (block: Block) =>
-		formatValue(str(block.from) ? host.values[str(block.from)] : str(block.value), block.format);
+		formatValue(
+			str(block.from) ? host.values[str(block.from)] : str(block.value),
+			block.format,
+			host.values[str(block.of)]
+		);
 	const share = (block: Block) => {
 		const [part, whole] = [host.values[str(block.from)], host.values[str(block.of)]].map(Number);
 		return block.bar === true && whole > 0 && part >= 0
@@ -468,9 +472,10 @@
 		border: 2px dashed var(--b-accent);
 		border-radius: var(--b-radius);
 		font-family: 'IBM Plex Mono', monospace;
-		font-size: 1.75rem;
+		font-size: 2.25rem;
+		line-height: 1.2;
 		font-weight: 700;
-		letter-spacing: 0.08em;
+		letter-spacing: 0.04em;
 		text-align: center;
 		user-select: all;
 	}

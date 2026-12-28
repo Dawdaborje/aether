@@ -239,6 +239,7 @@
 			'bool',
 			'date',
 			'datetime',
+			'countdown',
 			'currency',
 			'integer',
 			'float'
