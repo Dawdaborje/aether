@@ -1,13 +1,13 @@
 <script lang="ts">
 	import type { PageNode } from '$lib/dsl/types';
-	import { isMediaFile, type MediaFile } from '$lib/media/api';
+	import { isMediaFile, madeFile, type MediaFile } from '$lib/media/api';
 	import ViewerPane from '$lib/media/ViewerPane.svelte';
 	import { getPageState, text } from '$lib/pages/pageContext.svelte';
 
 	/**
 	 * `<viewer source="get_file" height="480" />` shows a file inline with the universal viewer.
 	 * `source` is a function of the plugin, called with the page's route values, that returns a file
-	 * (`{ key, name, mime, size }`) or `{ file }`. Without `source`, `key` and `name` give the file.
+	 * (`{ key, name, mime, size }`) or `{ file }`, or one it just made (`{ filename, content_type, data }`). Without `source`, `key` and `name` give the file.
 	 */
 	let { node }: { node: PageNode } = $props();
 
@@ -56,7 +56,7 @@
 				? result.data
 				: isMediaFile(data?.file)
 					? data.file
-					: null;
+					: madeFile(result.data);
 			file = found;
 			error = found ? null : 'There is no file to show.';
 		});

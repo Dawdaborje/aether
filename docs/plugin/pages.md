@@ -680,7 +680,8 @@ Call payload (plus route params): `{ "start", "end", "scale": "month" }`.
 
 `<viewer source="get_file" height="480"/>` shows a file inline with the [universal viewer](../architecture/document_viewer.md).
 `source` is a function of the plugin, called with the page's route values, that returns a stored file
-(`{ "key", "name", "mime", "size" }`, the value of a file field) or `{ "file": ... }`. Without `source`, give the file with
+(`{ "key", "name", "mime", "size" }`, the value of a file field) or `{ "file": ... }`, or a file it just made
+(`{ "filename", "content_type", "data" }`, as `document::render` answers), which is shown, printed and downloaded without being stored. Without `source`, give the file with
 `key`, `name`, `mime` and `size`. `height` is in pixels (120 to 1200, default 480). A file field on a form opens the
 same viewer in a side panel that steps through the record's files, with a link to the full page at `/view/<key>`.
 

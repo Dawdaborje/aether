@@ -88,7 +88,7 @@
 	{:else if block.type === 'band'}
 		{@const url = host.picture(str(block.image))}
 		<div class="band">
-			{#if url}<img src={url} alt={str(block.title)} class="brand" />{/if}
+			{#if url}<img src={url} alt={str(block.alt) || str(block.title)} class="brand" />{/if}
 			{#if str(block.title)}<strong>{str(block.title)}</strong>{/if}
 			{#if str(block.subtitle)}<span>{str(block.subtitle)}</span>{/if}
 		</div>

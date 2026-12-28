@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 - **Fast paging with `after`.** `db::find` takes `after`, a record id, and returns the records after it in id order. The last page of a long
   list is as fast as the first.
+- **`<viewer>` shows a file a function just made**, such as the PDF of `document::render`, with its Print and Download buttons, without storing it.
 - **PDFs from templates.** `document::render` turns a [Typst](https://typst.app) template in a plugin's `documents/` folder and its data into a
   PDF, with the plugin's own pictures and fonts. See [Document generation](docs/architecture/document_generation.md).
 - **Export to PDF.** `export::run`, the Export window of a list and `aether export` write PDF files. A plugin can give a template, such as a sheet
@@ -40,6 +41,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- **The Print button of the file viewer** was missing: the viewer took it away as it opened the file.
 - **Large exports were cut off.** Each page of an export took longer than the one before, so a background export of more than about 150 000 rows
   ran out of time. Pages now take the same time however far the export is. The record API and MyAether lists that page with `after` gain the same.
 - **PDF tables were cut.** Downloads through `report::export` stopped after 45 rows and printed `?` for letters outside English. They now have as many
