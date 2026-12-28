@@ -344,8 +344,8 @@
 		width: 4.5rem;
 		height: 4.5rem;
 		margin-bottom: 0.25rem;
-		padding: 0.5rem;
-		border-radius: 50%;
+		padding: 0.25rem;
+		border-radius: 0.75rem;
 		background: #fff;
 		object-fit: contain;
 		box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
