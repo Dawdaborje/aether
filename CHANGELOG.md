@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **Administration in the home menu, the search and a theme's bar**, for administrators who are no super user. It was only in the menu bar. A member's page opens for them too, and the Users page no longer shows "super user access required".
 - **A guest page can say what kind of device it is on**: `send="device_type"` on `<blocks>` gives `source` a word such as `iPhone`.
 - **The browser tab names the page**: `Ada Example - Employee | Your app` for a record, `Employees | Your app` for a list. It was only the application's name. While a page loads it says `Loading...`.
 - **Tabs inside a tab.** A `<notebook>` in a tab keeps its place in the address as `tab2`, so a refresh reopens both.

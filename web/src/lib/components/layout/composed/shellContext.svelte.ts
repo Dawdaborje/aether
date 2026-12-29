@@ -131,7 +131,7 @@ function rawNavFor(source: NavSource): ThemeNav {
 	if (source === 'desk') return authSession.isSuperUser ? deskNav : developerNav(orgStore.current);
 	if (source === 'system-administration') {
 		return adminNav(
-			orgStore.isSingle ? orgStore.current : null,
+			orgStore.administered,
 			{
 				superUser: authSession.isSuperUser,
 				developer: authSession.isDeveloper,
@@ -148,7 +148,7 @@ function rawNavFor(source: NavSource): ThemeNav {
 		authSession.canManageOrg,
 		authSession.isDeveloper,
 		authSession.canManageRoles,
-		orgStore.isSingle ? orgStore.current : null
+		orgStore.administered
 	);
 	if (source === 'manage') return manage;
 	// A theme nav with only `footer` links leaves the app's own navigation alone.

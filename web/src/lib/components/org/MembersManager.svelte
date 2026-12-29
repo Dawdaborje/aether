@@ -32,6 +32,7 @@
 		type OrgRole,
 		type OwnershipTransfer
 	} from '$lib/org/api';
+	import { authSession } from '$lib/auth/session.svelte';
 	import { companyStore } from '$lib/company/companyStore.svelte';
 	import TransferOwnershipDialog from './TransferOwnershipDialog.svelte';
 	import MemberNameCell from './MemberNameCell.svelte';
@@ -68,7 +69,8 @@
 	const transfersQuery = createQuery(() => ({
 		queryKey: ['org', db, 'transfers'],
 		queryFn: () => fetchOwnershipTransfers(db),
-		enabled: browser && ownership
+		// The server gives the history to super users only.
+		enabled: browser && ownership && authSession.isSuperUser
 	}));
 	const members = $derived<OrgMember[] | null>(
 		membersQuery.isError ? [] : (membersQuery.data ?? null)
@@ -308,7 +310,9 @@
 					<code class="rounded bg-muted px-1 py-0.5 text-xs">org_admin</code> to other members without
 					changing the owner.
 				</p>
-				<Button size="sm" onclick={() => (transferring = true)}>Transfer ownership</Button>
+				{#if authSession.isSuperUser || authSession.isOwner}
+					<Button size="sm" onclick={() => (transferring = true)}>Transfer ownership</Button>
+				{/if}
 			</div>
 			{#if ownerNotice}
 				<p class="text-sm text-muted-foreground" role="status">{ownerNotice}</p>

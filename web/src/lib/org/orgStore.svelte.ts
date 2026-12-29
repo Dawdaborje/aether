@@ -37,6 +37,11 @@ class OrgStore {
 		return true;
 	}
 
+	/** The organization whose own pages Administration opens. */
+	get administered(): string | null {
+		return this.current;
+	}
+
 	get currentName(): string | null {
 		return this.organizations.find((org) => org.db_name === this.current)?.name ?? null;
 	}

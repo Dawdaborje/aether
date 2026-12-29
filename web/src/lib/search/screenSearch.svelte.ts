@@ -1,5 +1,6 @@
 import { goto } from '$app/navigation';
 import { appsStore } from '$lib/apps/appsStore.svelte';
+import { orgStore } from '$lib/org/orgStore.svelte';
 import { authSession } from '$lib/auth/session.svelte';
 import { manageNavItems, navHref, pluginNavItems } from '$lib/components/layout/nav';
 import { notificationsStore } from '$lib/notifications/notificationsStore.svelte';
@@ -58,7 +59,8 @@ class ScreenSearch {
 					authSession.canManageUsers,
 					authSession.canManageOrg,
 					authSession.isDeveloper,
-					authSession.canManageRoles
+					authSession.canManageRoles,
+					orgStore.administered
 				),
 				// Plugin pages stay findable in search.
 				...pluginNavItems(appsStore.navLinks)

@@ -2,6 +2,7 @@
 	import { reportError } from '$lib/errors/report';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import type { Pathname } from '$app/types';
 	import { page } from '$app/state';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
 	import MemberDetail from '$lib/components/org/MemberDetail.svelte';
@@ -16,12 +17,18 @@
 	const userId = $derived(decodeURIComponent(params.userId));
 	const orgFromQuery = $derived(page.url.searchParams.get('org')?.trim() || '');
 
-	// One organization: it is the one, no matter what the link says.
-	const preferred = $derived(orgStore.isSingle ? (orgStore.current ?? '') : orgFromQuery);
+	// Only a super user on a server with many organizations chooses one by the link.
+	const preferred = $derived(orgStore.administered ?? orgFromQuery);
+	const allowed = $derived(authSession.isSuperUser || authSession.canManageUsers);
+	const listHref = $derived<Pathname>(
+		authSession.isSuperUser
+			? '/system-administration/users'
+			: (`/system-administration/organizations/${preferred}/members` as Pathname)
+	);
 	const usersQuery = createQuery(() => ({
 		queryKey: ['platform', 'users'],
 		queryFn: fetchPlatformUsers,
-		enabled: browser && !preferred
+		enabled: browser && !preferred && authSession.isSuperUser
 	}));
 	const found = $derived(usersQuery.data?.find((row) => row.user_id === userId));
 	const orgDb = $derived<string | null>(preferred || (found?.organizations[0] ?? null));
@@ -41,7 +48,7 @@
 
 	$effect(() => {
 		if (authSession.isLoading) return;
-		if (!authSession.isSuperUser) {
+		if (!allowed) {
 			void goto(resolve('/apps'), { replaceState: true });
 		}
 	});
@@ -50,10 +57,10 @@
 	const crumbLabel = $derived(name || 'User');
 </script>
 
-{#if authSession.isSuperUser}
+{#if allowed}
 	<div class="flex h-full min-h-0 w-full flex-col">
 		<ControlPanel
-			crumbs={[{ label: 'Users', href: '/system-administration/users' }, { label: crumbLabel }]}
+			crumbs={[{ label: 'Users', href: listHref }, { label: crumbLabel }]}
 		/>
 
 		{#if resolveFailed}
@@ -61,9 +68,9 @@
 		{:else if !orgDb}
 			<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">Opening user…</p>
 		{:else}
-			<MemberDetail bind:name db={orgDb} {userId} listHref="/system-administration/users" />
+			<MemberDetail bind:name db={orgDb} {userId} {listHref} />
 		{/if}
 	</div>
 {:else}
-	<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">Super users only.</p>
+	<p class="px-4 py-4 text-sm text-muted-foreground md:px-6">You do not manage users in this organization.</p>
 {/if}

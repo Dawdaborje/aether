@@ -6,6 +6,7 @@
 	import { authSession } from '$lib/auth/session.svelte';
 	import { builtInNav, pluginNavItems } from '../nav';
 	import { appsStore } from '$lib/apps/appsStore.svelte';
+	import { orgStore } from '$lib/org/orgStore.svelte';
 
 	const nav = $derived(
 		themeStore.theme.nav ??
@@ -14,7 +15,8 @@
 				authSession.canManageUsers,
 				authSession.canManageOrg,
 				authSession.isDeveloper,
-				authSession.canManageRoles
+				authSession.canManageRoles,
+				orgStore.administered
 			)
 	);
 </script>

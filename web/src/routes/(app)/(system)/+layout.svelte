@@ -56,6 +56,8 @@
 	const onOrgAudit = $derived(under('/(app)/(system)/system-administration/organizations/[db]/audit'));
 	// Who decides about sign-up: the one organization's administrators, or super users where there are many.
 	const onSignUp = $derived(routeId === '/(app)/(system)/system-administration/sign-up');
+	// A member's page, opened from an organization's Members tab.
+	const onOrgMember = $derived(routeId === '/(app)/(system)/system-administration/users/[userId]');
 	const onOrgManagement = $derived(onOrgMembers || onOrgRoles);
 	const onDeveloperPage = $derived(
 		onSchedules ||
@@ -85,7 +87,7 @@
 			(onDeveloperPage && authSession.isDeveloper) ||
 			(onDeskSettings && (authSession.canManageOrg || authSession.isSuperUser)) ||
 			(onSignUp && (orgStore.isSingle ? authSession.canManageOrg : authSession.isSuperUser)) ||
-			(onOrgMembers && authSession.canManageUsers) ||
+			((onOrgMembers || onOrgMember) && authSession.canManageUsers) ||
 			(onOrgRoles && authSession.canManageRoles) ||
 			(authSession.isSuperUser &&
 				!onDeskSettings &&
