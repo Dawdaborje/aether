@@ -13,6 +13,7 @@ use aether_core::plugin_manager::model_edit::publish_models;
 use aether_core::plugin_manager::uninstall::{UninstallMode, uninstall_plugins};
 use aether_core::plugin_manager::revisions::{INDEX_FILE, read_index};
 use aether_core::plugin_manager::runtime::PluginRuntime;
+use aether_core::plugin_manager::scope_plugins::facts;
 use surrealdb::{
     Surreal,
     engine::any::Any as Client,
@@ -517,5 +518,35 @@ async fn an_organization_keeps_its_automations_in_step_with_the_installed_versio
 
     uninstall_plugins(&world.databases, "acme", &["notes".to_string()], UninstallMode::KeepData).await?;
     assert!(versions().await?.iter().all(|(_, active)| !active));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs SurrealDB (AETHER_TEST_DB)"]
+async fn the_facts_of_a_version_are_read_from_the_database_once() -> TestResult {
+    let Some(world) = World::new().await? else {
+        return Ok(());
+    };
+    let core = world.databases.platform().await?;
+    let layout = AppDir::new(&world.app_dir);
+    assert!(facts(&core, &layout, "notes", "0.1.0").await.is_none(), "not loaded yet");
+
+    world.load().await?;
+    let first = facts(&core, &layout, "notes", "0.1.0").await.ok_or("a miss must not be kept")?;
+    assert_eq!(first.label, "Notes");
+
+    // A client that never connected cannot answer a query, so this comes from memory.
+    let offline = Surreal::<Client>::init();
+    assert!(facts(&offline, &layout, "notes", "0.1.0").await.is_some());
+
+    // A rebuild is another version, with its own facts.
+    let manifest = world.package.join("plugin.toml");
+    let text = tokio::fs::read_to_string(&manifest).await?;
+    tokio::fs::write(&manifest, text.replace("label = \"Notes\"", "label = \"Memos\"")).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await; // a new second, a new stamp
+    let rebuilt = world.load().await?;
+    assert_ne!(rebuilt.version, "0.1.0");
+    let second = facts(&core, &layout, "notes", &rebuilt.version).await.ok_or("no facts")?;
+    assert_eq!(second.label, "Memos");
     Ok(())
 }

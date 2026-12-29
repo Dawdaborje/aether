@@ -51,6 +51,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- **Calls no longer slow down with every installed plugin.** Each signed-in call to a plugin asked the database about every installed plugin. Aether now remembers the answer for each plugin version.
 - **The Print button of the file viewer** was missing: the viewer took it away as it opened the file.
 - **Large exports were cut off.** Each page of an export took longer than the one before, so a background export of more than about 150 000 rows
   ran out of time. Pages now take the same time however far the export is. The record API and MyAether lists that page with `after` gain the same.
