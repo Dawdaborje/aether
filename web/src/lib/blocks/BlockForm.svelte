@@ -46,6 +46,8 @@
 					</label>
 				{/each}
 			</fieldset>
+		{:else if field.type === 'check'}
+			<label class="tick"><input type="checkbox" name={field.name} />{field.label}</label>
 		{:else}
 			<label for="{uid}-{field.name}">{field.label}</label>
 			<input
@@ -69,9 +71,7 @@
 		>{#if !busy}<BlockLogo name={block.logo} /><AppIcon
 				name={String(block.icon ?? '')}
 				class="size-5"
-			/>{/if}{busy
-			? 'Loading…'
-			: String(block.button ?? 'OK')}</button
+			/>{/if}{busy ? 'Loading…' : String(block.button ?? 'OK')}</button
 	>
 </form>
 
@@ -129,7 +129,14 @@
 			outline-offset: -3px;
 		}
 	}
-	input[type='radio'] {
+	.tick {
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		min-height: 2.75rem;
+		cursor: pointer;
+	}
+	input:is([type='radio'], [type='checkbox']) {
 		width: 1.2rem;
 		height: 1.2rem;
 		min-height: 0;
@@ -176,7 +183,7 @@
 		form {
 			gap: 0.25rem;
 		}
-		input:not([type='radio']) {
+		input:not([type='radio'], [type='checkbox']) {
 			min-height: 2.75rem;
 			padding-block: 0.5rem;
 		}

@@ -25,6 +25,8 @@
 	import Self from './BlockList.svelte';
 	import BlockForm from './BlockForm.svelte';
 	import BlockLogo from './BlockLogo.svelte';
+	import BlockScene from './BlockScene.svelte';
+	import BlockCountdown from './BlockCountdown.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { colorOf, formatValue, hrefOf, inkOn } from './safe';
 	import { leaving } from './leaving';
@@ -159,6 +161,10 @@
 		<hr />
 	{:else if block.type === 'form'}
 		<BlockForm {block} {host} />
+	{:else if block.type === 'scene'}
+		<BlockScene {block} />
+	{:else if block.type === 'countdown'}
+		<BlockCountdown {block} />
 	{:else if block.type === 'cards'}
 		{@const items = list(block.items)}
 		<ul
@@ -176,6 +182,7 @@
 						<strong
 							><AppIcon name={str(item.mark)} class="size-5 shrink-0" />{str(item.title)}</strong
 						>
+						{#if str(item.was)}<small>Was <s>{str(item.was)}</s></small>{/if}
 						<span class="price">{str(item.detail)}</span>
 						{#if item.note}<small>{str(item.note)}</small>{/if}
 						{#if str(item.action)}<span class="act"

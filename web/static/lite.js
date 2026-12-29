@@ -45,6 +45,19 @@
 		'.logos{text-align:center;font-size:14px}.logos>span{color:var(--a2);font-weight:700}.logos ul{justify-content:center}.logos li{width:72px;margin:3px;padding:6px 0;border:1px solid rgba(128,128,128,.3);border-radius:6px;font-size:11px;font-weight:600}.logos .logo{display:block;margin:0 auto 4px}' +
 		'.code{padding:12px;border:2px dashed var(--a);border-radius:var(--r);font:700 34px/1.2 monospace;text-align:center;-webkit-user-select:all;user-select:all}' +
 		'.fig{display:flex;flex-wrap:wrap;justify-content:space-between}.fig strong{margin-left:16px}.bar{flex-basis:100%;height:8px;margin-top:4px;overflow:hidden;border-radius:16px;background:rgba(128,128,128,.3)}.bar div{height:100%;background:var(--a)}' +
+		'#c>.band+.scene{margin-top:0}.tick{display:flex;align-items:center;min-height:44px}.tick input{width:19px;height:19px;margin:0 11px 0 0}' +
+		'.scene{position:relative;display:flex;align-items:center;justify-content:center;min-height:120px;margin-left:-24px;margin-right:-24px;padding:24px;overflow:hidden;background:var(--a);color:var(--oa);text-align:center}.scene h2{position:relative;font-size:32px;font-weight:800}' +
+		'.scene i{position:absolute;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8;animation:fall 9s linear infinite}.scene i:nth-child(3n){width:9px;height:9px}' +
+		'.confetti i,.confetti i:nth-child(3n){width:7px;height:12px;border-radius:1px;background:#f5b942;animation-name:tumble}.confetti i:nth-child(3n){background:currentColor}.confetti i:nth-child(3n+1){background:var(--a2)}' +
+		'.lanterns i,.lanterns i:nth-child(3n){width:14px;height:20px;border:1px solid currentColor;border-radius:40%;background:#f5b942;box-shadow:0 0 14px 3px rgba(245,185,66,.6);animation:rise 16s linear infinite}' +
+		'.stars i{animation:twinkle 2.5s ease-in-out infinite alternate}' +
+		'.fireworks i,.fireworks i:nth-child(3n){width:4px;height:4px;box-shadow:0 -28px,20px -20px,28px 0,20px 20px,0 28px,-20px 20px,-28px 0,-20px -20px;animation:burst 3s ease-out infinite}.fireworks i:nth-child(3n){color:#f472b6}.fireworks i:nth-child(3n+1){color:#67e8f9}.fireworks i:nth-child(n+8){display:none}' +
+		'.balloons i,.balloons i:nth-child(3n){width:20px;height:25px;border:1px solid currentColor;background:#f87171;animation:rise 13s linear infinite}.balloons i:nth-child(3n){background:#60a5fa}.balloons i:nth-child(3n+1){background:#fbbf24}.balloons i:after{content:"";position:absolute;top:100%;left:50%;height:14px;border-left:1px solid currentColor}' +
+		'.hearts i{background:none;animation:rise 14s linear infinite}.hearts i:before{content:"\\2665\\FE0E";color:#fda4af;font:22px/1 sans-serif}' +
+		'.sparkles i:nth-child(n),.scene i:nth-child(5n){display:block;width:16px;height:16px;border:0;border-radius:0;background:currentColor;box-shadow:none;color:inherit;-webkit-clip-path:polygon(50% 0,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0 50%,42% 42%);clip-path:polygon(50% 0,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0 50%,42% 42%);animation:sparkle 3s ease-in-out infinite}.scene i:nth-child(5n):before,.scene i:nth-child(5n):after{content:none}' +
+		'@keyframes sparkle{0%,100%{opacity:0;transform:scale(.2)}50%{opacity:1;transform:scale(1) rotate(45deg)}}' +
+		'@keyframes fall{from{transform:translateY(-190px)}to{transform:translateY(190px)}}@keyframes tumble{from{transform:translateY(-190px) rotate(0)}to{transform:translateY(190px) rotate(720deg)}}@keyframes rise{from{transform:translateY(190px)}to{transform:translateY(-190px)}}@keyframes twinkle{to{opacity:.15}}@keyframes burst{from{opacity:1;transform:scale(0)}60%{opacity:1}to{opacity:0;transform:scale(1.4)}}' +
+		'@media (prefers-reduced-motion:reduce){.scene i:nth-child(n){animation:none}}' +
 		'.cols{display:flex}.half{flex:1;min-width:0}.half+.half{margin-left:12px}' +
 		'a:focus,button:focus,input:focus{outline:3px solid var(--a);outline-offset:2px}';
 
@@ -345,6 +358,13 @@
 				});
 				return;
 			}
+			if (field.type === 'check') {
+				var tick = add(f, el('label', 'tick')), box = add(tick, el('input'));
+				box.type = 'checkbox';
+				box.name = name;
+				tick.appendChild(document.createTextNode(str(field.label)));
+				return;
+			}
 			var label = add(f, el('label', '', str(field.label))), i = add(f, el('input'));
 			i.type = field.type === 'tel' ? 'tel' : 'text';
 			i.name = name;
@@ -377,7 +397,7 @@
 			}
 			var typed = {};
 			[].forEach.call(f.elements, function (i) {
-				if (i.name && (i.type !== 'radio' || i.checked)) typed[i.name] = i.value;
+				if (i.name && ((i.type !== 'radio' && i.type !== 'checkbox') || i.checked)) typed[i.name] = i.value;
 			});
 			(b.act || submit)(typed, function (problem) {
 				ready();
@@ -404,6 +424,37 @@
 				load();
 			}
 		});
+	}
+	function scene(b, kind) {
+		var e = el('div', 'scene ' + kind), color = colorOf(b.color);
+		if (color) {
+			e.style.background = color;
+			e.style.color = inkOn(color);
+		}
+		for (var i = 0; i < 16; i++) {
+			var p = add(e, el('i'));
+			p.setAttribute('aria-hidden', 'true');
+			p.style.left = ((i * 37 + 5) % 100) + '%';
+			p.style.top = ((i * 53 + 12) % 90) + '%';
+			p.style.animationDelay = -((i * 1.7) % 9) + 's';
+		}
+		if (str(b.text)) add(e, el('h2', '', b.text));
+		return e;
+	}
+	function countdown(b) {
+		var e = el('p', 'center', str(b.text) + ' '), left = add(e, el('strong')), end = performance.now() + (Number(b.seconds) || 0) * 1000;
+		e.setAttribute('role', 'timer');
+		function look() {
+			var s = Math.round((end - performance.now()) / 1000);
+			if (s > 0) left.textContent = format(s, 'duration');
+			else e.style.display = 'none';
+			return s > 0;
+		}
+		if (!look()) return null;
+		var tick = setInterval(function () {
+			if (!look() || !document.body.contains(e)) clearInterval(tick);
+		}, 1000);
+		return e;
 	}
 	function draw(b, v) {
 		var e, url, i;
@@ -442,6 +493,11 @@
 				return el('hr');
 			case 'form':
 				return form(b);
+			case 'scene':
+				url = pick(b.scene, ['snow', 'fireworks', 'lanterns', 'confetti', 'stars', 'sparkles', 'balloons', 'hearts']);
+				return url ? scene(b, url) : null;
+			case 'countdown':
+				return countdown(b);
 			case 'cards':
 				var items = list(b.items);
 				if (!items.length) return el('p', '', str(b.empty));
@@ -452,6 +508,7 @@
 					if (url) a.href = url;
 					if (str(item.badge)) add(a, el('span', 'badge', item.badge));
 					add(a, el('strong', '', str(item.title)));
+					if (str(item.was)) add(add(a, el('small', '', 'Was ')), el('s', '', item.was));
 					add(a, el('span', 'price', str(item.detail)));
 					if (item.note) add(a, el('small', '', str(item.note)));
 					if (str(item.action)) add(a, el('span', 'act', item.action));

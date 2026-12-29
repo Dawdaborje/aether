@@ -97,6 +97,37 @@ describe('lite.js', () => {
 		expect(card.querySelector('button')?.disabled).toBe(false);
 	});
 
+	it('draws an offer: a scene, the time left, a box to tick and the old price', async () => {
+		const card = await show(
+			[
+				{ id: 's', type: 'scene', scene: 'snow', text: 'Merry Christmas!', color: '#0f3d2e' },
+				{ id: 'x', type: 'scene', scene: 'made-up', text: 'no' },
+				{ id: 'n', type: 'countdown', text: 'Ends in', seconds: 7200 },
+				{
+					id: 'f',
+					type: 'form',
+					function: 'claim',
+					button: 'Get it',
+					fields: [
+						{ name: 'phone', label: 'Your number', type: 'tel' },
+						{ name: 'agree', label: 'Tell me more', type: 'check' }
+					]
+				},
+				{ id: 'c', type: 'cards', items: [{ title: 'Day', detail: 'D80', was: 'D100' }] }
+			],
+			{ claim: [400, { error: 'No' }] }
+		);
+		expect(card.querySelectorAll('.scene')).toHaveLength(1);
+		expect(card.textContent).toContain('Ends in 2 h');
+		expect(card.querySelector('.cards s')?.textContent).toBe('D100');
+		await page.getByRole('button', { name: 'Get it' }).click();
+		await expect.element(page.getByRole('alert')).toHaveTextContent('No');
+		expect(asked.at(-1)?.body).not.toHaveProperty('agree');
+		await page.getByLabelText('Tell me more').click();
+		await page.getByRole('button', { name: 'Get it' }).click();
+		await vi.waitFor(() => expect(asked.at(-1)?.body).toHaveProperty('agree', 'on'));
+	});
+
 	it('says so when the server fails, with a way to try again', async () => {
 		const card = await show([], { src: [500, null] });
 		expect(card.textContent).toContain('The request failed (500).');
