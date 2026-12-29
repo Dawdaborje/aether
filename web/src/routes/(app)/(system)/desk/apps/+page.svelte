@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { page } from '$app/state';
 	import { choiceParam, textParam } from '$lib/url/filterParams';
@@ -244,6 +245,8 @@
 		view = next as View;
 		selectedCategories = [];
 	}
+
+	tabName(() => 'Apps');
 </script>
 
 <Tabs.Root value={view} onValueChange={showView} class="flex min-h-0 w-full flex-1 flex-col gap-0">

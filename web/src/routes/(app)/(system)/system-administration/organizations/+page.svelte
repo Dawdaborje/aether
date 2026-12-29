@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import LoadFailed from '$lib/components/errors/LoadFailed.svelte';
 	import { errorMessage } from '$lib/errors/report';
 	import { fetchOrganizations } from '$lib/org/api';
@@ -10,6 +11,7 @@
 	// An installation has one organization, so there is no list to show: go to it.
 	let failed = $state<string | null>(null);
 	const client = useQueryClient();
+	tabName(() => (failed ? 'Organization' : null));
 
 	async function open() {
 		failed = null;

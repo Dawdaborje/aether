@@ -26,6 +26,8 @@ export const DEFAULT_LOGIN_SUBTITLE = 'Sign in to pick up where you left off.';
  */
 class BrandingStore {
 	appName = $state(DEFAULT_APP_NAME);
+	/** The server has answered, or cannot: until then the name is not known. */
+	loaded = $state(false);
 	/** Login page text (General settings → Login headline / subtitle). */
 	loginHeadline = $state(DEFAULT_LOGIN_HEADLINE);
 	loginSubtitle = $state(DEFAULT_LOGIN_SUBTITLE);
@@ -54,6 +56,8 @@ class BrandingStore {
 			this.developmentMode = body.development_mode === true;
 		} catch {
 			// Keep what is shown: a missing name must never break the page.
+		} finally {
+			this.loaded = true;
 		}
 	}
 }

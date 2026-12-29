@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { themeStore } from '$lib/theme';
 	import { errorCopy } from './copy';
 	import { errorSetFor, pageFor } from './registry';
@@ -25,6 +26,7 @@
 			message: message || override?.message || base.message
 		};
 	});
+	tabName(() => words.title);
 </script>
 
 <View {status} title={words.title} message={words.message} {detail} {action} />

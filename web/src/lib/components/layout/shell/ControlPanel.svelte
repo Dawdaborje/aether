@@ -2,9 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
 	import * as Breadcrumb from '$lib/components/ui/breadcrumb/index.js';
-	import { pageTrail } from '../pageTrail.svelte';
-
-	type Crumb = { label: string; href?: string };
+	import { pageName, pageTrail, tabName, type PageCrumb } from '../pageTrail.svelte';
 
 	let {
 		crumbs,
@@ -12,7 +10,7 @@
 		children
 	}: {
 		/** Trail from the app down to this page; the last entry is the current page. */
-		crumbs: Crumb[];
+		crumbs: PageCrumb[];
 		/** Primary buttons, shown on the left under the trail (the "New" position). */
 		actions?: Snippet;
 		/** Right-hand controls: search, filters, view switcher. */
@@ -28,6 +26,8 @@
 			if (pageTrail.crumbs === mine) pageTrail.crumbs = null;
 		};
 	});
+
+	tabName(() => pageName(crumbs));
 
 	/** With a trail in the shell, only the page's own title stays here. */
 	const shown = $derived(pageTrail.shellDrawsTrail ? crumbs.slice(-1) : crumbs);

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { PageNode } from '$lib/dsl/types';
 	import { useLiveTopic } from '$lib/pages/liveTopic.svelte';
+	import { getPageChrome } from '$lib/pages/pageChrome.svelte';
 	import { getPageState, text } from '$lib/pages/pageContext.svelte';
 	import PageRenderer from './PageRenderer.svelte';
 
@@ -13,6 +14,7 @@
 	let { node }: { node: PageNode } = $props();
 
 	const page = getPageState();
+	const chrome = getPageChrome();
 	const source = $derived(text(node.source));
 	const live = useLiveTopic(() => node.topic);
 	let data = $state<Record<string, unknown>>({});
@@ -39,6 +41,16 @@
 	const subtitle = $derived(
 		String(data[text(node.subtitle_field) ?? 'subtitle'] ?? text(node.subtitle) ?? '')
 	);
+
+	// A page with a record in its address (`/routers/{id}`) is named after that record.
+	$effect(() => {
+		const name = data[text(node.title_field) ?? 'title'];
+		if (!chrome || !name || Object.keys(page?.params ?? {}).length === 0) return;
+		chrome.headingName = String(name);
+		return () => {
+			chrome.headingName = null;
+		};
+	});
 </script>
 
 <header

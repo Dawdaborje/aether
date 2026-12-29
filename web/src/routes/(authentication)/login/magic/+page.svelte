@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { createMutation, useQueryClient } from '@tanstack/svelte-query';
 	import { building } from '$app/environment';
 	import { goto } from '$app/navigation';
@@ -59,6 +60,8 @@
 			working = false;
 		}
 	}
+
+	tabName(() => 'Set your password');
 </script>
 
 {#snippet resetForm()}

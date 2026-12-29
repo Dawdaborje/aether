@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { onMount } from 'svelte';
 	import { useQueryClient } from '@tanstack/svelte-query';
 	import { resolve } from '$app/paths';
@@ -128,6 +129,8 @@
 		if (step === 'steps' && at > 0) at -= 1;
 		else step = 'why';
 	};
+
+	tabName(() => 'Get started');
 </script>
 
 {#snippet problem()}

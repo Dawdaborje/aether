@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **The browser tab names the page**: `Ada Example - Employee | Your app` for a record, `Employees | Your app` for a list. It was only the application's name. While a page loads it says `Loading...`.
 - **Tabs inside a tab.** A `<notebook>` in a tab keeps its place in the address as `tab2`, so a refresh reopens both.
 - **A button block can ask for a second tap**: `again` holds the words it then shows, for a link that cannot be undone.
 - **Fast paging with `after`.** `db::find` takes `after`, a record id, and returns the records after it in id order. The last page of a long

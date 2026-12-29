@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -141,6 +142,8 @@
 				recovery = body.recovery_codes;
 			}
 		);
+
+	tabName(() => 'Two-step sign-in');
 </script>
 
 <div class="mx-auto flex min-h-[70vh] w-full max-w-md flex-col justify-center px-4 py-10">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
@@ -244,6 +245,8 @@
 			working = false;
 		}
 	}
+
+	tabName(() => 'Set up');
 </script>
 
 <CsrfErrorModal bind:reason={csrf} />

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { PageNode } from '$lib/dsl/types';
 	import ControlPanel from '$lib/components/layout/shell/ControlPanel.svelte';
+	import { pageName, tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { navHref } from '$lib/components/layout/nav';
 	import { subscribeDataChanged } from '$lib/pages/liveRefresh';
@@ -18,9 +19,20 @@
 	/** `<page shell="none">`: no title bar and no sheet; the page fills the area and its panes scroll by themselves. */
 	const bare = $derived(node.shell === 'none');
 
+	const hasPanel = $derived(!bare && Boolean(node.route && node.title));
+	const crumbs = $derived([
+		{
+			label:
+				String(chrome.recordName ?? chrome.headingName ?? node.title ?? '') +
+				(chrome.dirty ? ' *' : ''),
+			kind: node.title ? String(node.title) : undefined
+		}
+	]);
+	tabName(() => (hasPanel ? null : pageName(crumbs)));
+
 	// Forms on this page use the title bar for Save and buttons when there is one.
 	$effect.pre(() => {
-		chrome.hasBar = !bare && Boolean(node.route && node.title);
+		chrome.hasBar = hasPanel;
 		return () => {
 			chrome.hasBar = false;
 		};
@@ -53,8 +65,8 @@
 		{/each}
 	</section>
 {:else}
-	{#if node.route && node.title}
-		<ControlPanel crumbs={[{ label: String(chrome.recordName ?? node.title) + (chrome.dirty ? ' *' : '') }]}>
+	{#if hasPanel}
+		<ControlPanel {crumbs}>
 			{#snippet actions()}
 				{#if chrome.createHref}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- navHref applies base -->

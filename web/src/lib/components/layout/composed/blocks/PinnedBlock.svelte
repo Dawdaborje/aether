@@ -3,6 +3,7 @@
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { uiPrefs } from '$lib/theme/uiPrefs.svelte';
 	import { navHref } from '../../nav';
+	import { pageTrail } from '../../pageTrail.svelte';
 	import { getShellState } from '../shellContext.svelte';
 
 	type Pin = { label: string; href: string };
@@ -14,9 +15,9 @@
 		const base = navHref('/');
 		const path = page.url.pathname;
 		const rel = path.startsWith(base) ? `/${path.slice(base.length)}`.replace('//', '/') : path;
-		if (shell.onApps || rel === '/') return null;
+		if (shell.onApps || rel === '/' || !pageTrail.name) return null;
 		return {
-			label: shell.openApp ? `${shell.openApp}: ${document.title}` : document.title,
+			label: shell.openApp ? `${shell.openApp}: ${pageTrail.name}` : pageTrail.name,
 			href: rel
 		};
 	});

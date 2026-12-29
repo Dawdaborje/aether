@@ -34,6 +34,8 @@ export class PageChrome {
 	hasBar = $state(false);
 	/** The name of the record the page's main form shows; it replaces the page title in the breadcrumb. */
 	recordName = $state<string | null>(null);
+	/** The same from the page's heading, for a record page whose form is not open or that has none. */
+	headingName = $state<string | null>(null);
 	/** The page's main form holds changes that are not saved. */
 	dirty = $state(false);
 	createLabel = $state('New');
@@ -129,6 +131,7 @@ export class PageChrome {
 	clear(): void {
 		this.createHref = null;
 		this.recordName = null;
+		this.headingName = null;
 		this.createLabel = 'New';
 		this.searchable = false;
 		this.query = '';
