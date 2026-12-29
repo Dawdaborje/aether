@@ -62,7 +62,7 @@ export function pictureUrl(answer: unknown): string | null {
 
 /**
  * An address on the visitor's own network: a private IPv4 address, a name that only such a network knows, or the name of
- * this site's own router: `http://acme-wifi.example.com` when this page is on `acme.example.com`.
+ * this site's own router: `https://acme-wifi.example.com` (or http) when this page is on `acme.example.com`.
  */
 export function isLocalAddress(
 	value: unknown,
@@ -82,7 +82,7 @@ export function isLocalAddress(
 		return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 	}
 	const [name, ...domain] = here.split('.');
-	if (domain.length > 1 && url.protocol === 'http:' && !url.port)
+	if (domain.length > 1 && !url.port)
 		if (url.hostname === `${name}-wifi.${domain.join('.')}`) return true;
 	return /^[a-z0-9-]+(\.(lan|local|home))?$/i.test(url.hostname);
 }

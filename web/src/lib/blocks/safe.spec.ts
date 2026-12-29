@@ -66,10 +66,12 @@ describe('links of a block', () => {
 	it("knows the site's own router by its name, and no other", () => {
 		const own = 'http://acme-wifi.example.com/login?username=A';
 		expect(isLocalAddress(own, 'acme.example.com')).toBe(true);
+		expect(isLocalAddress(own.replace('http:', 'https:'), 'acme.example.com')).toBe(true);
 		expect(isLocalAddress(own, 'other.example.com')).toBe(false);
 		expect(isLocalAddress(own, 'acme.example')).toBe(false);
 		for (const bad of [
-			'https://acme-wifi.example.com/',
+			'https://other-wifi.example.com/',
+			'https://acme-wifi.example.com:8443/',
 			'http://acme-wifi.example.com:8080/',
 			'http://acme-wifi.example.com.evil.example/',
 			'http://x@acme-wifi.example.com/'
