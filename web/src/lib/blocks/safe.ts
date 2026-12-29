@@ -119,6 +119,20 @@ export function fragmentValues(hash: string, names: string[]): Record<string, st
 	);
 }
 
+/** What kind of device this browser says it runs on. One of these words, never the browser's own text. */
+export function deviceType(
+	agent = navigator.userAgent,
+	touchPoints = navigator.maxTouchPoints
+): string | undefined {
+	if (/iPhone|iPod/.test(agent)) return 'iPhone';
+	// An iPad calls itself a Mac, but no Mac has a touch screen.
+	if (/iPad/.test(agent) || (/Macintosh/.test(agent) && touchPoints > 1)) return 'iPad';
+	if (/Android/.test(agent)) return /Mobile/.test(agent) ? 'Android phone' : 'Android tablet';
+	if (/Windows/.test(agent)) return 'Windows PC';
+	if (/Macintosh/.test(agent)) return 'Mac';
+	return undefined;
+}
+
 const REMEMBERED = 'aether_kept_';
 
 /** Keeps short values in this browser's cookies for 24 hours, for a form field with the same `remember`. An empty one is forgotten. */

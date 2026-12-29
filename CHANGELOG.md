@@ -7,6 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A guest page can say what kind of device it is on**: `send="device_type"` on `<blocks>` gives `source` a word such as `iPhone`.
 - **The browser tab names the page**: `Ada Example - Employee | Your app` for a record, `Employees | Your app` for a list. It was only the application's name. While a page loads it says `Loading...`.
 - **Tabs inside a tab.** A `<notebook>` in a tab keeps its place in the address as `tab2`, so a refresh reopens both.
 - **A button block can ask for a second tap**: `again` holds the words it then shows, for a link that cannot be undone.

@@ -706,7 +706,7 @@ checks protect the visitor, not your data.
 | `name` | Which page to ask for. |
 | `picture` | The function that answers one picture: `{ id }` → `{ "type": "image/png", "data": "<base64>" }` (png, jpeg, webp). Each is asked for once. |
 | `fragment` | Values read after the `#` of the address, such as `#time=60`. They are used in the browser and never sent to the server, but for those `send` names. |
-| `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. |
+| `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. The name `device_type` needs no `fragment`: the browser fills in `iPhone`, `iPad`, `Android phone`, `Android tablet`, `Windows PC` or `Mac`, or leaves it out. |
 
 `source` answers `{ theme, blocks, values, remember, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
 `remember` keeps short values in the visitor's cookies for 24 hours, such as `{ code: "ABCD-2345" }`: a form field with `remember: "code"`

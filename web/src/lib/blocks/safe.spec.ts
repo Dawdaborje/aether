@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import {
+	deviceType,
 	formatValue,
 	fragmentValues,
 	hrefOf,
@@ -130,6 +131,21 @@ describe('values', () => {
 			time: '90',
 			code: 'AB+C'
 		});
+	});
+
+	it('names the kind of device, for a phone that keeps its name to itself', () => {
+		const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15';
+		expect(deviceType('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) Mobile/15E148')).toBe(
+			'iPhone'
+		);
+		expect(deviceType(mac, 5)).toBe('iPad');
+		expect(deviceType(mac, 0)).toBe('Mac');
+		expect(deviceType('Mozilla/5.0 (Linux; Android 10; K) Chrome/140 Mobile Safari')).toBe(
+			'Android phone'
+		);
+		expect(deviceType('Mozilla/5.0 (Linux; Android 13) Chrome/140 Safari')).toBe('Android tablet');
+		expect(deviceType('Mozilla/5.0 (Windows NT 10.0; Win64; x64)')).toBe('Windows PC');
+		expect(deviceType('curl/8')).toBeUndefined();
 	});
 
 	it('writes them for people', () => {

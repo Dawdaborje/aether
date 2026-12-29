@@ -35,6 +35,24 @@ describe('<blocks>', () => {
 		expect(call).toHaveBeenCalledWith('src', { r: '1', page: 'login' }, { quiet: true });
 	});
 
+	it('says what kind of device it is only when the page asks for it', async () => {
+		call.mockResolvedValue({ ok: true, data: { blocks: [] } });
+		vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+			'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7)'
+		);
+		await render(BlocksWidget, {
+			node: { type: 'blocks', source: 'src', name: 'paid', send: 'device_type' }
+		});
+		await until(() =>
+			expect(call).toHaveBeenCalledWith(
+				'src',
+				{ r: '1', page: 'paid', device_type: 'iPhone' },
+				{ quiet: true }
+			)
+		);
+		vi.restoreAllMocks();
+	});
+
 	it('draws icons in buttons, and links in a header', async () => {
 		const link = { kind: 'phone', value: '7700000' };
 		await show([

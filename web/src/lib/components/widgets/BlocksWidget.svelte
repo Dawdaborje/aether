@@ -4,7 +4,13 @@
 	import BlockPage from '$lib/blocks/BlockPage.svelte';
 	import type { BlockHost } from '$lib/blocks/BlockList.svelte';
 	import { pictureStore } from '$lib/blocks/pictures.svelte';
-	import { fragmentValues, isLocalAddress, remember, remembered } from '$lib/blocks/safe';
+	import {
+		deviceType,
+		fragmentValues,
+		isLocalAddress,
+		remember,
+		remembered
+	} from '$lib/blocks/safe';
 	import type { Block } from '$lib/blocks/tree';
 	import { navHref } from '$lib/components/layout/nav';
 	import type { PageNode } from '$lib/dsl/types';
@@ -52,9 +58,16 @@
 				return value ? [[name, value]] : [];
 			})
 		);
+		const device = list(text(node.send)).includes('device_type') ? deviceType() : undefined;
 		const result = await page.call(
 			fn,
-			{ ...kept, ...JSON.parse(sent), ...page.args, page: text(node.name) ?? '' },
+			{
+				...(device && { device_type: device }),
+				...kept,
+				...JSON.parse(sent),
+				...page.args,
+				page: text(node.name) ?? ''
+			},
 			{ quiet: true }
 		);
 		// Visitors get plain words here, not the app's error dialog. A failed refresh leaves what is on screen and asks again.
