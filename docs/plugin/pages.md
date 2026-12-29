@@ -775,6 +775,9 @@ may hold elements of its own (a price list, say) that its functions turn into th
   `table` (`rows`, `columns`: its largest size, `max`: letters in a cell; the value is the `cells` of a `table` block) or
   `background` (for the look).
 
+**Old browsers.** The app needs a browser from 2022 or later. An older one gets the same blocks drawn by `web/static/lite.js`, without icons. Nothing in a
+plugin changes for it. A new kind of block, or a new rule in `web/src/lib/blocks`, belongs in that file too.
+
 ## Pages that fill the window: `shell`, `panes`, optional route values and `query`
 
 Most pages are one scrolling sheet under a title bar. An app made of several regions (a channel list, the messages, a

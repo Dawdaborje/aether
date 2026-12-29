@@ -13,11 +13,20 @@
 		     colour. Mirrors themeStore: the viewer's choice, else the last theme's mode, else the system. -->
 		<script>
 			try {
-				var m = localStorage.getItem('aether-color-mode') || localStorage.getItem('aether-theme-color-mode');
-				var dark = m === 'dark' || (m !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+				var m =
+					localStorage.getItem('aether-color-mode') ||
+					localStorage.getItem('aether-theme-color-mode');
+				var dark =
+					m === 'dark' || (m !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
 				document.documentElement.classList.toggle('dark', dark);
 				document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
 			} catch (e) {}
+		</script>
+		<!-- A browser from before 2022 cannot run the app: it stops here, and lite.js draws the pages guests see.
+		     `plaintext` turns all that follows into words nobody sees, so nothing of the app runs. -->
+		<script>
+			if (!window.CSSLayerBlockRule)
+				document.write('<script src="%sveltekit.assets%/lite.js"><\/script><plaintext hidden>');
 		</script>
 		%sveltekit.head%
 	</head>

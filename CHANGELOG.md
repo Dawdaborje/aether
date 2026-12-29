@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **Guest pages open on old phones.** A browser from before 2022 showed a white page. Now it gets a light version of the pages made of blocks, such as Wi-Fi sign-in:
+  the same design, plans and payment, in code it can run. Any other page says that the browser is too old. It works from about Android 7.1.
 - **Administration in the home menu, the search and a theme's bar**, for administrators who are no super user. It was only in the menu bar. A member's page opens for them too, and the Users page no longer shows "super user access required".
 - **A guest page can say what kind of device it is on**: `send="device_type"` on `<blocks>` gives `source` a word such as `iPhone`.
 - **The browser tab names the page**: `Ada Example - Employee | Your app` for a record, `Employees | Your app` for a list. It was only the application's name. While a page loads it says `Loading...`.
