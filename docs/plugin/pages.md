@@ -213,7 +213,7 @@ is the plural noun in empty/search hints. `fills="currency_code"` (names separat
 |---|---|
 | `<group title cols>` | A titled section. `cols` is `1`, `2` (default), or `3`. |
 | `colspan` / `span` on a child | `2`, `3`, or `full` to span the section width. |
-| `<notebook><page title>` | Tabs; each `<page>` is one tab body. |
+| `<notebook><page title>` | Tabs; each `<page>` is one tab body, and may hold a `<notebook>` of its own. |
 
 ### The form's top bar: Save, buttons and state
 
