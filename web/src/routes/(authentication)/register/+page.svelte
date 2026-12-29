@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -112,6 +113,8 @@
 			else await gotoLanding(me?.user, { replaceState: true });
 		});
 	};
+
+	tabName(() => 'Create your account');
 </script>
 
 {#snippet problem()}

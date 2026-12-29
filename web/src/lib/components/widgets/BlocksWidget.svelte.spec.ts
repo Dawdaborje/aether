@@ -35,6 +35,71 @@ describe('<blocks>', () => {
 		expect(call).toHaveBeenCalledWith('src', { r: '1', page: 'login' }, { quiet: true });
 	});
 
+	it('says what kind of device it is only when the page asks for it', async () => {
+		call.mockResolvedValue({ ok: true, data: { blocks: [] } });
+		vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+			'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7)'
+		);
+		await render(BlocksWidget, {
+			node: { type: 'blocks', source: 'src', name: 'paid', send: 'device_type' }
+		});
+		await until(() =>
+			expect(call).toHaveBeenCalledWith(
+				'src',
+				{ r: '1', page: 'paid', device_type: 'iPhone' },
+				{ quiet: true }
+			)
+		);
+		vi.restoreAllMocks();
+	});
+
+	it('draws icons in buttons, and links in a header', async () => {
+		const link = { kind: 'phone', value: '7700000' };
+		await show([
+			{ id: 'h', type: 'band', title: 'Cafe', links: [{ text: 'Call us', icon: 'phone', link }] },
+			{ id: 'b', type: 'button', text: 'Go', icon: 'arrow-right', link }
+		]);
+		await until(() => expect(body().querySelector('.band a')).not.toBeNull());
+		expect(body().querySelector('.band a')?.getAttribute('href')).toBe('tel:7700000');
+		expect(body().querySelectorAll('.band a svg, a.button svg').length).toBe(3);
+	});
+
+	it('keeps the place of a logo that is not here yet', async () => {
+		await show([{ id: 'h', type: 'band', title: 'Cafe', image: 'late' }]);
+		await until(() => expect(body().querySelector('.band .wait')).not.toBeNull());
+		expect(body().querySelector<HTMLElement>('.band .wait')?.offsetHeight).toBeGreaterThan(90);
+	});
+
+	it('sends a kept value, and forgets it before the form is drawn', async () => {
+		document.cookie = 'aether_kept_code=OLD-2345; Path=/';
+		call.mockResolvedValue({
+			ok: true,
+			data: {
+				remember: { code: '' },
+				blocks: [
+					{
+						id: 'f',
+						type: 'form',
+						function: 'connect',
+						button: 'Connect',
+						fields: [{ name: 'code', label: 'Code', type: 'code', remember: 'code' }]
+					}
+				]
+			}
+		});
+		await render(BlocksWidget, {
+			node: { type: 'blocks', source: 'src', name: 'login', fragment: 'code', send: 'code' }
+		});
+		await until(() => expect(body().querySelector('form input')).not.toBeNull());
+		expect(call).toHaveBeenCalledWith(
+			'src',
+			{ code: 'OLD-2345', r: '1', page: 'login' },
+			{ quiet: true }
+		);
+		expect(body().querySelector<HTMLInputElement>('form input')?.value).toBe('');
+		expect(document.cookie).not.toContain('aether_kept_code');
+	});
+
 	it('draws nothing for a block it does not know, and no button without a safe place to go', async () => {
 		await show([
 			{ id: 'a', type: 'html', text: 'SECRET' },

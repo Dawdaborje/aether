@@ -4,7 +4,13 @@
 	import BlockPage from '$lib/blocks/BlockPage.svelte';
 	import type { BlockHost } from '$lib/blocks/BlockList.svelte';
 	import { pictureStore } from '$lib/blocks/pictures.svelte';
-	import { fragmentValues, isLocalAddress, remember } from '$lib/blocks/safe';
+	import {
+		deviceType,
+		fragmentValues,
+		isLocalAddress,
+		remember,
+		remembered
+	} from '$lib/blocks/safe';
 	import type { Block } from '$lib/blocks/tree';
 	import { navHref } from '$lib/components/layout/nav';
 	import type { PageNode } from '$lib/dsl/types';
@@ -15,7 +21,7 @@
 	 * blocks a plugin answers, for pages people design themselves. `source` gets the page's values and `page` (the
 	 * `name`) and answers `{ theme, blocks, values, remember, refresh_secs }`. `fragment` names values read after the `#` of the
 	 * address, which never reach the server, but for those `send` names too: `source` gets them in the request's body, so a
-	 * page can ask for live figures. Blocks are data: words are drawn as words, never as HTML.
+	 * page can ask for live figures. One the address does not have is sent as `remember` kept it. Blocks are data: words are drawn as words, never as HTML.
 	 */
 	let { node }: { node: PageNode } = $props();
 
@@ -40,21 +46,28 @@
 	let failed = $state('');
 	let hash = $state(location.hash);
 	/** As JSON, so the page asks again when one of these changes and not for the rest of the `#`. */
-	const sent = $derived(
-		JSON.stringify(
-			fragmentValues(
-				hash,
-				list(text(node.send)).filter((n) => names.includes(n))
-			)
-		)
-	);
+	const sending = $derived(list(text(node.send)).filter((n) => names.includes(n)));
+	const sent = $derived(JSON.stringify(fragmentValues(hash, sending)));
 
 	async function load() {
 		const fn = text(node.source);
 		if (!page || !fn) return;
+		const kept = Object.fromEntries(
+			sending.flatMap((name) => {
+				const value = remembered(name);
+				return value ? [[name, value]] : [];
+			})
+		);
+		const device = list(text(node.send)).includes('device_type') ? deviceType() : undefined;
 		const result = await page.call(
 			fn,
-			{ ...JSON.parse(sent), ...page.args, page: text(node.name) ?? '' },
+			{
+				...(device && { device_type: device }),
+				...kept,
+				...JSON.parse(sent),
+				...page.args,
+				page: text(node.name) ?? ''
+			},
 			{ quiet: true }
 		);
 		// Visitors get plain words here, not the app's error dialog. A failed refresh leaves what is on screen and asks again.

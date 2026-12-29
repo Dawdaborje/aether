@@ -45,8 +45,10 @@
 		let bytes: Promise<ArrayBuffer> | null = null;
 		return {
 			file: target,
-			objectUrl: () => mediaObjectUrl(target.key),
-			bytes: () => (bytes ??= mediaBytes(target)),
+			// shortcut: the address of a made file is kept until the page closes, free it if pages show many
+			objectUrl: async () =>
+				target.blob ? URL.createObjectURL(target.blob) : mediaObjectUrl(target.key),
+			bytes: () => (bytes ??= target.blob ? target.blob.arrayBuffer() : mediaBytes(target)),
 			text: (limit) => mediaText(target, limit),
 			setPrint: (fn) => (printFn = fn)
 		};
@@ -59,7 +61,7 @@
 		extracted = null;
 		extractError = null;
 		actionError = null;
-		printFn = null;
+		// Not `printFn`: the viewer has set it by now, and clears it itself.
 	});
 
 	const client = useQueryClient();
@@ -99,7 +101,7 @@
 				><AppIcon name="printer" /></Button
 			>
 		{/if}
-		{#if def?.canExtract}
+		{#if def?.canExtract && !file.blob}
 			<Button
 				size="xs"
 				variant={showText ? 'secondary' : 'ghost'}

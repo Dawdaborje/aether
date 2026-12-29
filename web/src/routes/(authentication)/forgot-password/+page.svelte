@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import { resolve } from '$app/paths';
 	import ScreenView from '$lib/components/auth/ScreenView.svelte';
 	import { themeStore } from '$lib/theme/themeStore.svelte';
 
 	const screen = $derived(themeStore.theme.shell?.screens?.['forgot-password'] ?? null);
+
+	tabName(() => 'Forgot your password?');
 </script>
 
 {#snippet notice()}

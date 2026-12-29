@@ -59,8 +59,6 @@
 			.join(', ');
 </script>
 
-<svelte:head><title>Edge</title></svelte:head>
-
 <section class="space-y-6">
 	<header class="space-y-1">
 		<h2 class="text-lg font-semibold tracking-tight">Edge</h2>

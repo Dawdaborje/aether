@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { filesOf, formatSize, isMediaFile, legacyImageSrc } from './api';
+import { filesOf, formatSize, isMediaFile, legacyImageSrc, madeFile, mediaText } from './api';
 
 const file = { key: 'media/2026/10/ab.png', name: 'a.png', mime: 'image/png', size: 10 };
 
@@ -9,6 +9,19 @@ describe('media values', () => {
 		expect(isMediaFile({ ...file, key: 'plugins/x/a.png' })).toBe(false);
 		expect(isMediaFile('media/2026/a.png')).toBe(false);
 		expect(isMediaFile(null)).toBe(false);
+	});
+
+	it('takes a file a function just made, which is not on the server', async () => {
+		const made = madeFile({
+			filename: 'v.pdf',
+			content_type: 'application/pdf',
+			data: btoa('%PDF')
+		});
+		expect(made).toMatchObject({ name: 'v.pdf', mime: 'application/pdf', size: 4 });
+		expect(await mediaText(made!, 2)).toEqual({ text: '%P', cut: true });
+		expect(isMediaFile(made)).toBe(false);
+		expect(madeFile(null)).toBeNull();
+		expect(madeFile(file)).toBeNull();
 	});
 
 	it('reads one file, a list, or nothing', () => {

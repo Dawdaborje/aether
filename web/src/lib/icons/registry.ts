@@ -1,4 +1,5 @@
 import type { Component } from 'svelte';
+import WifiIcon from 'carbon-icons-svelte/lib/Wifi.svelte';
 import MeterIcon from 'carbon-icons-svelte/lib/Meter.svelte';
 import NotificationNewIcon from 'carbon-icons-svelte/lib/NotificationNew.svelte';
 import ActivityIcon from 'carbon-icons-svelte/lib/Activity.svelte';
@@ -316,6 +317,7 @@ export const defaultIcons = {
 	smile: FaceSatisfiedIcon,
 	ticket: TicketIcon,
 	zap: LightningIcon,
+	wifi: WifiIcon,
 	workflow: FlowIcon,
 	sparkles: MagicWandIcon,
 	'key-round': ApiIcon,

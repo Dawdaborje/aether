@@ -213,7 +213,7 @@ is the plural noun in empty/search hints. `fills="currency_code"` (names separat
 |---|---|
 | `<group title cols>` | A titled section. `cols` is `1`, `2` (default), or `3`. |
 | `colspan` / `span` on a child | `2`, `3`, or `full` to span the section width. |
-| `<notebook><page title>` | Tabs; each `<page>` is one tab body. |
+| `<notebook><page title>` | Tabs; each `<page>` is one tab body, and may hold a `<notebook>` of its own. |
 
 ### The form's top bar: Save, buttons and state
 
@@ -680,7 +680,8 @@ Call payload (plus route params): `{ "start", "end", "scale": "month" }`.
 
 `<viewer source="get_file" height="480"/>` shows a file inline with the [universal viewer](../architecture/document_viewer.md).
 `source` is a function of the plugin, called with the page's route values, that returns a stored file
-(`{ "key", "name", "mime", "size" }`, the value of a file field) or `{ "file": ... }`. Without `source`, give the file with
+(`{ "key", "name", "mime", "size" }`, the value of a file field) or `{ "file": ... }`, or a file it just made
+(`{ "filename", "content_type", "data" }`, as `document::render` answers), which is shown, printed and downloaded without being stored. Without `source`, give the file with
 `key`, `name`, `mime` and `size`. `height` is in pixels (120 to 1200, default 480). A file field on a form opens the
 same viewer in a side panel that steps through the record's files, with a link to the full page at `/view/<key>`.
 
@@ -705,11 +706,12 @@ checks protect the visitor, not your data.
 | `name` | Which page to ask for. |
 | `picture` | The function that answers one picture: `{ id }` → `{ "type": "image/png", "data": "<base64>" }` (png, jpeg, webp). Each is asked for once. |
 | `fragment` | Values read after the `#` of the address, such as `#time=60`. They are used in the browser and never sent to the server, but for those `send` names. |
-| `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. |
+| `send` | Which of the `fragment` values `source` gets too, in the request's body and never in an address, such as `send="code"`. With `refresh_secs` the page then shows live figures. Anyone can send any value: the function must check it. The name `device_type` needs no `fragment`: the browser fills in `iPhone`, `iPad`, `Android phone`, `Android tablet`, `Windows PC` or `Mac`, or leaves it out. |
 
 `source` answers `{ theme, blocks, values, remember, refresh_secs }`. With `refresh_secs` (2 or more) the page asks again after that time.
-`remember` keeps short values in the visitor's cookies for 30 days, such as `{ code: "ABCD-2345" }`: a form field with `remember: "code"`
-starts with it. Any page of this address can read them, so keep nothing secret there.
+`remember` keeps short values in the visitor's cookies for 24 hours, such as `{ code: "ABCD-2345" }`: a form field with `remember: "code"`
+starts with it. An empty value makes the browser forget it. A `send` name that the address does not have is sent as it was kept, so `source` can check
+it first. Any page of this address can read them, so keep nothing secret there.
 When a function fails, its message is shown on the page itself: write it for visitors.
 
 `theme`: `accent`, `text`, `card` (colours as `#rrggbb`), `font` (`plex`, `noto`, `system`, `serif`, `rounded`, `mono`), `radius`
@@ -721,12 +723,13 @@ Each block has a `type` and an `id` that is unique on the page. An unknown type 
 |---|---|
 | `heading`, `text` | `text`, `size` (`s`, `m`, `l`), `align` (`left`, `center`, `right`), `color` |
 | `image` | `image` (a picture's id), `alt`, `size`, `align` |
-| `button` | `text`, `link`, `style` (`filled`, `outline`), `width` (`full`, `auto`), `color`, `logo`. Not drawn when the link is not safe. |
+| `band` | A page's coloured header: `title`, `subtitle`, `image`, `alt`, `links`: `[{ text, icon, link }]`, small links under them such as a phone number |
+| `button` | `text`, `link`, `style` (`filled`, `outline`, `link`), `width` (`full`, `auto`), `color`, `logo` (a bridge's), `icon` (an Aether icon's name), `again` (words that ask for a second tap before the link opens). Not drawn when the link is not safe. |
 | `columns` | `left`, `right`: lists of blocks |
 | `table` | `cells`: rows of words, all of the same length; `header`: the first row is a heading |
 | `space`, `line` | `size` for a space |
-| `form` | `function`, `button`, `logo`, `fields`: `[{ name, label, type }]` (`text`, `code`, `tel`, or `choice` with `options`: `[{ value, label, logo }]`, the first one picked). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
-| `cards` | `items`: `[{ title, detail, note, badge, action, link }]` (`badge`: a word such as Recommended; that card stands out and is as wide as the page, unless there are only two: they stand side by side. One or two cards have their text centred. `action`: words such as Buy now, drawn as a button in the card), `layout` (`cards`, `list`), `empty` |
+| `form` | `function`, `button`, `logo`, `icon`, `fields`: `[{ name, label, type, placeholder }]` (`text`, `code`, `tel`, or `choice` with `options`: `[{ value, label, logo }]`, the first one picked). Calls the function with the page's values and what was typed. It may answer `open_url` (opened in the same tab) or `open_page`; without either the page is asked for again. |
+| `cards` | `items`: `[{ title, detail, note, badge, mark, action, icon, link }]` (`mark`: the icon before the title, `icon`: the one in the button) (`badge`: a word such as Recommended; that card stands out and is as wide as the page, unless there are only two: they stand side by side. One or two cards have their text centred. `action`: words such as Buy now, drawn as a button in the card), `layout` (`cards`, `list`), `empty` |
 | `logos` | `text`, `items`: `[{ logo, label }]`: small logos with their names in a row, such as the ways to pay. `logo` is a bridge's, as on a button |
 | `code` | `text`, drawn large and selected with one tap |
 | `figure` | `label`, `value` or `from`, `format` (`duration` in seconds, `bytes`), `of` for the whole it is part of: bytes then say `120 MB of 5 GB`, and `bar: true` draws a bar. Not drawn without a value. |

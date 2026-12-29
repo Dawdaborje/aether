@@ -33,10 +33,12 @@ export function themeStyle(theme: unknown): string {
 	const back = (t.background ?? {}) as Record<string, unknown>;
 	const accent = colorOf(t.accent);
 	const radius = Number(t.radius);
+	const accent2 = colorOf(t.accent2) ?? accent;
 	const vars: [string, string | undefined][] = [
 		['--b-accent', accent],
 		['--b-on-accent', accent && inkOn(accent)],
-		['--b-accent2', colorOf(t.accent2)],
+		['--b-accent2', accent2],
+		['--b-on-accent2', accent2 && inkOn(accent2)],
 		['--b-text', colorOf(t.text)],
 		['--b-card', colorOf(t.card)],
 		['--b-back', colorOf(back.color)],
@@ -60,7 +62,7 @@ export function pictureUrl(answer: unknown): string | null {
 
 /**
  * An address on the visitor's own network: a private IPv4 address, a name that only such a network knows, or the name of
- * this site's own router: `http://acme-wifi.example.com` when this page is on `acme.example.com`.
+ * this site's own router: `https://acme-wifi.example.com` (or http) when this page is on `acme.example.com`.
  */
 export function isLocalAddress(
 	value: unknown,
@@ -80,7 +82,7 @@ export function isLocalAddress(
 		return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 	}
 	const [name, ...domain] = here.split('.');
-	if (domain.length > 1 && url.protocol === 'http:' && !url.port)
+	if (domain.length > 1 && !url.port)
 		if (url.hostname === `${name}-wifi.${domain.join('.')}`) return true;
 	return /^[a-z0-9-]+(\.(lan|local|home))?$/i.test(url.hostname);
 }
@@ -117,14 +119,28 @@ export function fragmentValues(hash: string, names: string[]): Record<string, st
 	);
 }
 
+/** What kind of device this browser says it runs on. One of these words, never the browser's own text. */
+export function deviceType(
+	agent = navigator.userAgent,
+	touchPoints = navigator.maxTouchPoints
+): string | undefined {
+	if (/iPhone|iPod/.test(agent)) return 'iPhone';
+	// An iPad calls itself a Mac, but no Mac has a touch screen.
+	if (/iPad/.test(agent) || (/Macintosh/.test(agent) && touchPoints > 1)) return 'iPad';
+	if (/Android/.test(agent)) return /Mobile/.test(agent) ? 'Android phone' : 'Android tablet';
+	if (/Windows/.test(agent)) return 'Windows PC';
+	if (/Macintosh/.test(agent)) return 'Mac';
+	return undefined;
+}
+
 const REMEMBERED = 'aether_kept_';
 
-/** Keeps short values in this browser's cookies for 30 days, for a form field with the same `remember`. */
+/** Keeps short values in this browser's cookies for 24 hours, for a form field with the same `remember`. An empty one is forgotten. */
 export function remember(values: unknown): void {
 	for (const [name, value] of Object.entries((values ?? {}) as Record<string, unknown>)) {
 		if (!/^[a-z_]{1,20}$/.test(name) || typeof value !== 'string' || value.length > 200) continue;
 		const secure = location.protocol === 'https:' ? '; Secure' : '';
-		document.cookie = `${REMEMBERED}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=2592000; SameSite=Lax${secure}`;
+		document.cookie = `${REMEMBERED}${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${value ? 86400 : 0}; SameSite=Lax${secure}`;
 	}
 }
 

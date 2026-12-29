@@ -25,6 +25,7 @@
 	import Self from './BlockList.svelte';
 	import BlockForm from './BlockForm.svelte';
 	import BlockLogo from './BlockLogo.svelte';
+	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { colorOf, formatValue, hrefOf, inkOn } from './safe';
 	import { leaving } from './leaving';
 	import { rowsOf } from './tree';
@@ -57,8 +58,14 @@
 
 	/** The button whose address is being opened: a second tap must not ask for it again. */
 	let opening = $state<string | null>(null);
+	/** The button that asked for a second tap (`again`). No dialog: a phone's Wi-Fi sign-in window may not show one. */
+	let asked = $state<string | null>(null);
 	async function follow(block: Block, event: MouseEvent) {
 		if (opening) return event.preventDefault();
+		if (str(block.again) && asked !== block.id) {
+			asked = block.id;
+			return event.preventDefault();
+		}
 		if ((block.link as { kind?: unknown } | undefined)?.kind !== 'local') return;
 		opening = block.id;
 		await leaving();
@@ -88,9 +95,19 @@
 	{:else if block.type === 'band'}
 		{@const url = host.picture(str(block.image))}
 		<div class="band">
-			{#if url}<img src={url} alt={str(block.title)} class="brand" />{/if}
+			{#if url}<img src={url} alt={str(block.alt) || str(block.title)} class="brand" />
+				<!-- Its place until it is here: a logo that comes late must not push the code box off the screen. -->
+			{:else if str(block.image)}<div class="brand wait"></div>{/if}
 			{#if str(block.title)}<strong>{str(block.title)}</strong>{/if}
 			{#if str(block.subtitle)}<span>{str(block.subtitle)}</span>{/if}
+			{#each list(block.links) as link, at (at)}
+				{@const href = hrefOf(link.link, host.values)}
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
+				{#if href}<a {href}
+						><i><AppIcon name={str(link.icon)} class="size-5" /></i><b>{str(link.text)}</b
+						>{#if href.startsWith('tel:')}<i><AppIcon name="phone" class="size-5" /></i>{/if}</a
+					>{/if}
+			{/each}
 		</div>
 	{:else if block.type === 'heading'}
 		<h2 class="{size(block)} {align(block)}" style:color={colorOf(block.color)}>
@@ -109,12 +126,18 @@
 				aria-busy={opening === block.id}
 				onclick={(event) => void follow(block, event)}
 				class:outline={block.style === 'outline'}
+				class:link={block.style === 'link'}
 				class:auto={block.width === 'auto'}
 				style:--b-accent={color}
 				style:--b-on-accent={color && inkOn(color)}
-				>{#if opening !== block.id}<BlockLogo name={block.logo} />{/if}{opening === block.id
+				>{#if opening !== block.id}<BlockLogo name={block.logo} /><AppIcon
+						name={str(block.icon)}
+						class="size-5"
+					/>{/if}{opening === block.id
 					? 'Loading…'
-					: str(block.text)}</a
+					: asked === block.id
+						? str(block.again)
+						: str(block.text)}</a
 			>
 		{/if}
 	{:else if block.type === 'table'}
@@ -150,10 +173,14 @@
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- hrefOf applies the base path -->
 					<a {href}>
 						{#if str(item.badge)}<span class="badge">{str(item.badge)}</span>{/if}
-						<strong>{str(item.title)}</strong>
+						<strong
+							><AppIcon name={str(item.mark)} class="size-5 shrink-0" />{str(item.title)}</strong
+						>
 						<span class="price">{str(item.detail)}</span>
 						{#if item.note}<small>{str(item.note)}</small>{/if}
-						{#if str(item.action)}<span class="act">{str(item.action)}</span>{/if}
+						{#if str(item.action)}<span class="act"
+								><AppIcon name={str(item.icon)} class="shrink-0" />{str(item.action)}</span
+							>{/if}
 					</a>
 				</li>
 			{:else}
@@ -162,8 +189,8 @@
 		</ul>
 	{:else if block.type === 'logos'}
 		<div class="logos">
-			{#if str(block.text)}<span>{str(block.text)}</span>{/if}
-			<ul>
+			{#if str(block.text)}<span class="lines">{str(block.text)}</span>{/if}
+			<ul style:--in-line={Math.min(list(block.items).length, 7)}>
 				{#each list(block.items) as item, at (at)}
 					<li><BlockLogo name={item.logo} />{str(item.label)}</li>
 				{/each}
@@ -295,7 +322,7 @@
 		min-height: 2.75rem;
 		padding: 0.5rem 1rem;
 		border: 2px solid var(--b-accent);
-		border-radius: var(--b-radius);
+		border-radius: calc(var(--b-radius) * 2.5);
 		background: var(--b-accent);
 		color: var(--b-on-accent);
 		font-weight: 600;
@@ -310,6 +337,13 @@
 		}
 		&.auto {
 			width: fit-content;
+		}
+		&.link {
+			align-self: center;
+			border: 0;
+			background: transparent;
+			color: inherit;
+			text-decoration: underline;
 		}
 	}
 	.band {
@@ -340,15 +374,48 @@
 		font-size: 0.95rem;
 		opacity: 0.92;
 	}
+	.band a {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.4rem;
+		/* Wider than the words above it: a number with its country code stays on one line on a phone. */
+		max-width: calc(100% + 1.5rem);
+		margin: 0.6rem -0.75rem 0;
+		padding: 0.2rem;
+		border-radius: 2rem;
+		background: #fff;
+		color: var(--b-accent2, var(--b-accent));
+		font-size: 0.8rem;
+		line-height: 1.2;
+		text-decoration: none;
+		i {
+			display: grid;
+			flex: none;
+			place-items: center;
+			width: 2.1rem;
+			height: 2.1rem;
+			border-radius: 50%;
+			background: var(--b-accent);
+			color: var(--b-on-accent);
+		}
+		b + i {
+			background: var(--b-accent2, var(--b-accent));
+			color: var(--b-on-accent2, var(--b-on-accent));
+		}
+	}
 	.band .brand {
-		width: 4.5rem;
-		height: 4.5rem;
+		width: 11rem;
+		height: 11rem;
 		margin-bottom: 0.25rem;
-		padding: 0.5rem;
-		border-radius: 50%;
+		padding: 1.4rem;
+		/* Not a border radius: that would also round off the picture inside the padding. */
+		clip-path: circle();
 		background: #fff;
 		object-fit: contain;
-		box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+	}
+	.band .wait {
+		visibility: hidden;
 	}
 	.space {
 		height: 1.5rem;
@@ -404,35 +471,52 @@
 			flex-direction: column;
 			gap: 0.25rem;
 			height: 100%;
-			padding: 0.9rem;
-			border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+			padding: 0.9rem 0.6rem;
+			border: 1.5px solid var(--b-accent);
 			border-radius: var(--b-radius);
+			background: linear-gradient(
+				transparent 45%,
+				color-mix(in srgb, var(--b-accent) 16%, transparent)
+			);
 			color: inherit;
 			text-decoration: none;
 		}
+		/* Every other one in the second colour. */
+		li:nth-child(even) {
+			--b-accent: var(--b-accent2);
+			--b-on-accent: var(--b-on-accent2);
+		}
 		strong {
+			display: flex;
+			align-items: center;
+			gap: 0.4rem;
 			font-size: 1.05rem;
 			line-height: 1.3;
 			overflow-wrap: anywhere;
 		}
 		.price {
-			font-size: 1.35rem;
-			font-weight: 700;
+			color: var(--b-accent);
+			font-size: 1.9rem;
+			font-weight: 800;
 			line-height: 1.2;
 			margin-bottom: 0.4rem;
 		}
 		.marked {
 			grid-column: 1 / -1;
 			a {
-				border: 2px solid var(--b-accent);
-				background: color-mix(in srgb, var(--b-accent) 7%, transparent);
+				border-width: 3px;
 			}
 		}
 		.act {
 			/* Down to the bottom, so the buttons of a row stand level. */
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			/* Narrow, so icon and words stay on one line on a phone. */
+			gap: 0.35rem;
 			margin-top: auto;
-			padding: 0.55rem 0.75rem;
-			border-radius: calc(var(--b-radius) / 1.5);
+			padding: 0.55rem 0.35rem;
+			border-radius: calc(var(--b-radius) * 2.5);
 			background: var(--b-accent);
 			color: var(--b-on-accent);
 			font-weight: 600;
@@ -456,6 +540,9 @@
 			.badge {
 				align-self: center;
 			}
+			strong {
+				justify-content: center;
+			}
 		}
 		/* Side by side, also when one is marked. Its badge lies on the edge, so the texts stand level. */
 		&.two {
@@ -474,20 +561,43 @@
 		align-items: center;
 		gap: 0.4rem;
 		font-size: 0.85rem;
+		/* All on one line, up to seven; into the card's edges, so the names still fit on a phone. */
 		ul {
-			display: flex;
-			flex-wrap: wrap;
+			display: grid;
+			grid-template-columns: repeat(var(--in-line), minmax(0, 5rem));
 			justify-content: center;
-			gap: 0.4rem 0.9rem;
-			margin: 0;
+			gap: 0.25rem;
+			width: calc(100% + 1.5rem);
+			margin: 0 -0.75rem;
 			padding: 0;
 			list-style: none;
 		}
 		li {
 			display: flex;
+			flex-direction: column;
 			align-items: center;
-			gap: 0.35rem;
+			gap: 0.25rem;
+			padding: 0.4rem 0 0.3rem;
+			border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+			border-radius: calc(var(--b-radius) / 2);
+			font-size: clamp(0.55rem, 2.4vw, 0.7rem);
 			font-weight: 600;
+			white-space: nowrap;
+		}
+		.lines {
+			display: flex;
+			align-items: center;
+			gap: 0.75rem;
+			width: 100%;
+			color: var(--b-accent2, var(--b-accent));
+			font-size: 0.95rem;
+			font-weight: 700;
+			&::before,
+			&::after {
+				content: '';
+				flex: 1;
+				border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+			}
 		}
 	}
 	.code {
@@ -598,6 +708,50 @@
 			font-size: 0.75rem;
 			text-align: center;
 			opacity: 0.6;
+		}
+	}
+
+	/* Tighter on a phone, see BlockPage. */
+	@media (max-width: 30rem) {
+		.band {
+			gap: 0.2rem;
+			margin-bottom: 0;
+			padding-block: 0.75rem;
+		}
+		.band .brand {
+			/* What the screen has left beside a header, two plans, ways to pay and a code box (31.75rem). */
+			width: 7rem;
+			width: clamp(4.5rem, 100svh - 31.75rem, 11rem);
+			height: auto;
+			aspect-ratio: 1;
+			margin-bottom: 0;
+			padding: 0.85rem;
+			padding: clamp(0.55rem, 12.5svh - 3.95rem, 1.4rem);
+		}
+		/* Follows the width, so these stay on one line on the narrowest phones. */
+		.band a {
+			margin-top: 0.3rem;
+			font-size: clamp(0.65rem, 3.5vw, 0.8rem);
+		}
+		h2:not(.s, .l) {
+			font-size: 1.3rem;
+		}
+		.cards a {
+			gap: 0;
+			padding-block: 0.5rem;
+		}
+		.cards strong {
+			font-size: clamp(0.8rem, 4.6vw, 1.05rem);
+		}
+		.cards .act {
+			font-size: clamp(0.75rem, 3.9vw, 1rem);
+		}
+		.cards .price {
+			margin-bottom: 0.25rem;
+			font-size: 1.6rem;
+		}
+		.logos {
+			gap: 0.25rem;
 		}
 	}
 </style>

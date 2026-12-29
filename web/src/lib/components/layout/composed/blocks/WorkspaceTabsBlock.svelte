@@ -4,6 +4,7 @@
 	import { uiPrefs } from '$lib/theme/uiPrefs.svelte';
 	import type { LayoutBlock } from '$lib/theme/types';
 	import { navHref } from '../../nav';
+	import { pageTrail } from '../../pageTrail.svelte';
 	import { getShellState } from '../shellContext.svelte';
 	import { textProp } from '../visibility';
 
@@ -22,8 +23,8 @@
 	// Every page the person opens becomes a tab (the oldest drops off past the limit).
 	$effect(() => {
 		const href = here;
-		if (shell.onApps || href === '/') return;
-		const title = document.title.split(' · ')[0] || href;
+		if (shell.onApps || href === '/' || pageTrail.name === null) return;
+		const title = pageTrail.name || href;
 		const known = tabs.find((tab) => tab.href === href);
 		if (known && known.title === title) return;
 		const next = known

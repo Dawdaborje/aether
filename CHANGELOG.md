@@ -7,8 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A guest page can say what kind of device it is on**: `send="device_type"` on `<blocks>` gives `source` a word such as `iPhone`.
+- **The browser tab names the page**: `Ada Example - Employee | Your app` for a record, `Employees | Your app` for a list. It was only the application's name. While a page loads it says `Loading...`.
+- **Tabs inside a tab.** A `<notebook>` in a tab keeps its place in the address as `tab2`, so a refresh reopens both.
+- **A button block can ask for a second tap**: `again` holds the words it then shows, for a link that cannot be undone.
 - **Fast paging with `after`.** `db::find` takes `after`, a record id, and returns the records after it in id order. The last page of a long
   list is as fast as the first.
+- **`<viewer>` shows a file a function just made**, such as the PDF of `document::render`, with its Print and Download buttons, without storing it.
 - **PDFs from templates.** `document::render` turns a [Typst](https://typst.app) template in a plugin's `documents/` folder and its data into a
   PDF, with the plugin's own pictures and fonts. See [Document generation](docs/architecture/document_generation.md).
 - **Export to PDF.** `export::run`, the Export window of a list and `aether export` write PDF files. A plugin can give a template, such as a sheet
@@ -18,7 +23,10 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
   `account_number`, so the customer does not choose again at Modem Pay. See [Pages](docs/plugin/pages.md#blocks-the-page).
 - **Data used, and of how much.** A figure in bytes on a page made of blocks now says its limit, such as `120 MB of 5 GB`, not only as a bar.
 - **A countdown in a table.** A column with `fieldType="countdown"` shows the time left until a date and time, every second.
-- **Values kept in the browser.** A page made of blocks can `remember` a short value, such as a voucher code, and a form starts with it.
+- **Values kept in the browser.** A page made of blocks can `remember` a short value, such as a voucher code, and a form starts with it. They are kept for 24 hours; an empty value makes the browser forget one, and a page can `send` a kept value to its `source` to check it first.
+- **Icons on block buttons.** A block's button, form and card take an `icon`; a button can look like a link, and a `band` takes `links`.
+- **Block pages are tighter on a phone**, so a sign-in page with two plans fits the screen without scrolling: the logo takes the height the screen has left. A header keeps the place of a logo that is still loading.
+- **`<viewer>` keeps its height.** Below a form it was squeezed to the space left over, so a PDF showed only a strip.
 - **Fix: a router known by name.** A page of blocks hid a button, and ignored a form's answer, that led to the site's own router by its name
   (`acme-wifi.example.com` for `acme.example.com`). Guests could not sign in from there.
 - **One or two cards on a page made of blocks.** A single card fills the width; two stand side by side, also when one has a `badge`. Their text is
@@ -40,6 +48,7 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Fixed
 
+- **The Print button of the file viewer** was missing: the viewer took it away as it opened the file.
 - **Large exports were cut off.** Each page of an export took longer than the one before, so a background export of more than about 150 000 rows
   ran out of time. Pages now take the same time however far the export is. The record API and MyAether lists that page with `after` gain the same.
 - **PDF tables were cut.** Downloads through `report::export` stopped after 45 rows and printed `?` for letters outside English. They now have as many

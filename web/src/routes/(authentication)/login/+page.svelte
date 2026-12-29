@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tabName } from '$lib/components/layout/pageTrail.svelte';
 	import AppIcon from '$lib/icons/AppIcon.svelte';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
@@ -162,6 +163,8 @@
 		const slug = nextSlug(page.url.searchParams.get('next'));
 		return resolve('/register') + (slug === null ? '' : `?next=${encodeURIComponent(`/${slug}`)}`);
 	});
+
+	tabName(() => 'Sign in');
 </script>
 
 <CsrfErrorModal bind:reason={csrf} />

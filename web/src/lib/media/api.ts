@@ -7,6 +7,19 @@ export interface MediaFile {
 	mime: string;
 	size: number;
 	sha256?: string;
+	/** A file a function just made, such as a PDF. It is only in this page: `key` names it here, not on the server. */
+	blob?: Blob;
+}
+
+/** The `{ filename, content_type, data }` a function answers with a file it made (`data` in base64), or null. */
+export function madeFile(value: unknown): (MediaFile & { blob: Blob }) | null {
+	const made = value as { filename?: unknown; content_type?: unknown; data?: unknown } | null;
+	if (!made || typeof made !== 'object' || typeof made.data !== 'string') return null;
+	const mime =
+		typeof made.content_type === 'string' ? made.content_type : 'application/octet-stream';
+	const blob = new Blob([Uint8Array.from(atob(made.data), (c) => c.charCodeAt(0))], { type: mime });
+	const name = typeof made.filename === 'string' ? made.filename : 'file';
+	return { key: `made/${crypto.randomUUID()}`, name, mime, size: blob.size, blob };
 }
 
 /** Largest file the server accepts. */
@@ -105,9 +118,13 @@ export function viewHref(file: Pick<MediaFile, 'key' | 'name' | 'mime' | 'size'>
 
 /** Save a file to the person's disk. */
 export async function downloadMedia(file: MediaFile): Promise<void> {
-	const response = await apiFetch(`/api/media/${file.key}?name=${encodeURIComponent(file.name)}`);
-	if (!response.ok) throw new Error(await errorOf(response));
-	const url = URL.createObjectURL(await response.blob());
+	let blob = file.blob;
+	if (!blob) {
+		const response = await apiFetch(`/api/media/${file.key}?name=${encodeURIComponent(file.name)}`);
+		if (!response.ok) throw new Error(await errorOf(response));
+		blob = await response.blob();
+	}
+	const url = URL.createObjectURL(blob);
 	const link = document.createElement('a');
 	link.href = url;
 	link.download = file.name;
@@ -168,9 +185,9 @@ export async function mediaText(
 	file: MediaFile,
 	limit = 1_000_000
 ): Promise<{ text: string; cut: boolean }> {
-	const response = await apiFetch(`/api/media/${file.key}?name=${encodeURIComponent(file.name)}`);
-	if (!response.ok) throw new Error(await errorOf(response));
-	const text = await response.text();
+	const text = file.blob
+		? await file.blob.text()
+		: new TextDecoder().decode(await mediaBytes(file));
 	return text.length > limit ? { text: text.slice(0, limit), cut: true } : { text, cut: false };
 }
 

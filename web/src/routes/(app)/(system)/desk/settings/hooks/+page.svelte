@@ -237,8 +237,6 @@
 	}
 </script>
 
-<svelte:head><title>Save hooks</title></svelte:head>
-
 <div class="space-y-6">
 	<header class="space-y-1">
 		<h1 class="text-2xl font-light tracking-tight">Save hooks</h1>

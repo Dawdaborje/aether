@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { getContext, setContext } from 'svelte';
 	import type { PageNode } from '$lib/dsl/types';
 	import PageRenderer from './PageRenderer.svelte';
 	import PluginScope from './PluginScope.svelte';
@@ -17,6 +18,10 @@
 			.toLowerCase()
 			.replace(/[^a-z0-9]+/g, '-')
 			.replace(/^-|-$/g, '');
+	/** Tabs inside a tab have a parameter of their own: `?tab=devices&tab2=found`. */
+	const level = (getContext<number>('notebook-level') ?? 0) + 1;
+	setContext('notebook-level', level);
+	const param = level === 1 ? 'tab' : `tab${level}`;
 	let active = $state('');
 
 	$effect(() => {
@@ -25,17 +30,17 @@
 			return;
 		}
 		if (!tabs.some((tab, i) => keyOf(tab, i) === active)) {
-			const wanted = page.url.searchParams.get('tab');
+			const wanted = page.url.searchParams.get(param);
 			const at = wanted ? tabs.findIndex((tab) => slugOf(tab) === wanted) : -1;
 			active = keyOf(tabs[Math.max(at, 0)]!, Math.max(at, 0));
 		}
 	});
 
-	// shortcut: one `tab` parameter per page, so two notebooks on one page share it; key it by notebook if that happens.
+	// shortcut: two notebooks side by side share a parameter; key it by notebook if that happens.
 	syncFilters(() => {
 		const at = tabs.findIndex((tab, i) => keyOf(tab, i) === active);
 		if (at < 0) return {};
-		return { tab: at === 0 ? null : slugOf(tabs[at]!) };
+		return { [param]: at === 0 ? null : slugOf(tabs[at]!) };
 	});
 </script>
 
