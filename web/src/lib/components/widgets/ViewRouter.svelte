@@ -12,6 +12,7 @@
 	import TreeViewWidget from './tree/TreeViewWidget.svelte';
 	import GanttViewWidget from './gantt/GanttViewWidget.svelte';
 	import MapViewWidget from './map/MapViewWidget.svelte';
+	import NetMapViewWidget from './netmap/NetMapViewWidget.svelte';
 	import FallbackWidget from './FallbackWidget.svelte';
 
 	let { node }: { node: PageNode } = $props();
@@ -37,6 +38,8 @@
 	<GanttViewWidget {node} />
 {:else if viewType === 'map'}
 	<MapViewWidget {node} />
+{:else if viewType === 'netmap'}
+	<NetMapViewWidget {node} />
 {:else if viewType === 'form'}
 	<FormViewWidget {node} />
 {:else if viewType === 'kanban'}

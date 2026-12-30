@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A `netmap` page view**: a plugin page can show its network three ways, switched by tab — a per-router **device** map (searchable router list, the chosen router's
+  devices drawn as status-coloured icons by kind), a real-world **map** (reusing the geographic map view) of rows that carry a location, and a **heat** view that recolours the
+  devices by a load figure with a flag for trouble. NetOps uses it for its Network map.
 - **A Requests page on the desk**, for super users: how many requests, how long they take, how much of that is the database, and the same for
   each address, user, organization and database command, with the slowest requests and the latest failures and their cause. Kept for 7 days. See
   [System health](docs/architecture/system_health.md#requests).
