@@ -72,6 +72,7 @@ describe('manageNavItems', () => {
 			'/desk/schedules',
 			'/desk/mantle',
 			'/desk/health',
+			'/desk/requests',
 			'/desk/bridges'
 		]);
 	});
@@ -116,6 +117,7 @@ describe('manageNavItems', () => {
 			'/desk/schedules',
 			'/desk/mantle',
 			'/desk/health',
+			'/desk/requests',
 			'/desk/bridges',
 			'/users',
 			'/roles',

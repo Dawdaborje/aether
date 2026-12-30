@@ -7,6 +7,9 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **A Requests page on the desk**, for super users: how many requests, how long they take, how much of that is the database, and the same for
+  each address, user, organization and database command, with the slowest requests and the latest failures and their cause. Kept for 7 days. See
+  [System health](docs/architecture/system_health.md#requests).
 - **Festive pages made of blocks.** New blocks `scene` (snow, fireworks, lanterns, confetti, stars, sparkles, balloons or hearts behind a heading) and `countdown`; a form can have a box to tick (`check`), and a card shows an old price crossed out (`was`).
 - **Guest pages open on old phones.** A browser from before 2022 showed a white page. Now it gets a light version of the pages made of blocks, such as Wi-Fi sign-in:
   the same design, plans and payment, in code it can run. Any other page says that the browser is too old. It works from about Android 7.1.

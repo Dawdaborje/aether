@@ -28,6 +28,7 @@ pub mod plugin_commands;
 pub mod plugin_record_api;
 pub mod record_favorites_api;
 pub mod record_titles_api;
+pub mod requests_api;
 pub mod routes;
 pub mod scheduler_api;
 pub mod super_users_api;

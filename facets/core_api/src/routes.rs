@@ -56,6 +56,7 @@ pub fn routes() -> Router<AppState> {
         .merge(crate::scheduler_api::routes())
         .merge(crate::mantle_api::routes())
         .merge(crate::health_api::routes())
+        .merge(crate::requests_api::routes())
         .merge(crate::audit_api::routes())
         .merge(crate::views_api::routes())
         .merge(crate::map_api::routes())

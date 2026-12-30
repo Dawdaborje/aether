@@ -83,6 +83,8 @@ pub async fn run_server(
     };
 
     aether_core_api::overlays_api::install(&state);
+    let figures_folder = state.config.app_dir.clone();
+    let request_figures = aether_core::request_stats::keep_in(&figures_folder);
 
     let core = match state.core().await {
         Ok(core) => core,
@@ -313,6 +315,8 @@ pub async fn run_server(
             }
         }
     }
+    request_figures.abort();
+    aether_core::request_stats::save_in(&figures_folder);
     discovery.abort();
     if let Some(task) = dev_reload {
         task.abort();

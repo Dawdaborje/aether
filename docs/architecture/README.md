@@ -16,7 +16,7 @@ These pages document the kernel and the platform features plugins build on. What
 | Doc | What it covers |
 |---|---|
 | [Mantle](mantle.md) | Working-set cache engine: labels, heat, warm-set tiers, desk inspector |
-| [System health](system_health.md) | The desk page and API that show whether the database, scheduler, plugin runtime and cache are working |
+| [System health](system_health.md) | The desk page and API that show whether the database, scheduler, plugin runtime and cache are working, and the figures of every request |
 | [Caching layer](cache.md) | Plugin-facing `cache::*`, Moka / Redis backends |
 | [Logging](logging.md) | Process log level, stderr vs `[logging]` file under `app_dir`, CLI overrides |
 | [Data isolation](data_isolation.md) | Who a plugin's records belong to (organization, a company, one person, every organization), where each is stored and how calls, jobs and caches keep them apart |

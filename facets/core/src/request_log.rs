@@ -15,6 +15,8 @@
 //! Secrets are never logged: cookie, authorization and similar headers, and
 //! query parameters such as `code` or `token`, are shown as `<redacted>`.
 //! Request and response bodies are not logged.
+//!
+//! The same middleware counts the request for the desk's Requests page (see [`crate::request_stats`]).
 
 use std::{
     net::SocketAddr,
@@ -22,7 +24,7 @@ use std::{
 };
 
 use axum::{
-    extract::{ConnectInfo, Request, State},
+    extract::{ConnectInfo, MatchedPath, Request, State},
     http::{HeaderMap, HeaderValue, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -110,6 +112,9 @@ pub async fn log_requests(
 
     let method = request.method().clone();
     let path = request.uri().path().to_string();
+    let route = request.extensions().get::<MatchedPath>().map(|matched| matched.as_str().to_string());
+    // The app's own files would hide everything else.
+    let counted = (!path.starts_with("/web")).then(|| crate::request_stats::begin(&request_id));
     let query = request.uri().query().map(redact_query);
     let target = match &query {
         Some(query) => format!("{path}?{query}"),
@@ -168,6 +173,9 @@ pub async fn log_requests(
 
     let status = response.status();
     let elapsed = started.elapsed();
+    if let Some(counted) = counted {
+        counted.finish(method.as_str(), route.as_deref(), &path, status.as_u16());
+    }
     let size = response
         .headers()
         .get(header::CONTENT_LENGTH)

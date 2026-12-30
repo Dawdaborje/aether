@@ -158,6 +158,13 @@ pub async fn identify(
 ) -> Result<Identity, IdentityError> {
     let started = std::time::Instant::now();
     let result = identify_inner(state, headers, peer, uri).await;
+    if let Ok(identity) = &result {
+        let user = match &identity.actor {
+            Actor::User(id) => id.as_str(),
+            _ => crate::request_stats::VISITOR,
+        };
+        crate::request_stats::caller(&identity.audit.request_id, user, &identity.org_db);
+    }
     log::debug!(
         "{} identify finished in {}ms ({})",
         headers
@@ -443,6 +450,7 @@ pub async fn identify_api(
     if !member {
         write_visit(state, &row.org_db, &row.id, &audit).await?;
     }
+    crate::request_stats::caller(&audit.request_id, &row.user, &row.org_db);
     Ok(Identity {
         org_db: row.org_db.clone(),
         session: None,
@@ -505,6 +513,7 @@ pub async fn identify_nexus(
     if !member {
         write_visit(state, org_db, device, &audit).await?;
     }
+    crate::request_stats::caller(&audit.request_id, user, org_db);
     Ok(Identity {
         org_db: org_db.to_string(),
         session: None,

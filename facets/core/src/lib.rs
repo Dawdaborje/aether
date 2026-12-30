@@ -2,7 +2,7 @@
 // re-exported here so every `crate::<module>` and `aether_core::<module>` path still works.
 pub use aether_core_base::{
     app_dir, cache, company_context, company_db, data_model, databases, error_pages, magic_link, media_image, org_admin, org_storage, roles,
-    secrets, services, session_cache, super_users, user_avatar,
+    request_stats, secrets, services, session_cache, super_users, user_avatar,
 };
 
 pub use aether_kernel::{kernel, plugin_events};

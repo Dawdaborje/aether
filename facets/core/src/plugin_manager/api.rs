@@ -749,6 +749,12 @@ async fn run_call(
                 let message = name_roles_in(&org, &message.to_string()).await;
                 return Err(CallError::new(StatusCode::UNPROCESSABLE_ENTITY, message));
             }
+            crate::request_stats::failed(
+                &identity.audit.request_id,
+                &identity.org_db,
+                &format!("{plugin_name}.{function}"),
+                &error.to_string(),
+            );
             Err(match error {
                 super::runtime::PluginRuntimeError::Busy => CallError::new(
                     StatusCode::SERVICE_UNAVAILABLE,

@@ -1,3 +1,4 @@
+use aether_core_base::request_stats;
 use serde_json::Value as JsonValue;
 
 use super::context::PluginHostContext;
@@ -7,11 +8,26 @@ use super::{
     bridge_call, communication, files, graph, http, plugin_call, scheduling, storage, store,
 };
 
-/// Dispatch a kernel host command for a plugin.
-///
+/// Dispatch a kernel host command for a plugin, and time it when it is work of the database (see [`request_stats`]).
+pub async fn kernel_command(
+    ctx: &PluginHostContext,
+    command: &str,
+    payload: JsonValue,
+) -> Result<JsonValue, HostError> {
+    if !request_stats::is_database_command(command) {
+        return run_command(ctx, command, payload).await;
+    }
+    let model = payload.get("model").and_then(JsonValue::as_str).unwrap_or("-");
+    let name = format!("{} · {model} · {command}", ctx.plugin_name);
+    let started = std::time::Instant::now();
+    let result = run_command(ctx, command, payload).await;
+    request_stats::database(&ctx.audit.request_id, &name, started.elapsed(), result.is_ok());
+    result
+}
+
 /// Every command path begins with a capability check inside the handler
 /// (or here for stub commands).
-pub async fn kernel_command(
+async fn run_command(
     ctx: &PluginHostContext,
     command: &str,
     payload: JsonValue,

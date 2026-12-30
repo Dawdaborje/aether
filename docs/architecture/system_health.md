@@ -1,6 +1,6 @@
 ---
 title: "System health"
-description: "The desk page and API that show whether the database, scheduler, plugin runtime and cache are working, with a status and a sentence for each."
+description: "The desk page and API that show whether the database, scheduler, plugin runtime and cache are working, and the page with the figures of every request."
 section: architecture
 status: stable
 order: 265
@@ -36,6 +36,36 @@ development mode), `database` (answering, response time, organization count), `s
 
 The call runs one trivial query and reads counters held in memory; it does not count jobs
 across organizations, so it stays cheap on a platform with many of them.
+
+## Requests
+
+**`/desk/requests`** (super users only) shows how the server answers, for the last hour, 24 hours or 7 days:
+
+- how many requests, the average time, the time half, 95% and 99% of them stayed within, and the slowest;
+- how much of that time was the database, and how fast the database answers one call;
+- errors (`5xx`) and refusals (`4xx`), over time and in total;
+- the same figures for each address, user, organization, and app, model and database command;
+- the slowest requests, and the last 200 failures with their cause: requests that broke, and background jobs too.
+
+`GET /api/desk/requests?period=hour|day|week` returns the figures.
+
+`aether_core::request_log` counts each request in `request_stats` (in `aether_core_base`), and whatever runs during the
+request adds what it knows by the request id: who the caller is, the time of each database command, and why a plugin
+call broke. The figures are totals, in slots of five minutes (kept a day) and an hour (kept a week). They are saved to
+`request_stats.json` in `app_dir` every five minutes and when the server stops, so a restart keeps them; a crash loses at
+most the last five minutes.
+
+What to know when reading them:
+
+- **Percentiles are estimates**, worked out from groups of times (up to 25 ms, 50 ms, 75 ms…).
+- **Database time** is the `db::`, `report::` and `history::` commands of plugins, with their access checks. Queries the
+  kernel makes for itself, such as reading a session, are not timed.
+- An event stream is counted until it opens, not for as long as it stays open. A request whose caller hangs up before
+  the answer is not counted, and neither are the web app's own files (`/web`).
+- One slot counts at most 150 different names in each list; the rest is counted together as "others".
+- Each process counts its own requests.
+
+A page inside Aether cannot say that Aether is down: point an uptime service at `GET /api/health` for that.
 
 ## Not covered yet
 

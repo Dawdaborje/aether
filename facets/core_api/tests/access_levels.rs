@@ -154,6 +154,7 @@ async fn each_address_is_only_for_who_it_belongs_to() -> TestResult {
         (format!("{org}/members"), [false, false, true, false]),
         (format!("{org}/roles"), [false, false, true, false]),
         ("/api/desk/health".into(), [true, false, false, false]),
+        ("/api/desk/requests".into(), [true, false, false, false]),
         ("/api/ui/organizations".into(), [true, false, false, false]),
         ("/api/ui/users".into(), [true, false, false, false]),
         ("/api/ui/super-users".into(), [true, false, false, false]),

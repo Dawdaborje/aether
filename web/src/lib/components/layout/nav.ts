@@ -79,6 +79,7 @@ function baseManageItems(
 				{ label: 'Schedules', href: '/desk/schedules', icon: 'clock' },
 				{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
 				{ label: 'System health', href: '/desk/health', icon: 'heart-pulse' },
+				{ label: 'Requests', href: '/desk/requests', icon: 'chart-column' },
 				{ label: 'Bridges', href: '/desk/bridges', icon: 'plug' }
 			]
 		: [];
@@ -143,6 +144,7 @@ export const deskNav: ThemeNav = {
 		{ label: 'Schedules', href: '/desk/schedules', icon: 'clock' },
 		{ label: 'Mantle', href: '/desk/mantle', icon: 'flame' },
 		{ label: 'System health', href: '/desk/health', icon: 'heart-pulse' },
+		{ label: 'Requests', href: '/desk/requests', icon: 'chart-column' },
 		{ label: 'Developer tools', href: '/desk/studio', icon: 'wrench' }
 	]
 };

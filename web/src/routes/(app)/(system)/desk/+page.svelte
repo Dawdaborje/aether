@@ -12,6 +12,7 @@
 		'/desk/schedules': 'Recurring tasks, their runs and the job queue, per organization.',
 		'/desk/mantle': 'The cache: what is kept in memory and how hot it is.',
 		'/desk/health': 'Database, jobs and services at a glance.',
+		'/desk/requests': 'Every request: how many, how fast, by whom, and what failed.',
 		'/desk/studio': 'Build and inspect: models, schema, API.'
 	};
 

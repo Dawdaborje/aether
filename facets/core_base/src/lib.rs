@@ -21,5 +21,6 @@ pub mod session_cache;
 pub mod super_users;
 pub mod notifications;
 pub mod realtime;
+pub mod request_stats;
 pub mod scheduler;
 pub mod user_avatar;
