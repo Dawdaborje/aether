@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { cluster, fit, project, tiles, unproject } from './map';
+import { cluster, fit, project, ring, tiles, unproject } from './map';
 
 describe('map maths', () => {
+	it('puts what stands around a marker in rings that do not touch', () => {
+		const spots = ring(76);
+		expect(spots).toHaveLength(76);
+		for (const [i, a] of spots.entries())
+			for (const b of spots.slice(i + 1))
+				expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(28);
+	});
+
 	it('projects there and back', () => {
 		expect(project(0, 0, 0)).toEqual({ x: 128, y: 128 });
 		const back = unproject(project(9.05, 7.49, 10), 10);

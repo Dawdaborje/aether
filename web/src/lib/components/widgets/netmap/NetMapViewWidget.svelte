@@ -65,7 +65,12 @@
 		const result = await page.call(source, page.args);
 		if (now !== latest) return;
 		loaded = true;
-		if (result.ok && result.data && typeof result.data === 'object' && !Array.isArray(result.data)) {
+		if (
+			result.ok &&
+			result.data &&
+			typeof result.data === 'object' &&
+			!Array.isArray(result.data)
+		) {
 			data = result.data as Topo;
 			error = null;
 		} else {
@@ -82,6 +87,7 @@
 		type: 'view',
 		source: placesSource,
 		open: mapOpen,
+		place: text(node.place),
 		topic: node.topic
 	} as PageNode);
 
@@ -219,7 +225,9 @@
 								{:else if (r.down ?? 0) > 0}
 									<span class="shrink-0 text-xs text-destructive">{r.down} down</span>
 								{:else}
-									<span class="shrink-0 text-xs text-muted-foreground">{(r.devices ?? []).length}</span>
+									<span class="shrink-0 text-xs text-muted-foreground"
+										>{(r.devices ?? []).length}</span
+									>
 								{/if}
 							</button>
 						</li>
@@ -280,7 +288,9 @@
 						</div>
 					{/if}
 				{:else if loaded}
-					<p class="py-6 text-center text-sm text-muted-foreground">No router matches your search.</p>
+					<p class="py-6 text-center text-sm text-muted-foreground">
+						No router matches your search.
+					</p>
 				{/if}
 			</div>
 		</div>
@@ -291,25 +301,26 @@
 					><span class="size-2 rounded-full" style="background: var(--success)"></span>in use</span
 				>
 				<span class="flex items-center gap-1"
-					><span class="size-2 rounded-full" style="background: var(--destructive)"></span>busy
-					({BUSY}+)</span
+					><span class="size-2 rounded-full" style="background: var(--destructive)"></span>busy ({BUSY}+)</span
 				>
 				<span class="flex items-center gap-1"
 					><span class="size-2 rounded-full" style="background: var(--warning)"></span>weak signal</span
 				>
 				<span class="flex items-center gap-1"
-					><span class="size-2 rounded-full" style="background: var(--muted-foreground)"></span>idle</span
+					><span class="size-2 rounded-full" style="background: var(--muted-foreground)"
+					></span>idle</span
 				>
 			{:else}
 				<span class="flex items-center gap-1"
 					><span class="size-2 rounded-full" style="background: var(--success)"></span>up</span
 				>
 				<span class="flex items-center gap-1"
-					><span class="size-2 rounded-full" style="background: var(--destructive)"></span>down</span
+					><span class="size-2 rounded-full" style="background: var(--destructive)"
+					></span>down</span
 				>
 				<span class="flex items-center gap-1"
-					><span class="size-2 rounded-full" style="background: var(--muted-foreground)"></span
-					>unknown</span
+					><span class="size-2 rounded-full" style="background: var(--muted-foreground)"
+					></span>unknown</span
 				>
 			{/if}
 		</div>

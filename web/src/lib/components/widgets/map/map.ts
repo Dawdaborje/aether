@@ -50,6 +50,20 @@ export function fit(places: Place[], width: number, height: number): Place & { z
 	return { ...unproject({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, zoom), zoom };
 }
 
+/** Spots in rings around a marker, from the top and clockwise: 10 in the first ring, 6 more in each next one. */
+export function ring(count: number): Point[] {
+	const out: Point[] = [];
+	for (let level = 0; out.length < count; level++) {
+		const size = Math.min(10 + level * 6, count - out.length);
+		for (let i = 0; i < size; i++) {
+			const angle = (i / size) * 2 * Math.PI - Math.PI / 2;
+			const reach = 60 + level * 36;
+			out.push({ x: Math.cos(angle) * reach, y: Math.sin(angle) * reach });
+		}
+	}
+	return out;
+}
+
 /** Places close together on screen become one marker. */
 export function cluster<T extends Place>(places: T[], zoom: number, reach = 40) {
 	const cells = new Map<string, { at: Point; items: T[] }>();

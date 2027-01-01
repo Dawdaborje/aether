@@ -7,6 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/) once 1.0 ships.
 
 ### Added
 
+- **Places are set on the map itself**: a map whose places are not known opens where the plugin says, not on the whole world, and with `place="fn"` a person gives something its place by
+  pressing the map. Around a place the map can draw what stands there, such as the internet lines and devices of a router, each in the colour of its state.
 - **A `netmap` page view**: a plugin page can show its network three ways, switched by tab — a per-router **device** map (searchable router list, the chosen router's
   devices drawn as status-coloured icons by kind), a real-world **map** (reusing the geographic map view) of rows that carry a location, and a **heat** view that recolours the
   devices by a load figure with a flag for trouble. NetOps uses it for its Network map.

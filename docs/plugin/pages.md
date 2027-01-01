@@ -621,7 +621,12 @@ is called with `{ id, start, end }`, dates written as they came. `scale` is `day
 <view type="map" source="list_sites" open="/sites/{id}"/>
 ```
 
-`source` answers `{ id, label, lat, lon, group? }`. Places close together are clustered. Map pictures
+`source` answers `{ id, label, lat, lon, group?, near? }`. Places close together are clustered. `near` is what
+stands around a place, drawn as a ring from zoom 12 on: `[{ id, name, kind, state, href? }]`, with `kind` `internet`,
+`switch`, `extender`, `subscription` or anything else (an access point), and `state` `online`, `warning`, `offline`
+or `unknown`. Beside its rows `source` may answer `start: { lat, lon, zoom }`, where the map opens while it has no
+places (without it, the whole world), and `unplaced: [{ id, label }]`. With `place="fn"` each of those gets a button:
+the person presses the map and `fn` is called with `{ id, lat, lon }`. Map pictures
 come from `/api/map/tiles/{z}/{x}/{y}`, which the kernel fetches with the organization's
 `open_street_map` bridge (setting `tile_url`, by default the public OpenStreetMap server, whose
 [usage policy](https://operations.osmfoundation.org/policies/tiles/) asks you to set a contact and not
