@@ -4,6 +4,8 @@
 
 ## Where documentation lives
 
+- `docs/` is the only copy of this documentation. The server embeds it and the docs website reads it when it builds:
+  never copy a page into the website's repository (`aether-docs`) or write documentation there.
 - `docs/` (this repo) is **kernel documentation only**: the kernel, the platform features every
   plugin can use (events, rules, scheduler, Mantle, themes, the SFU, ...), the plugin-authoring
   guide (`docs/plugin/`) and the user guides. It must make sense without any particular plugin
